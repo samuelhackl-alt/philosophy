@@ -57,7 +57,7 @@ export function orbSize(resonance: number): number {
  */
 export function fieldCapacity(width: number, height: number): number {
   if (width <= 0 || height <= 0) return 0;
-  return clamp(Math.floor((width * height) / 15500), 4, 18);
+  return clamp(Math.floor((width * height) / 17500), 4, 18);
 }
 
 /* ─────────────────────────────── Ausgangslage ─────────────────────────────── */
@@ -116,7 +116,8 @@ export function seedPositions(count: number, wide: boolean): Point[] {
     });
   }
   const table = wide ? SEEDS_WIDE : SEEDS_TALL;
-  const points: Point[] = table.slice(0, Math.min(count, table.length));
+  if (count < table.length) return spreadSubset(table, count);
+  const points: Point[] = [...table];
   const random = seededRandom(`feld-${wide ? "breit" : "hoch"}`);
   while (points.length < count) {
     let best: Point = [0.5, 0.5];
@@ -133,6 +134,36 @@ export function seedPositions(count: number, wide: boolean): Point[] {
     points.push(best);
   }
   return points;
+}
+
+/**
+ * Wählt `count` Punkte so aus, dass sie das Feld gleichmäßig besetzen: zuerst der mittigste,
+ * dann immer der, der von allen gewählten am weitesten entfernt ist. Die Reihenfolge der
+ * Vorlage bleibt erhalten.
+ */
+export function spreadSubset(points: Point[], count: number): Point[] {
+  if (count >= points.length) return [...points];
+  const chosen = new Set<number>();
+  let start = 0;
+  points.forEach((point, index) => {
+    if (Math.hypot(point[0] - 0.5, point[1] - 0.5) < Math.hypot(points[start]![0] - 0.5, points[start]![1] - 0.5)) start = index;
+  });
+  chosen.add(start);
+  while (chosen.size < count) {
+    let best = -1;
+    let bestDistance = -1;
+    points.forEach((point, index) => {
+      if (chosen.has(index)) return;
+      let nearest = Infinity;
+      for (const other of chosen) nearest = Math.min(nearest, Math.hypot(point[0] - points[other]![0], point[1] - points[other]![1]));
+      if (nearest > bestDistance) {
+        bestDistance = nearest;
+        best = index;
+      }
+    });
+    chosen.add(best);
+  }
+  return points.filter((_, index) => chosen.has(index));
 }
 
 /* ─────────────────────────────── Packen ─────────────────────────────── */
@@ -352,36 +383,96 @@ export type LensResult = { lines: LensLine[]; shown: number; cut: boolean };
 
 const ELLIPSIS = "\u00a0…";
 
+const VOWELS = "aeiouyäöüAEIOUYÄÖÜ";
+/** Buchstabenpaare, die zusammen einen Laut bilden und nie getrennt werden. */
+const UNBREAKABLE = new Set(["ch", "ck", "sc", "ph", "th", "pf", "qu", "sh"]);
+
+function isLetter(char: string | undefined): char is string {
+  return char !== undefined && /\p{L}/u.test(char);
+}
+function isConsonant(char: string | undefined): boolean {
+  return isLetter(char) && !VOWELS.includes(char);
+}
+
 /**
- * Setzt Wörter in Zeilen vorgegebener Breiten. Passt nicht alles, wird – wenn erlaubt – die
- * letzte Zeile gekürzt und bekommt „…“; sonst ist die Antwort null.
+ * Stellen, an denen ein langes Wort getrennt werden darf (Index des ersten Zeichens nach dem
+ * Trennstrich). Bewusst vorsichtig und ohne Wörterbuch: nur zwischen zwei Konsonanten, wenn
+ * danach ein Vokal folgt („Aufmerk-samkeit“, „Sprach-modell“), nie in „ch“, „ck“ und
+ * ähnlichen Paaren, nie nach drei Konsonanten in Folge, und beide Teile haben mindestens vier
+ * Zeichen. Lieber keine Trennung als eine falsche.
+ */
+export function softBreaks(word: string): number[] {
+  const chars = Array.from(word);
+  const points: number[] = [];
+  for (let index = 4; index <= chars.length - 4; index++) {
+    const left = chars[index - 1];
+    const right = chars[index];
+    const after = chars[index + 1];
+    if (!isConsonant(left) || !isConsonant(right) || !isLetter(after) || isConsonant(after)) continue;
+    if (UNBREAKABLE.has((left! + right!).toLowerCase())) continue;
+    if (isConsonant(chars[index - 2]) && isConsonant(chars[index - 3])) continue;
+    points.push(index);
+  }
+  return points;
+}
+
+/**
+ * Setzt Wörter in Zeilen vorgegebener Breiten. Ein Wort, das in keine Zeile passt, wird wenn
+ * möglich getrennt. Passt nicht alles, wird – wenn erlaubt – die letzte Zeile gekürzt und
+ * bekommt „…“; sonst ist die Antwort null.
  */
 export function lensLines(words: string[], font: string, widths: number[], allowCut: boolean, measure: Measure): LensResult | null {
   const space = measure(" ", font);
   const ellipsis = measure(ELLIPSIS, font);
+  const queue = [...words];
   const lines: LensLine[] = [];
   let index = 0;
-  for (let line = 0; line < widths.length && index < words.length; line++) {
+  let stuck = false;
+  for (let line = 0; line < widths.length && index < queue.length; line++) {
     const room = widths[line]!;
     const current: string[] = [];
     let width = 0;
-    while (index < words.length) {
-      const wordWidth = measure(words[index]!, font);
+    while (index < queue.length) {
+      const word = queue[index]!;
+      const wordWidth = measure(word, font);
       const next = current.length ? width + space + wordWidth : wordWidth;
-      if (next > room) break;
-      current.push(words[index]!);
-      width = next;
-      index++;
+      if (next <= room) {
+        current.push(word);
+        width = next;
+        index++;
+        continue;
+      }
+      // Passt das Wort auch in die nächste Zeile nicht, hilft nur Trennen.
+      const nextRoom = widths[line + 1] ?? 0;
+      if (wordWidth > nextRoom || current.length === 0) {
+        const chars = Array.from(word);
+        const before = current.length ? width + space : 0;
+        const point = softBreaks(word)
+          .reverse()
+          .find((at) => before + measure(`${chars.slice(0, at).join("")}-`, font) <= room);
+        if (point !== undefined) {
+          const head = `${chars.slice(0, point).join("")}-`;
+          current.push(head);
+          width = before + measure(head, font);
+          queue[index] = chars.slice(point).join("");
+        }
+      }
+      break;
     }
-    if (current.length === 0) return null;
+    if (current.length === 0) {
+      // Hier geht es nicht weiter: mit dem enden, was bisher steht.
+      stuck = true;
+      break;
+    }
     lines.push({ words: current, width, room });
   }
-  const cut = index < words.length;
+  if (lines.length === 0) return null;
+  const cut = stuck || index < queue.length;
   if (cut) {
     if (!allowCut) return null;
-    const last = lines[lines.length - 1];
-    if (!last) return null;
-    while (last.words.length && measure(last.words.join(" "), font) + ellipsis > last.room) {
+    const last = lines[lines.length - 1]!;
+    // Vor dem „…“ steht kein halbes Wort.
+    while (last.words.length && (last.words[last.words.length - 1]!.endsWith("-") || measure(last.words.join(" "), font) + ellipsis > last.room)) {
       last.words.pop();
       index--;
     }
@@ -510,7 +601,7 @@ export function topicBubbleSize(activity: number, maxActivity: number, name: str
   const { min, max } = TOPIC_BUBBLE[size];
   const share = maxActivity > 0 ? Math.sqrt(clamp(activity / maxActivity, 0, 1)) : 0;
   const longestWord = name.split(/[\s-]+/).reduce((longest, word) => Math.max(longest, Array.from(word).length), 0);
-  const letter = size === "s" ? 6.9 : 7.6;
+  const letter = size === "s" ? 6.9 : size === "l" ? 8.5 : 7.6;
   const needed = Math.ceil((longestWord * letter) / 0.8);
   return Math.round(Math.max(min + (max - min) * share, Math.min(needed, max + 8)));
 }

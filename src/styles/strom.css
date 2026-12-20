@@ -46,6 +46,37 @@
   width: 15px;
   height: 15px;
 }
+/* die Zeitangabe führt zum Beitrag */
+a.post__age {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.who {
+  min-width: 0;
+}
+.who__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* „Beispielprofil“ steht am iPhone in einer eigenen Zeile unter dem Namen – so bleibt der Name ganz */
+.post__head {
+  flex-wrap: wrap;
+}
+.post__demo {
+  order: 9;
+  flex: none;
+  margin: -8px calc(100% - 200px) 6px 42px;
+}
+.post:focus {
+  outline: none;
+}
+.post:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
 .post__body {
   display: block;
 }
@@ -68,9 +99,17 @@
 }
 .post .thought {
   margin: 2px 0 8px;
+  white-space: pre-line;
 }
-.post .player {
+.thought a {
+  overflow-wrap: anywhere;
+}
+.post .player,
+.post .maudio {
   margin: 4px 0 12px;
+}
+.post .mvideo {
+  margin: 6px 0 12px;
 }
 .post .themen {
   margin: 0;
@@ -97,6 +136,52 @@
 .post__save {
   margin-left: auto;
   margin-right: -10px;
+}
+/* Bibliothek und Teilen am rechten Rand */
+.post__tools {
+  display: flex;
+  margin-left: auto;
+  margin-right: -10px;
+}
+/* eigene Beiträge: die Zahl steht da, aber man gibt sich selbst keine Resonanz */
+.reso--own {
+  cursor: default;
+}
+/* Hinweise über einem Beitrag, den nur man selbst noch sieht */
+.post__note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0 10px;
+  color: var(--ink-2);
+  font: 400 13.5px/1.4 var(--font-ui);
+}
+.post__veto {
+  margin-top: 4px;
+}
+.post--muted .thought,
+.post--muted .essaycard,
+.post--muted .ki__text {
+  color: var(--ink-2);
+}
+/* KI-Beitrag im Strom: eckig und in Mono; die Karte selbst steht in thinkle.css (.ki) */
+.post--ki {
+  padding-top: 16px;
+}
+.post--ki .ki {
+  margin: 0 0 10px;
+}
+.ki__when {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin: -11px 0 -11px auto;
+}
+.ki__by {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: .18em;
+  text-decoration-color: var(--line-2);
 }
 
 /* Video-Standbild */
@@ -188,6 +273,10 @@
   width: 100%;
   height: 100%;
 }
+/* die Linien bleiben fein, auch wenn die Zeichnung gestreckt wird */
+.rings circle {
+  vector-effect: non-scaling-stroke;
+}
 .essaycard__kicker {
   position: relative;
   display: flex;
@@ -267,6 +356,9 @@
 .kopf + .kopf {
   border-top: 1px solid var(--line);
 }
+.kopf > a {
+  min-width: 0;
+}
 .kopf__name {
   display: block;
   font: 600 14.5px/1.25 var(--font-ui);
@@ -306,9 +398,12 @@
     column-gap: 24px;
     padding: 20px 0 12px;
   }
+  .post > * {
+    grid-column: 2;
+  }
   .post__head {
     grid-column: 1;
-    grid-row: 1 / span 4;
+    grid-row: 1 / span 6;
     flex-direction: column;
     align-items: flex-start;
     gap: 0;
@@ -316,7 +411,20 @@
   }
   .post__head .who {
     min-height: 40px;
+    max-width: 100%;
     align-items: center;
+  }
+  .post__head {
+    flex-wrap: nowrap;
+  }
+  .post__demo {
+    order: 0;
+    margin: 0 0 4px 42px;
+  }
+  a.post__age {
+    min-height: 0;
+    padding: 4px 0;
+    margin-top: -2px;
   }
   .post__age {
     margin: 2px 0 0 42px;
@@ -340,8 +448,13 @@
     font-size: 20px;
     line-height: 1.42;
   }
-  .post .player {
+  .post .player,
+  .post .maudio {
     margin: 10px 0 12px;
+  }
+  .post > .mvideo,
+  .post--ki .ki {
+    margin-top: 8px;
   }
   .post > .poster,
   .post > .essaycard {

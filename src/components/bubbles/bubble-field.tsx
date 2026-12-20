@@ -385,7 +385,7 @@ function Bubble({ item, index, fit }: { item: BubbleItem; index: number; fit: Bu
             <img src={item.poster} alt="" loading="lazy" decoding="async" draggable={false} />
           </span>
         ) : null}
-        {item.kind === "essay" ? <Rings seed={item.id} width={140} height={140} k={9} cx={0.74} cy={0.2} anchor="xMidYMid" className="bubble__rings" /> : null}
+        {item.kind === "essay" ? <Rings seed={item.id} width={140} height={140} k={22} cx={0.8} cy={0.14} anchor="xMidYMid" className="bubble__rings" /> : null}
         <span className="bubble__in" aria-hidden="true">
           <span className="bubble__who" style={fit ? { fontSize: fit.whoSize, lineHeight: `${fit.whoLineHeight}px`, marginBottom: fit.whoGap } : undefined}>
             {item.who}

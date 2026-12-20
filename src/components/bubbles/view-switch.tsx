@@ -91,9 +91,3 @@ export function FieldSpace({ titleId, children }: { titleId?: string; children: 
     </section>
   );
 }
-
-/** Zeigt seine Kinder nur in einer der beiden Ansichten (auf iPhone und iPad). */
-export function OnlyInView({ view: wanted, children }: { view: DenkraumView; children: ReactNode }) {
-  const { view } = useDenkraumView();
-  return view === wanted ? <>{children}</> : null;
-}
