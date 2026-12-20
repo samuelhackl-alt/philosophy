@@ -1,0 +1,231 @@
+/* ---------- 7 · Denkraum: das Blasenfeld ----------
+   .bubblefield ist die Bühne, jede Thinkle darin eine .bubble (Link) mit .bubble__glass.glass.
+   Durchmesser über --d, Lage über transform – beides setzt das Skript des Blasenfelds, sobald
+   die Schriften geladen sind; dann bekommt .bubblefield das Attribut data-ready ("enter" = mit
+   Auftritt, "still" = ohne Bewegung). Vorher sind die Blasen unsichtbar, damit nichts springt.
+   Größe = Resonanz, Farbton = erstes Thema (style="--h:…"). */
+.space {
+  position: relative;
+}
+.bubblefield {
+  position: relative;
+  height: calc(100vh - 158px);
+  height: clamp(420px, calc(100dvh - var(--topbar-h) - var(--tabbar-h) - var(--viewbar-h) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)), 640px);
+  touch-action: pan-y;
+}
+.bubblefield::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(58% 46% at 50% 46%, var(--haze), transparent 100%);
+}
+.bubblefield__list {
+  position: absolute;
+  inset: 0;
+}
+
+.bubble {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--d,110px);
+  height: var(--d,110px);
+  display: block;
+  border-radius: 50%;
+  color: var(--ink);
+  touch-action: pan-y;
+  cursor: grab;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  will-change: transform;
+}
+.bubble:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 50%;
+  z-index: 3;
+}
+.bubble.is-held {
+  cursor: grabbing;
+  z-index: 4;
+}
+.bubble__glass {
+  position: absolute;
+  inset: 0;
+  display: block;
+  transition: transform .55s var(--ease-spring);
+}
+.bubble.is-held .bubble__glass {
+  transform: scale(1.05);
+  transition-duration: .18s;
+}
+.bubble__in {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 16%;
+}
+.bubble__who {
+  display: block;
+  color: var(--ink-2);
+  font: 500 10px/13px var(--font-ui);
+  letter-spacing: .012em;
+  white-space: nowrap;
+}
+.bubble__text {
+  display: block;
+  font: 400 12.5px/1.2 var(--font-thought);
+}
+.bubble__ln {
+  display: block;
+  white-space: nowrap;
+  font-family: var(--font-thought);
+}
+.bubble[data-fit] .bubble__in {
+  padding: 0;
+}
+.bubble__media {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: var(--ink);
+  font: 600 9.5px/1 var(--font-ui);
+}
+.bubble__media .ico {
+  width: 11px;
+  height: 11px;
+}
+.miniwave {
+  display: flex;
+  align-items: center;
+  gap: 1.5px;
+  height: 14px;
+}
+.miniwave i {
+  width: 1.5px;
+  height: calc(var(--v,.4) * 100%);
+  min-height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: .78;
+}
+.minivid {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 15px;
+  border-radius: 3.5px;
+  background: var(--ink);
+  color: var(--space);
+}
+.minivid .ico {
+  width: 9px;
+  height: 9px;
+}
+/* die leere Blase: deine */
+.bubble--invite {
+  --h: 268;
+  color: var(--accent);
+}
+.bubble--invite .bubble__in {
+  gap: 3px;
+  padding: 0;
+}
+.bubble--invite .bubble__plus {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.bubble--invite .bubble__plus .ico {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2;
+}
+.bubble--invite .bubble__label {
+  font: 600 11px/1.15 var(--font-ui);
+  letter-spacing: .005em;
+}
+.bubblefield:not([data-ready]) .bubble {
+  visibility: hidden;
+}
+/* Ohne Skript gibt es kein Blasenfeld; dieselben Thinkles stehen darunter im Strom. */
+@media (scripting:none) {
+  .space {
+    display: none;
+  }
+}
+
+/* Blasen | Strom umschalten (nur iPhone und iPad) */
+.viewbar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: var(--viewbar-h);
+}
+.viewbar__note {
+  color: var(--ink-3);
+  font: 400 12px/1.25 var(--font-ui);
+  text-align: right;
+}
+.is-stream-only .space {
+  display: none;
+}
+
+/* nur am Mac: Zusätze unter dem Blasenfeld und die Einladung über dem Strom */
+.extras,
+.prompt {
+  display: none;
+}
+
+@media (min-width:1180px) {
+  .viewbar {
+    display: none;
+  }
+  .bubblefield {
+    height: min(440px, calc(100vh - 452px));
+    min-height: 380px;
+  }
+  .extras {
+    display: block;
+  }
+  .extras__block {
+    margin-top: 22px;
+  }
+  .extras__block > .sectionlabel {
+    display: block;
+    margin-bottom: 12px;
+  }
+  .prompt {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 68px;
+    margin-top: 4px;
+    padding: 10px 0 12px;
+    color: var(--ink-3);
+  }
+  .prompt__text {
+    flex: 1;
+    font: italic 400 20px/1.3 var(--font-thought);
+    color: var(--ink-3);
+  }
+  .prompt__modes {
+    display: flex;
+    margin-right: -10px;
+  }
+}

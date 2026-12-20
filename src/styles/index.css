@@ -1,0 +1,41 @@
+/* ==========================================================================
+   Designsystem GLAS – hell zuerst, Thinkles als Seifenblasen.
+
+   Regeln der Gestaltung
+   · Glas gehört den Blasen und sonst niemandem (nirgends backdrop-filter).
+   · Rund = Mensch (Blasen, Profilbilder, Pillen). Eckig = Maschine (KI-Agent).
+   · Serife = ein Gedanke. Grotesk = die Oberfläche und jede Zahl. Mono = die Maschine.
+   · Eine Akzentfarbe (Ultramarin) für das, was man als Nächstes tut. Ein Signal (Grün) für „live“.
+
+   Diese Datei wird genau einmal geladen (src/app/layout.tsx). Die Reihenfolge ist Absicht:
+   erst Schriften und Tokens, dann Grundlagen, dann Bausteine von klein nach groß, dann der
+   Rahmen der App, dann die einzelnen Ansichten, zuletzt Bewegung (sie gilt für alles davor).
+
+   Neue Stylesheets: eine eigene Datei in diesem Ordner anlegen und unten, VOR motion.css,
+   eine @import-Zeile ergänzen. Nur Tokens aus tokens.css benutzen, keine festen Farben.
+   ========================================================================== */
+
+@import "./fonts.css";
+@import "./tokens.css";
+@import "./base.css";
+
+/* Bausteine */
+@import "./glass.css";
+@import "./parts.css";
+@import "./forms.css";
+@import "./overlays.css";
+@import "./content.css";
+
+/* Rahmen der App */
+@import "./frame.css";
+
+/* Ansichten */
+@import "./denkraum.css";
+@import "./strom.css";
+@import "./compose.css";
+@import "./thinkle.css";
+@import "./essay.css";
+@import "./stilprobe.css";
+
+/* Bewegung, Zeigergeräte, „weniger Bewegung“ – immer zuletzt */
+@import "./motion.css";

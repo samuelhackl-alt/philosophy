@@ -1,0 +1,188 @@
+/* ---------- 3 · Grundlagen ---------- */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  background: var(--space);
+  /* Platz für die Bildlaufleiste bleibt reserviert: nichts springt, wenn ein Dialog das Rollen sperrt */
+  scrollbar-gutter: stable;
+  scroll-behavior: smooth;
+  /* Sprungziele (#main, Fußnoten) verschwinden nicht unter der oberen Leiste */
+  scroll-padding-top: calc(var(--topbar-h) + env(safe-area-inset-top, 0px) + 12px);
+}
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--space);
+  color: var(--ink);
+  font: 400 var(--t-m) / 1.45 var(--font-ui);
+  font-variant-numeric: tabular-nums lining-nums;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+h1,
+h2,
+h3,
+h4,
+p,
+ul,
+ol,
+dl,
+dd,
+figure,
+blockquote,
+fieldset {
+  margin: 0;
+  padding: 0;
+}
+h1,
+h2,
+h3,
+h4 {
+  font: inherit;
+}
+ul,
+ol {
+  list-style: none;
+}
+fieldset {
+  min-width: 0;
+  border: 0;
+}
+legend {
+  padding: 0;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+button {
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+button:disabled,
+[aria-disabled="true"] {
+  cursor: default;
+}
+img,
+svg,
+video {
+  display: block;
+  max-width: 100%;
+}
+table {
+  border-collapse: collapse;
+  border-spacing: 0;
+}
+[hidden] {
+  display: none !important;
+}
+::selection {
+  background: var(--accent-soft);
+}
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+/* Sprungziel des „Zum Inhalt“-Links: bekommt den Fokus, zeigt aber keinen Rahmen */
+main:focus-visible {
+  outline: none;
+}
+
+/* Solange ein Blatt oder Dialog offen ist, rollt die Seite dahinter nicht mit. */
+html.is-locked {
+  overflow: hidden;
+}
+/* <body> darf dabei kein eigener Rollbereich werden – sonst lösen sich die haftenden Leisten */
+html.is-locked body {
+  overflow: visible;
+}
+
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.skip {
+  position: absolute;
+  left: 12px;
+  top: -60px;
+  z-index: var(--z-skip);
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  padding: 0 16px;
+  border-radius: var(--r-pill);
+  background: var(--ink);
+  color: var(--space);
+  font-weight: 600;
+}
+.skip:focus {
+  top: calc(8px + env(safe-area-inset-top, 0px));
+}
+.num {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* Icons: 24er-Raster, eine Strichstärke, runde Enden. Farbe kommt vom Text. */
+.ico {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ico--s {
+  width: 18px;
+  height: 18px;
+}
+.ico--xs {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.9;
+}
+.iconsprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+/* Nur in einer der beiden Darstellungen sichtbar (z. B. Sonne / Mond am Umschalter). */
+.only-light {
+  display: var(--L, block) var(--D, none);
+}
+.only-dark {
+  display: var(--L, none) var(--D, block);
+}

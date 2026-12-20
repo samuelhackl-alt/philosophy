@@ -1,0 +1,357 @@
+/* ---------- 8 · Strom ----------
+   Beiträge untereinander: .post je Beitrag. Eine Thinkle ist .thought (Serife), eine Aufnahme
+   .player (Audio) oder .poster (Video), ein Essay die einzige Karte (.essaycard).
+   Seitenränder kommen von der Seite (.page__body), nicht vom Strom. */
+.post {
+  position: relative;
+  padding: 14px 0 8px;
+  border-top: 1px solid var(--line);
+}
+.stream > .post:first-child {
+  border-top: 0;
+}
+.post__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+.who {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  color: var(--ink);
+  font: 600 14.5px/1.2 var(--font-ui);
+}
+.post__age {
+  color: var(--ink-3);
+  font: 400 13px/1.2 var(--font-ui);
+  white-space: nowrap;
+}
+.post__age::before {
+  content: "·";
+  margin-right: 8px;
+  color: var(--ink-3);
+}
+.post__kind {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-3);
+  font: 500 12px/1 var(--font-ui);
+}
+.post__kind .ico {
+  width: 15px;
+  height: 15px;
+}
+.post__body {
+  display: block;
+}
+.thought {
+  max-width: 34em;
+  font: 400 19px/1.42 var(--font-thought);
+  color: var(--ink);
+  letter-spacing: -.003em;
+  text-wrap: pretty;
+  overflow-wrap: break-word;
+  -webkit-hyphens: manual;
+  hyphens: manual;
+}
+.thought a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: .18em;
+  text-decoration-color: var(--accent-glow);
+}
+.post .thought {
+  margin: 2px 0 8px;
+}
+.post .player {
+  margin: 4px 0 12px;
+}
+.post .themen {
+  margin: 0;
+}
+.post__foot {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-height: 44px;
+}
+.replies {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  color: var(--ink-2);
+  font: 500 13px/1 var(--font-ui);
+  white-space: nowrap;
+}
+.replies .ico {
+  width: 18px;
+  height: 18px;
+}
+.post__save {
+  margin-left: auto;
+  margin-right: -10px;
+}
+
+/* Video-Standbild */
+.poster {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  margin: 6px 0 12px;
+  border-radius: var(--r-media);
+  overflow: hidden;
+  background: linear-gradient(160deg,var(--poster-0),var(--poster-1));
+  color: var(--on-media);
+}
+.poster svg.poster__art,
+.poster img,
+.poster video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.poster__play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--media-play);
+  color: var(--media-play-ink);
+}
+.poster__play .ico {
+  width: 24px;
+  height: 24px;
+  margin-left: 3px;
+}
+.poster__dur {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--media-chip);
+  color: var(--on-media);
+  font: 500 12px/1 var(--font-ui);
+}
+.poster__kind {
+  position: absolute;
+  left: 12px;
+  bottom: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--on-media-2);
+  font: 500 12px/1 var(--font-ui);
+}
+.poster__kind .ico {
+  width: 16px;
+  height: 16px;
+}
+
+/* Essay im Strom: das einzige Element mit Fläche. Umschlag = Newtonsche Ringe, erzeugt (.rings > svg). */
+.essaycard {
+  position: relative;
+  display: block;
+  margin: 4px 0 12px;
+  padding: 16px 18px 18px;
+  border-radius: var(--r-media);
+  overflow: hidden;
+  color: var(--ink);
+  background: oklch(var(--cover-lc) var(--h));
+  box-shadow: inset 0 0 0 1px oklch(var(--cover-ring-lc) var(--h) / .16);
+}
+.rings {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: oklch(var(--cover-ring-lc) var(--h));
+}
+.rings svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.essaycard__kicker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-2);
+  font: 500 12px/1 var(--font-ui);
+}
+.essaycard__kicker .ico {
+  width: 16px;
+  height: 16px;
+}
+.essaycard__title {
+  position: relative;
+  display: block;
+  max-width: 10.5em;
+  margin: 52px 0 6px;
+  font: 300 28px/1.08 var(--font-thought);
+  letter-spacing: -.016em;
+  text-wrap: balance;
+}
+.essaycard__sub {
+  position: relative;
+  display: block;
+  max-width: 17em;
+  color: var(--ink-2);
+  font: italic 400 16px/1.35 var(--font-thought);
+}
+
+/* ---------- 9 · Seitenspalte ---------- */
+.essaymini {
+  position: relative;
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: 16px;
+  align-items: center;
+  color: var(--ink);
+}
+.essaymini__cover {
+  position: relative;
+  width: 92px;
+  height: 124px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: oklch(var(--cover-lc) var(--h));
+  box-shadow: inset 0 0 0 1px oklch(var(--cover-ring-lc) var(--h) / .2);
+}
+.essaymini__title {
+  display: block;
+  font: 400 21px/1.14 var(--font-thought);
+  letter-spacing: -.012em;
+  text-wrap: balance;
+}
+.essaymini__sub {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink-2);
+  font: italic 400 14.5px/1.35 var(--font-thought);
+}
+.essaymini__meta {
+  display: block;
+  margin-top: 10px;
+  color: var(--ink-3);
+  font: 400 12.5px/1.3 var(--font-ui);
+}
+.essaymini__meta b {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.kopf {
+  display: grid;
+  grid-template-columns: 40px minmax(0,1fr) auto;
+  gap: 12px;
+  align-items: center;
+  min-height: 62px;
+}
+.kopf + .kopf {
+  border-top: 1px solid var(--line);
+}
+.kopf__name {
+  display: block;
+  font: 600 14.5px/1.25 var(--font-ui);
+  color: var(--ink);
+}
+.kopf__bio {
+  display: block;
+  color: var(--ink-2);
+  font: 400 12.5px/1.3 var(--font-ui);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kopf__n {
+  display: block;
+  margin-top: 1px;
+  color: var(--ink-3);
+  font: 400 12px/1.3 var(--font-ui);
+}
+@supports not (color:oklch(50% .1 200)) {
+  .essaycard,
+  .essaymini__cover,
+  .grew__cover {
+    background: var(--space-2);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .rings,
+  .essay__rings {
+    color: var(--ink-3);
+  }
+}
+
+@media (min-width:1180px) {
+  .post {
+    display: grid;
+    grid-template-columns: 148px minmax(0,1fr);
+    column-gap: 24px;
+    padding: 20px 0 12px;
+  }
+  .post__head {
+    grid-column: 1;
+    grid-row: 1 / span 4;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    min-height: 0;
+  }
+  .post__head .who {
+    min-height: 40px;
+    align-items: center;
+  }
+  .post__age {
+    margin: 2px 0 0 42px;
+  }
+  .post__age::before {
+    display: none;
+  }
+  .post__kind {
+    margin: 8px 0 0 42px;
+  }
+  .post__body,
+  .post .themen,
+  .post__foot,
+  .post > .player,
+  .post > .poster,
+  .post > .essaycard {
+    grid-column: 2;
+  }
+  .post .thought {
+    margin: 8px 0 8px;
+    font-size: 20px;
+    line-height: 1.42;
+  }
+  .post .player {
+    margin: 10px 0 12px;
+  }
+  .post > .poster,
+  .post > .essaycard {
+    margin-top: 8px;
+  }
+  .essaycard {
+    padding: 20px 22px 22px;
+  }
+  .essaycard__title {
+    font-size: 32px;
+    margin-top: 64px;
+  }
+}

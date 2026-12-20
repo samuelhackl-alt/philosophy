@@ -1,0 +1,411 @@
+/* ---------- Was sich über die Seite legt: Blatt, Dialog, Menü, Meldungen ----------
+   Blatt und Dialog sind ein natives <dialog> (src/components/ui/dialog.tsx): der Browser hält
+   den Fokus darin fest und schließt mit Escape. Das <dialog> selbst ist nur die durchsichtige
+   Bühne über dem ganzen Fenster; abgedunkelt wird mit .overlay__scrim (nicht mit ::backdrop –
+   dort kommen in älteren Safari-Versionen keine Tokens an).
+
+   .sheet ist die Fläche: am iPhone ein Blatt von unten, ab 700 px ein mittiger Dialog.
+   Der Composer benutzt dieselbe Fläche (compose.css baut darauf auf). */
+dialog.overlay {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  /* --kb: vom Bildschirm-Keyboard verdeckte Höhe, setzt dialog.tsx über visualViewport */
+  padding: calc(env(safe-area-inset-top, 0px) + 34px) 0 var(--kb, 0px);
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  overflow: hidden;
+}
+dialog.overlay[open] {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+dialog.overlay::backdrop {
+  background: transparent;
+}
+.overlay__scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+}
+
+.sheet {
+  --sheet-pad: 16px;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: 100%;
+  background: var(--surface);
+  border-radius: var(--r-sheet) var(--r-sheet) 0 0;
+  box-shadow: var(--sheet-shadow);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  overflow: hidden;
+}
+.sheet--tall {
+  height: 100%;
+}
+.sheet__grab {
+  flex: none;
+  width: 36px;
+  height: 5px;
+  margin: 7px auto 0;
+  border-radius: 3px;
+  background: var(--line-2);
+}
+.sheet__head {
+  flex: none;
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  align-items: center;
+  gap: 8px;
+  height: 52px;
+  padding: 0 8px;
+}
+.sheet__title {
+  grid-column: 2;
+  justify-self: center;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 var(--t-l) / 1.2 var(--font-ui);
+}
+.sheet__body {
+  flex: 1;
+  min-height: 0;
+  padding: 4px var(--sheet-pad) 20px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+.sheet__text {
+  color: var(--ink-2);
+  font: 400 var(--t-m) / 1.5 var(--font-ui);
+}
+.sheet__foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px var(--sheet-pad);
+}
+.sheet__foot .btn {
+  flex: 1;
+}
+.sheet__hint {
+  display: none;
+  margin: 0;
+  color: var(--ink-3);
+  font: 400 12.5px/1 var(--font-ui);
+}
+.sheet__hint kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  margin-right: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  color: var(--ink-2);
+  font: 500 11.5px/1 var(--font-ui);
+}
+
+/* Dialog: klein und mittig, auch am iPhone (Rückfragen wie „Thinkle löschen?“) */
+dialog.overlay--dialog {
+  padding: 24px 16px;
+}
+dialog.overlay--dialog[open] {
+  align-items: center;
+}
+.overlay--dialog .sheet {
+  width: min(100%, 400px);
+  border-radius: var(--r-sheet);
+  padding-bottom: 0;
+}
+.overlay--dialog .sheet__grab {
+  display: none;
+}
+.overlay--dialog .sheet__head {
+  grid-template-columns: 1fr 44px;
+  height: auto;
+  min-height: 60px;
+  padding: 8px 8px 0 var(--sheet-pad);
+}
+.overlay--dialog .sheet__title {
+  grid-column: 1;
+  justify-self: start;
+  white-space: normal;
+  font: 400 22px/1.2 var(--font-thought);
+  letter-spacing: -0.01em;
+}
+.overlay--dialog .sheet__foot {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.overlay--dialog .sheet__foot .btn {
+  flex: 1 1 auto;
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateY(32px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+dialog.overlay[open] .sheet {
+  animation: sheet-in 0.34s var(--ease-out) both;
+}
+dialog.overlay[open] .overlay__scrim {
+  animation: fade-in 0.22s ease both;
+}
+
+@media (min-width: 700px) {
+  dialog.overlay {
+    padding: 36px 24px;
+  }
+  dialog.overlay[open] {
+    align-items: center;
+  }
+  .sheet {
+    --sheet-pad: 32px;
+    --sheet-w: 520px;
+    width: min(100%, var(--sheet-w));
+    max-height: min(740px, 100%);
+    border-radius: var(--r-sheet);
+    padding-bottom: 0;
+  }
+  .sheet--s {
+    --sheet-w: 420px;
+  }
+  .sheet--l {
+    --sheet-w: 600px;
+  }
+  .sheet--tall {
+    height: min(740px, 100%);
+  }
+  .sheet__grab {
+    display: none;
+  }
+  .sheet__head {
+    height: 72px;
+    padding: 8px 16px 0;
+  }
+  .sheet__foot {
+    padding: 22px var(--sheet-pad) 28px;
+    justify-content: flex-end;
+  }
+  .sheet__foot .btn {
+    flex: none;
+    min-width: 168px;
+  }
+  .overlay--dialog .sheet__foot .btn {
+    flex: none;
+    min-width: 0;
+  }
+  .overlay--dialog .sheet__head {
+    padding: 16px 16px 0 var(--sheet-pad);
+  }
+}
+
+/* Menü: <details class="menu"> – öffnet auch ohne Skript (src/components/ui/menu.tsx).
+   --end (Standard) richtet rechts aus, --start links; --up öffnet nach oben. */
+.menu {
+  position: relative;
+  display: inline-block;
+}
+.menu > summary {
+  display: block;
+  list-style: none;
+  border-radius: var(--r-pill);
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.menu > summary::-webkit-details-marker {
+  display: none;
+}
+.menu > summary::marker {
+  content: "";
+}
+.menu__pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: var(--z-menu);
+  width: max-content;
+  min-width: 248px;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 6px;
+  border-radius: var(--r-pop);
+  background: var(--surface);
+  box-shadow:
+    var(--shadow-pop),
+    0 0 0 1px var(--line);
+  animation: menu-in 0.18s var(--ease-out) both;
+  transform-origin: top right;
+}
+.menu--start .menu__pop {
+  left: 0;
+  right: auto;
+  transform-origin: top left;
+}
+.menu--up .menu__pop {
+  top: auto;
+  bottom: calc(100% + 6px);
+  transform-origin: bottom left;
+}
+@keyframes menu-in {
+  from {
+    transform: scale(0.96);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+.menu__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px 10px;
+}
+.menu__name {
+  display: block;
+  font: 600 14.5px/1.25 var(--font-ui);
+}
+.menu__handle {
+  display: block;
+  color: var(--ink-3);
+  font: 400 12.5px/1.3 var(--font-ui);
+}
+.menu__label {
+  padding: 8px 12px 6px;
+  color: var(--ink-3);
+  font: 500 var(--t-xs) / 1.2 var(--font-ui);
+}
+.menu__block {
+  padding: 0 12px 8px;
+}
+.menu__sep {
+  height: 1px;
+  margin: 6px 12px;
+  background: var(--line);
+}
+.menu__item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--tap);
+  padding: 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--ink);
+  font: 500 var(--t-m) / 1.2 var(--font-ui);
+  text-align: left;
+  white-space: nowrap;
+}
+.menu__item .ico {
+  width: 20px;
+  height: 20px;
+  color: var(--ink-2);
+}
+.menu__item[aria-current] {
+  font-weight: 650;
+}
+.menu__item--danger,
+.menu__item--danger .ico {
+  color: var(--danger);
+}
+.menu__item:focus-visible {
+  outline-offset: -2px;
+  border-radius: 12px;
+}
+.menu__item .badge {
+  margin-left: auto;
+}
+
+/* Meldungen am unteren Rand: kurz, verschwinden von selbst (src/components/ui/toast.tsx) */
+.toasts {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--dock) + 12px);
+  z-index: var(--z-toast);
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(460px, 100%);
+  min-height: 48px;
+  padding: 4px 4px 4px 16px;
+  border-radius: 24px;
+  background: var(--ink);
+  color: var(--space);
+  font: 500 14px/1.35 var(--font-ui);
+  box-shadow: var(--shadow-float);
+  animation: sheet-in 0.3s var(--ease-out) both;
+}
+.toast > .ico {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.9;
+}
+.toast__text {
+  padding: 8px 0;
+}
+.toast__action {
+  color: inherit;
+  font-weight: 650;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+  white-space: nowrap;
+}
+.toast .iconbtn {
+  width: 40px;
+  height: 40px;
+  margin-left: auto;
+  color: inherit;
+  opacity: 0.75;
+}
+.toast .iconbtn .ico {
+  width: 18px;
+  height: 18px;
+}
+@media (min-width: 1180px) {
+  .toasts {
+    bottom: 24px;
+  }
+}

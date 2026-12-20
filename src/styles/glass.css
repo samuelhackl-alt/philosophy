@@ -1,0 +1,113 @@
+/* ---------- 4 · Glas (nur für Blasen) ----------
+   .glass macht aus einem runden Element eine Seifenblase. Farbton über --h (das Thema),
+   Drehung des Farbfilms über --rot (Grad, ohne Einheit). Größe gibt das Element selbst vor;
+   die Zusätze --s / --m / --l passen Rand und Glanzlicht an den Durchmesser an:
+     .glass--s  bis ca. 50 px (Resonanz-Blase)      .glass      ca. 80–130 px
+     .glass--m  ca. 130–250 px                       .glass--l   ab ca. 250 px
+   Kein backdrop-filter: das Glas entsteht nur aus Verläufen und Schatten. */
+.glass {
+  position: relative;
+  border-radius: 50%;
+  --gs: 1;
+  background:
+    radial-gradient(circle at 27% 21%, oklch(var(--glass-bed-lc) var(--h) / var(--glass-bed-a)) 0, transparent 34%),
+    radial-gradient(
+      circle at 50% 46%,
+      var(--glass-core) 0%,
+      var(--glass-mid) 52%,
+      oklch(var(--glass-band-lc) var(--h) / var(--glass-band-a)) 80%,
+      oklch(var(--glass-rim-lc) var(--h) / var(--glass-rim-a)) 100%
+    );
+  box-shadow:
+    inset 0 0 0 1px oklch(var(--glass-edge-lc) var(--h) / var(--glass-edge-a)),
+    inset 0 0 0 calc(1px + 1px * var(--gs)) var(--glass-edge-in),
+    inset 0 calc(-12px * var(--gs)) calc(20px * var(--gs)) calc(-14px * var(--gs)) oklch(var(--glass-shade-lc) var(--h) / var(--glass-shade-a)),
+    var(--glass-drop) oklch(var(--glass-drop-lc) var(--h) / var(--glass-drop-a)),
+    var(--glass-drop2);
+}
+/* Farbe des dünnen Films: zwei Bögen ganz am Rand, nie ein voller Regenbogen */
+.glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: conic-gradient(
+    from calc(var(--rot, 0) * 1deg),
+    transparent 0deg,
+    oklch(84% 0.12 200 / 0) 18deg,
+    oklch(82% 0.13 205) 46deg,
+    oklch(78% 0.14 300) 78deg,
+    oklch(82% 0.13 350) 104deg,
+    oklch(84% 0.1 30 / 0) 136deg,
+    transparent 190deg,
+    oklch(88% 0.12 95 / 0) 204deg,
+    oklch(88% 0.13 95) 232deg,
+    oklch(84% 0.13 160) 262deg,
+    oklch(82% 0.12 215) 288deg,
+    oklch(82% 0.1 240 / 0) 318deg,
+    transparent 360deg
+  );
+  -webkit-mask: radial-gradient(closest-side, transparent 0, transparent var(--iri-0, 85%), rgba(0, 0, 0, 0.18) var(--iri-1, 91.5%), rgba(0, 0, 0, 0.75) var(--iri-2, 97%), #000 99.5%);
+  mask: radial-gradient(closest-side, transparent 0, transparent var(--iri-0, 85%), rgba(0, 0, 0, 0.18) var(--iri-1, 91.5%), rgba(0, 0, 0, 0.75) var(--iri-2, 97%), #000 99.5%);
+  opacity: var(--glass-iri);
+}
+/* ein Glanzlicht (und sein schwaches Echo an der hinteren Wand) */
+.glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(closest-side, transparent 0, transparent var(--gl-0, 77.5%), var(--glass-glint) var(--gl-1, 82%), var(--glass-glint) var(--gl-2, 86%), transparent var(--gl-3, 90.5%));
+  -webkit-mask: conic-gradient(from 296deg, transparent 0deg, #000 14deg, #000 36deg, transparent 52deg, transparent 178deg, rgba(0, 0, 0, 0.28) 190deg, rgba(0, 0, 0, 0.28) 198deg, transparent 210deg, transparent 360deg);
+  mask: conic-gradient(from 296deg, transparent 0deg, #000 14deg, #000 36deg, transparent 52deg, transparent 178deg, rgba(0, 0, 0, 0.28) 190deg, rgba(0, 0, 0, 0.28) 198deg, transparent 210deg, transparent 360deg);
+}
+.glass > * {
+  position: relative;
+  z-index: 1;
+}
+/* große Kugeln: der Film bleibt dünn, Rand und Glanzlicht werden also im Verhältnis schmaler */
+.glass--l {
+  --gs: 2.2;
+  --iri-0: 92%;
+  --iri-1: 95.5%;
+  --iri-2: 98.4%;
+  --gl-0: 87.6%;
+  --gl-1: 89.6%;
+  --gl-2: 91.6%;
+  --gl-3: 93.8%;
+}
+.glass--m {
+  --gs: 1.5;
+  --iri-0: 89%;
+  --iri-1: 94%;
+  --iri-2: 98%;
+  --gl-0: 83%;
+  --gl-1: 86%;
+  --gl-2: 89%;
+  --gl-3: 92%;
+}
+.glass--s {
+  --gs: 0.34;
+  --iri-0: 74%;
+  --iri-1: 86%;
+  --iri-2: 95%;
+  --gl-0: 66%;
+  --gl-1: 74%;
+  --gl-2: 80%;
+  --gl-3: 88%;
+}
+
+/* Sehr alte Browser ohne oklch() (Safari vor 15.4): eine schlichte, ungetönte Blase statt gar keiner. */
+@supports not (color: oklch(50% 0.1 200)) {
+  .glass {
+    background: radial-gradient(circle at 50% 46%, var(--glass-core) 0%, var(--glass-mid) 70%, var(--line) 100%);
+    box-shadow:
+      inset 0 0 0 1px var(--line-2),
+      inset 0 0 0 2px var(--glass-edge-in);
+  }
+  .glass::before {
+    display: none;
+  }
+}

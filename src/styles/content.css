@@ -1,0 +1,303 @@
+/* ---------- Inhalte, die auf vielen Seiten vorkommen ----------
+   Fließtext, Tabellen, leere Zustände, Platzhalter beim Laden, „Mehr laden“. */
+
+/* Fließtext. Grundform = ein Essay (Serife). .prose--ui = Textseiten wie Impressum (Grotesk). */
+.prose {
+  position: relative;
+  max-width: 34em;
+  padding-top: 24px;
+  font: 400 var(--th-m) / 1.62 var(--font-thought);
+  color: var(--ink);
+  letter-spacing: -0.002em;
+  -webkit-hyphens: manual;
+  hyphens: manual;
+  overflow-wrap: break-word;
+}
+.prose p {
+  margin: 0 0 1.05em;
+  text-wrap: pretty;
+}
+.prose h2 {
+  margin: 1.9em 0 0.65em;
+  font: 700 var(--th-l) / 1.25 var(--font-thought);
+  letter-spacing: -0.008em;
+  text-wrap: balance;
+}
+.prose h3 {
+  margin: 1.6em 0 0.5em;
+  font: 700 1em/1.3 var(--font-thought);
+  text-wrap: balance;
+}
+.prose > :first-child {
+  margin-top: 0;
+}
+.prose > :last-child {
+  margin-bottom: 0;
+}
+.prose a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+  text-decoration-color: var(--accent-glow);
+}
+.prose strong,
+.prose b {
+  font-weight: 700;
+}
+.prose ul,
+.prose ol {
+  margin: 0 0 1.05em;
+  padding-left: 1.3em;
+}
+.prose ul {
+  list-style: disc;
+}
+.prose ol {
+  list-style: decimal;
+}
+.prose li {
+  margin: 0.3em 0;
+  padding-left: 0.2em;
+}
+.prose li::marker {
+  color: var(--ink-3);
+  font-family: var(--font-ui);
+  font-size: 0.85em;
+}
+.prose blockquote {
+  margin: 1.4em 0;
+  padding-left: 1em;
+  border-left: 2px solid var(--line-2);
+  font-style: italic;
+  color: var(--ink-2);
+}
+.prose hr {
+  width: 64px;
+  height: 1px;
+  margin: 2.2em auto;
+  border: 0;
+  background: var(--ink-3);
+}
+.prose code {
+  padding: 0.1em 0.35em;
+  border-radius: var(--r-machine);
+  background: var(--space-2);
+  font: 400 0.82em/1.4 var(--font-machine);
+  letter-spacing: -0.01em;
+}
+.prose pre {
+  margin: 1.4em 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-machine);
+  background: var(--space-2);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  font: 400 14px/1.6 var(--font-machine);
+}
+.prose pre code {
+  padding: 0;
+  background: none;
+  font: inherit;
+}
+.prose.prose--ui {
+  max-width: none;
+  padding-top: 0;
+  font: 400 var(--t-l) / 1.62 var(--font-ui);
+  letter-spacing: 0;
+}
+.prose--ui h2 {
+  margin: 2em 0 0.5em;
+  font: 400 23px/1.2 var(--font-thought);
+  letter-spacing: -0.012em;
+}
+.prose--ui h3 {
+  font: 600 var(--t-l) / 1.3 var(--font-ui);
+}
+.prose--ui strong,
+.prose--ui b {
+  font-weight: 600;
+}
+.prose--ui li::marker {
+  font-size: 1em;
+}
+.prose__lead {
+  color: var(--ink-2);
+  font: italic 400 var(--th-l) / 1.4 var(--font-thought);
+  text-wrap: pretty;
+}
+
+/* Tabellen (Moderation). Auf schmalen Bildschirmen rollt die Tabelle waagerecht in ihrer Hülle. */
+.tablewrap {
+  margin: 0 calc(var(--gutter) * -1);
+  padding: 0 var(--gutter);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.table {
+  width: 100%;
+  font: 400 14px/1.4 var(--font-ui);
+}
+.table caption {
+  padding-bottom: 10px;
+  text-align: left;
+  color: var(--ink-2);
+  font: 600 var(--t-s) / 1.2 var(--font-ui);
+}
+.table th {
+  padding: 10px 16px 10px 0;
+  border-bottom: 1px solid var(--line-2);
+  text-align: left;
+  color: var(--ink-2);
+  font: 600 12.5px/1.2 var(--font-ui);
+  white-space: nowrap;
+}
+.table td {
+  padding: 12px 16px 12px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.table th:last-child,
+.table td:last-child {
+  padding-right: 0;
+}
+.table .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.table__main {
+  display: block;
+  color: var(--ink);
+  font-weight: 600;
+}
+.table__sub {
+  display: block;
+  color: var(--ink-3);
+  font-size: var(--t-s);
+}
+.table__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+/* Leerer Zustand: eine leere Blase, ein Satz, ein nächster Schritt */
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 48px 24px 40px;
+  text-align: center;
+}
+.empty__bubble {
+  display: grid;
+  place-items: center;
+  width: 84px;
+  height: 84px;
+  margin-bottom: 10px;
+  color: var(--ink-2);
+}
+.empty__bubble .ico {
+  width: 26px;
+  height: 26px;
+}
+.empty__title {
+  max-width: 18em;
+  font: 400 23px/1.2 var(--font-thought);
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+.empty__text {
+  max-width: 30em;
+  color: var(--ink-2);
+  font: 400 var(--t-m) / 1.5 var(--font-ui);
+  text-wrap: pretty;
+}
+.empty__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+/* Suchfeld unter einem leeren Zustand (Seite nicht gefunden) */
+.empty__search {
+  max-width: 420px;
+  margin: 0 auto;
+}
+.empty--start {
+  justify-items: start;
+  padding: 24px 0;
+  text-align: left;
+}
+.empty--start .empty__actions {
+  justify-content: flex-start;
+}
+
+/* Platzhalter, solange Inhalte laden */
+.skel {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--space-2);
+}
+.skel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, var(--skel-shine), transparent);
+  transform: translateX(-100%);
+  animation: skel 1.7s ease-in-out infinite;
+}
+@keyframes skel {
+  to {
+    transform: translateX(100%);
+  }
+}
+.skel--line {
+  height: 0.72em;
+  margin: 0.45em 0;
+  border-radius: var(--r-pill);
+}
+.skel--circle {
+  border-radius: 50%;
+}
+.skelpost {
+  display: grid;
+  gap: 10px;
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
+}
+.skelpost__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.skelpost__lines {
+  font-size: var(--th-m);
+}
+
+/* „Mehr laden“ unter einer Liste */
+.loadmore {
+  display: flex;
+  justify-content: center;
+  padding: 20px var(--gutter) 8px;
+}
+
+/* Liste aus Bezeichnung und Wert (Kontoangaben, Kennzahlen) */
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 20px;
+  font: 400 var(--t-m) / 1.45 var(--font-ui);
+}
+.facts dt {
+  color: var(--ink-2);
+}
+.facts dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

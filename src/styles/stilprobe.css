@@ -1,0 +1,175 @@
+/* ---------- Stilprobe (/stilprobe, nur in der Entwicklung) ----------
+   Zeigt jeden Baustein in jedem Zustand. Eigene Klassen beginnen mit .sp – sie ordnen nur an;
+   was zu sehen ist, kommt aus den Stylesheets der Bausteine selbst. */
+.sp {
+  display: grid;
+  gap: 56px;
+  padding-bottom: 40px;
+}
+.sp__section {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+  scroll-margin-top: 72px;
+}
+.sp__section > h2 {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+  font: 400 var(--th-l) / 1.2 var(--font-thought);
+  letter-spacing: -0.012em;
+}
+.sp__block {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+}
+.sp__block > h3 {
+  color: var(--ink-2);
+  font: 600 var(--t-s) / 1.2 var(--font-ui);
+}
+.sp__note {
+  max-width: 44em;
+  color: var(--ink-2);
+  font: 400 var(--t-s) / 1.5 var(--font-ui);
+}
+.sp__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+}
+.sp__row--end {
+  align-items: flex-end;
+}
+.sp__cols {
+  display: grid;
+  gap: 24px 40px;
+  min-width: 0;
+}
+.sp__cols > * {
+  min-width: 0;
+}
+.sp__toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  margin-left: -8px;
+}
+
+/* Farben */
+.sp__swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 16px 12px;
+}
+.sp__swatch {
+  display: grid;
+  gap: 6px;
+  font: 500 var(--t-xs) / 1.3 var(--font-ui);
+  color: var(--ink-2);
+}
+.sp__swatch::before {
+  content: "";
+  height: 56px;
+  border-radius: var(--r-field);
+  background: var(--c);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.sp__swatch code {
+  color: var(--ink);
+  font: 500 var(--t-xs) / 1.3 var(--font-machine);
+}
+
+/* Schrift */
+.sp__type {
+  display: grid;
+  gap: 14px;
+}
+.sp__type > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.sp__type span {
+  color: var(--ink-3);
+  font: 500 var(--t-xs) / 1.3 var(--font-machine);
+}
+.sp__type p {
+  overflow-wrap: anywhere;
+}
+
+/* Blasen */
+.sp__bubbles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 24px 28px;
+}
+.sp__bubble {
+  display: grid;
+  place-items: center;
+  width: var(--d);
+  height: var(--d);
+  flex: none;
+  text-align: center;
+  font: 400 12.5px/1.2 var(--font-thought);
+}
+.sp__bubble > span {
+  max-width: 70%;
+}
+.sp__bubble--text {
+  font-size: 15px;
+}
+.sp__bubble--l {
+  max-width: 100%;
+  font-size: 19px;
+}
+
+/* Icons */
+.sp__icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 16px 8px;
+}
+.sp__icons li {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  color: var(--ink);
+}
+.sp__icons code {
+  color: var(--ink-3);
+  font: 500 11px/1.2 var(--font-machine);
+}
+
+/* Bereich mit fester Darstellung (data-theme am Element): zeigt hell und dunkel nebeneinander */
+.sp__island {
+  display: grid;
+  gap: 18px;
+  align-content: start;
+  min-width: 0;
+  padding: 20px;
+  border-radius: var(--r-pop);
+  background: var(--space);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.sp__island > h3 {
+  color: var(--ink-2);
+  font: 600 var(--t-s) / 1.2 var(--font-ui);
+}
+.sp__frame {
+  max-width: var(--col);
+  min-width: 0;
+}
+.sp__narrow {
+  max-width: var(--col-form);
+  min-width: 0;
+}
+
+@media (min-width: 900px) {
+  .sp__cols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

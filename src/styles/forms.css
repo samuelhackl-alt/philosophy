@@ -1,0 +1,319 @@
+/* ---------- Formulare ----------
+   Ein Feld = Beschriftung, Eingabe, Hinweis, Fehler (src/components/ui/field.tsx).
+   Formulartext ist nie kleiner als 16 px – sonst zoomt Safari am iPhone in das Feld. */
+.form {
+  display: grid;
+  gap: var(--s-5);
+}
+.form__row {
+  display: grid;
+  gap: var(--s-4);
+}
+.form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+  margin-top: var(--s-1);
+}
+.form__actions--end {
+  justify-content: flex-end;
+}
+.form__note {
+  color: var(--ink-2);
+  font: 400 var(--t-s) / 1.5 var(--font-ui);
+}
+@media (min-width: 700px) {
+  .form__row--2 {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.field__label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-3);
+  color: var(--ink);
+  font: 600 14px/1.3 var(--font-ui);
+}
+.field__opt {
+  color: var(--ink-3);
+  font-weight: 400;
+  font-size: var(--t-s);
+}
+.field__help {
+  color: var(--ink-2);
+  font: 400 var(--t-s) / 1.45 var(--font-ui);
+}
+.field__error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--danger);
+  font: 500 var(--t-s) / 1.45 var(--font-ui);
+}
+.field__error .ico {
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  stroke-width: 1.9;
+}
+.field__count {
+  color: var(--ink-3);
+  font: 500 var(--t-xs) / 1.3 var(--font-ui);
+}
+
+.input,
+.textarea,
+.select select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  color: var(--ink);
+  font: 400 var(--t-l) / 1.4 var(--font-ui);
+  -webkit-appearance: none;
+  appearance: none;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.input,
+.select select {
+  height: 48px;
+  padding: 0 16px;
+  border-radius: var(--r-pill);
+}
+.textarea {
+  min-height: 120px;
+  padding: 12px 16px;
+  border-radius: var(--r-field);
+  resize: vertical;
+}
+.input::placeholder,
+.textarea::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+.input:focus-visible,
+.textarea:focus-visible,
+.select select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: var(--r-pill);
+}
+.textarea:focus-visible {
+  border-radius: var(--r-field);
+}
+.input[aria-invalid="true"],
+.textarea[aria-invalid="true"],
+.select select[aria-invalid="true"] {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+.input:disabled,
+.textarea:disabled,
+.select select:disabled {
+  opacity: 0.55;
+}
+/* Safari: eigene Verzierungen von Suchfeldern und automatisch ausgefüllten Feldern zurücknehmen */
+.input[type="search"]::-webkit-search-decoration,
+.input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+.input:-webkit-autofill,
+.input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--ink);
+  box-shadow: 0 0 0 100px var(--space-2) inset;
+}
+
+/* Auswahl: der Pfeil ist ein Stück Rahmen, damit er die Textfarbe trägt */
+.select {
+  position: relative;
+  display: block;
+}
+.select select {
+  padding-right: 44px;
+  text-overflow: ellipsis;
+}
+.select::after {
+  content: "";
+  position: absolute;
+  right: 19px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin-top: -7px;
+  border-right: 1.6px solid var(--ink-2);
+  border-bottom: 1.6px solid var(--ink-2);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+/* Kästchen und Auswahlpunkt: die ganze Zeile ist die Tippfläche */
+.check {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: var(--tap);
+  padding: 10px 0;
+  color: var(--ink);
+  font: 400 var(--t-m) / 1.45 var(--font-ui);
+  cursor: pointer;
+}
+.check input {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  margin: 0;
+  border: 1.5px solid var(--line-2);
+  border-radius: 7px;
+  background: var(--surface);
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+.check input[type="radio"] {
+  border-radius: 50%;
+}
+.check input:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.check input[type="checkbox"]:checked::after {
+  content: "";
+  position: absolute;
+  left: 6.5px;
+  top: 2.5px;
+  width: 6px;
+  height: 11px;
+  border-right: 2px solid var(--accent-ink);
+  border-bottom: 2px solid var(--accent-ink);
+  transform: rotate(42deg);
+}
+.check input[type="radio"]:checked::after {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  background: var(--accent-ink);
+}
+.check input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 7px;
+}
+.check input[type="radio"]:focus-visible {
+  border-radius: 50%;
+}
+.check input[aria-invalid="true"] {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+.check input:disabled {
+  opacity: 0.5;
+}
+.check__text {
+  display: block;
+  min-width: 0;
+}
+.check__help {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--t-s);
+}
+.check .link {
+  position: relative;
+}
+
+/* Meldung zu einem Formular oder Abschnitt: was ist passiert, was kann man tun */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: var(--r-field);
+  background: var(--space-2);
+  color: var(--ink);
+  font: 400 14px/1.5 var(--font-ui);
+}
+.notice .ico {
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  color: var(--ink-2);
+}
+.notice--error {
+  background: var(--danger-soft);
+}
+.notice--error .ico {
+  color: var(--danger);
+}
+.notice--success .ico {
+  color: var(--live);
+}
+.notice b,
+.notice strong {
+  font-weight: 600;
+}
+.notice a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+/* Suchfeld (Pille mit Lupe): <form role="search" class="search"> */
+.search,
+.search label {
+  position: relative;
+  display: block;
+}
+.search .ico {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  margin-top: -9px;
+  width: 18px;
+  height: 18px;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+.search input {
+  width: 100%;
+  height: var(--tap);
+  padding: 0 14px 0 40px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  font: 400 var(--t-l) / 1 var(--font-ui);
+  color: var(--ink);
+  -webkit-appearance: none;
+  appearance: none;
+}
+.search input::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+.search input::-webkit-search-decoration,
+.search input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+.search input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: var(--r-pill);
+}

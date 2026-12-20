@@ -1,0 +1,195 @@
+/* ---------- 2 · Tokens ----------
+   Alle Farben, Schriften, Abstände und Maße der Oberfläche. Stylesheets benutzen nur diese
+   Namen – nie feste Farbwerte.
+
+   Hell und dunkel sind gleichwertig. Jeder Wert steht genau einmal da, in beiden Fassungen:
+
+       --space: var(--L, #F4F7FB) var(--D, #0E1217);
+
+   --L und --D sind zwei Schalter. Der aktive Schalter ist „leer“ gesetzt (initial), dann greift
+   sein Ersatzwert hinter dem Komma; der andere ist ein Leerzeichen und fällt weg. Umgeschaltet
+   wird ganz unten in dieser Datei, an genau drei Stellen:
+     · ohne Wahl folgt die Seite dem System (prefers-color-scheme),
+     · <html data-theme="light|dark"> legt die Darstellung fest (Cookie `theme`, siehe
+       src/lib/theme.ts) – ohne Skript, also ohne Aufblitzen,
+     · data-theme an einem beliebigen Element schaltet nur diesen Bereich um (Stilprobe).
+
+   Umbrüche (in @media fest eingetragen, weil dort keine Variablen möglich sind):
+     < 700 px   iPhone: obere Leiste + untere Tab-Leiste
+     700–1179   iPad: dieselbe Bedienung, Inhalt als 640 px breite Spalte
+     ≥ 1000     Essay-Leseansicht mit Randspalten
+     ≥ 1180     Mac: Navigation links, Hauptspalte, bei Bedarf Seitenspalte
+   ---------------------------------------------------------------------------------------- */
+
+:root,
+[data-theme] {
+  /* Schriftrollen */
+  --font-thought: "Inria Serif", "Inria Serif Fallback", "Iowan Old Style", "Palatino Linotype", Georgia, serif; /* ein Gedanke, ein Essay */
+  --font-ui: "Host Grotesk", "Host Grotesk Fallback", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; /* Oberfläche und alle Zahlen */
+  --font-machine: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace; /* der KI-Agent spricht in Mono */
+
+  /* Schriftgrößen der Oberfläche (Grotesk) */
+  --t-2xs: 10.5px; /* Beschriftung der Tab-Leiste */
+  --t-xs: 12px; /* Meta, Hinweise */
+  --t-s: 13px; /* Beschriftungen, kleine Knöpfe */
+  --t-m: 15px; /* Grundgröße */
+  --t-l: 16px; /* Formulartext – nie kleiner, sonst zoomt iOS */
+  --t-xl: 18px;
+
+  /* Schriftgrößen für Gedanken (Serife) */
+  --th-s: 16.5px;
+  --th-m: 19px; /* eine Thinkle im Strom */
+  --th-l: 21px;
+  --th-xl: 28px; /* Seitentitel am iPhone */
+  --th-2xl: 34px; /* Seitentitel am Mac */
+  --th-3xl: 37px; /* Essay-Titel am iPhone */
+  --th-4xl: 68px; /* Essay-Titel am Mac */
+
+  /* Farbrollen */
+  --space: var(--L, #f4f7fb) var(--D, #0e1217); /* die Luft: Seitenhintergrund */
+  --space-2: var(--L, #e9eef5) var(--D, #171d25); /* dichtere Luft: Mulden, Schienen, Maschinenflächen */
+  --surface: var(--L, #ffffff) var(--D, #151a21); /* deckende Flächen: Leisten, Blätter, Eingabefelder */
+  --ink: var(--L, #0f141b) var(--D, #e9eef4); /* Text */
+  --ink-2: var(--L, #47525f) var(--D, #b2bcc8); /* zweitrangiger Text (7,0:1 auf --space) */
+  --ink-3: var(--L, #627080) var(--D, #8894a2); /* Meta (4,7:1 auf --space) */
+  --line: var(--L, rgba(15, 20, 27, 0.1)) var(--D, rgba(233, 238, 244, 0.11)); /* Haarlinien */
+  --line-2: var(--L, rgba(15, 20, 27, 0.2)) var(--D, rgba(233, 238, 244, 0.22)); /* Umrisse von Bedienelementen */
+  --accent: var(--L, #2b45d4) var(--D, #a9b8ff); /* Ultramarin: das, was man als Nächstes tut */
+  --accent-ink: var(--L, #ffffff) var(--D, #0b1020);
+  --accent-soft: var(--L, rgba(43, 69, 212, 0.08)) var(--D, rgba(169, 184, 255, 0.13));
+  --accent-glow: var(--L, rgba(43, 69, 212, 0.42)) var(--D, rgba(169, 184, 255, 0.3));
+  --live: var(--L, #12a070) var(--D, #53d6a2); /* live: Menschen online, Mikrofon offen */
+  --danger: var(--L, #b3261e) var(--D, #ff9c8f); /* Fehler und Unwiderrufliches – sparsam */
+  --danger-ink: var(--L, #ffffff) var(--D, #2a0b07);
+  --danger-soft: var(--L, rgba(179, 38, 30, 0.07)) var(--D, rgba(255, 156, 143, 0.12));
+
+  /* Hilfswerte */
+  --haze: var(--L, rgba(255, 255, 255, 0.96)) var(--D, rgba(126, 156, 206, 0.1)); /* heller Schein hinter dem Blasenfeld */
+  --scrim: var(--L, rgba(15, 20, 27, 0.36)) var(--D, rgba(4, 6, 9, 0.62)); /* Abdunklung hinter Blättern und Dialogen */
+  --press: var(--L, rgba(0, 0, 0, 0.08)) var(--D, rgba(255, 255, 255, 0.14)); /* Zeiger über gefüllten Knöpfen */
+  --seg-thumb: var(--L, #ffffff) var(--D, #252d38);
+  --skel-shine: var(--L, rgba(255, 255, 255, 0.75)) var(--D, rgba(255, 255, 255, 0.05));
+
+  /* Schatten */
+  --sheet-shadow: var(--L, 0 -12px 44px rgba(15, 20, 27, 0.16)) var(--D, 0 -12px 44px rgba(0, 0, 0, 0.5));
+  --shadow-pop: var(--L, 0 18px 40px -18px rgba(15, 20, 27, 0.32), 0 2px 6px -2px rgba(15, 20, 27, 0.1))
+    var(--D, 0 18px 40px -14px rgba(0, 0, 0, 0.75), 0 2px 6px -2px rgba(0, 0, 0, 0.4));
+  --shadow-float: var(--L, 0 14px 30px -18px rgba(15, 20, 27, 0.35)) var(--D, 0 14px 30px -16px rgba(0, 0, 0, 0.7));
+  --shadow-thumb: var(--L, 0 0 0 1px rgba(15, 20, 27, 0.1), 0 1px 2px rgba(15, 20, 27, 0.08)) var(--D, 0 0 0 1px rgba(233, 238, 244, 0.11));
+
+  /* Aufnahmen (Video-Standbild): immer dunkel, in beiden Darstellungen */
+  --poster-0: var(--L, #1a222d) var(--D, #1b2430);
+  --poster-1: var(--L, #0d1117) var(--D, #0a0d12);
+  --on-media: #ffffff;
+  --on-media-2: rgba(255, 255, 255, 0.86);
+  --media-chip: rgba(8, 11, 15, 0.62);
+  --media-play: rgba(255, 255, 255, 0.95);
+  --media-play-ink: #0f141b;
+
+  /* Farbton je Thema: jedes Thema setzt --h (OKLCH-Farbton, 0–359). Töne werden daraus berechnet, nie gespeichert. */
+  --h: 230;
+  --thema-dot-lc: var(--L, 68% 0.13) var(--D, 78% 0.12); /* der kleine Themen-Punkt */
+  --cover-lc: var(--L, 95.5% 0.022) var(--D, 24% 0.028); /* Essay-Umschläge */
+  --cover-ring-lc: var(--L, 52% 0.09) var(--D, 78% 0.09);
+
+  /* Profilbild ohne Foto: matt und zweifarbig, damit es nie wie Glas wirkt */
+  --avatar-a-lc: var(--L, 88% 0.045) var(--D, 44% 0.05);
+  --avatar-b-lc: var(--L, 81% 0.062) var(--D, 36% 0.06);
+  --avatar-ink-lc: var(--L, 30% 0.05) var(--D, 94% 0.03);
+
+  /* Glas: hier stehen nur Zahlen; die Farben berechnet jede Blase aus ihrem eigenen --h */
+  --glass-core: var(--L, rgba(255, 255, 255, 0.66)) var(--D, rgba(255, 255, 255, 0.03));
+  --glass-mid: var(--L, rgba(255, 255, 255, 0.42)) var(--D, rgba(255, 255, 255, 0.045));
+  --glass-band-lc: var(--L, 94% 0.034) var(--D, 62% 0.08);
+  --glass-band-a: var(--L, 0.6) var(--D, 0.13);
+  --glass-rim-lc: var(--L, 86% 0.068) var(--D, 72% 0.11);
+  --glass-rim-a: var(--L, 0.82) var(--D, 0.32);
+  --glass-edge-lc: var(--L, 58% 0.07) var(--D, 88% 0.05);
+  --glass-edge-a: var(--L, 0.44) var(--D, 0.42);
+  --glass-edge-in: var(--L, rgba(255, 255, 255, 0.95)) var(--D, rgba(255, 255, 255, 0.06));
+  --glass-shade-lc: var(--L, 72% 0.09) var(--D, 70% 0.12);
+  --glass-shade-a: var(--L, 0.28) var(--D, 0.2);
+  --glass-drop: var(--L, 0 16px 24px -16px) var(--D, 0 0 30px -10px);
+  --glass-drop-lc: var(--L, 48% 0.08) var(--D, 72% 0.1);
+  --glass-drop-a: var(--L, 0.34) var(--D, 0.24);
+  --glass-drop2: var(--L, 0 2px 5px -2px rgba(15, 20, 27, 0.1)) var(--D, 0 0 0 0 transparent);
+  --glass-glint: var(--L, rgba(255, 255, 255, 1)) var(--D, rgba(255, 255, 255, 0.85));
+  --glass-bed-lc: var(--L, 76% 0.07) var(--D, 70% 0.05);
+  --glass-bed-a: var(--L, 0.32) var(--D, 0);
+  --glass-iri: var(--L, 0.58) var(--D, 0.9);
+
+  /* Abstände (4er-Raster) */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --s-10: 40px;
+  --s-12: 48px;
+  --s-16: 64px;
+
+  /* Formen und Maße */
+  --r-pill: 999px; /* Knöpfe, Chips, einzeilige Felder */
+  --r-field: 14px; /* mehrzeilige Felder, Auswahl */
+  --r-media: 14px; /* Aufnahmen, Essay-Karten */
+  --r-pop: 18px; /* Menüs */
+  --r-sheet: 28px; /* Blätter und Dialoge */
+  --r-machine: 4px; /* alles, was vom KI-Agenten kommt */
+  --tap: 44px; /* kleinste Tippfläche */
+  --topbar-h: 48px;
+  --tabbar-h: 58px;
+  --viewbar-h: 52px;
+  --col: 620px; /* Hauptspalte am Mac */
+  --col-text: 680px; /* Textseiten */
+  --col-form: 420px; /* schmale Formulare */
+
+  /* Ebenen */
+  --z-bar: 30;
+  --z-tabbar: 40;
+  --z-menu: 60;
+  --z-toast: 80;
+  --z-skip: 100;
+
+  /* Bewegung */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-spring: cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+/* Seitenrand: am iPhone 16 px, am Mac liegt der Inhalt im Raster. */
+:root {
+  --gutter: 16px;
+  /* Höhe dessen, was am unteren Rand fest steht (Tab-Leiste, Antwortleiste); siehe frame.css */
+  --dock: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px));
+}
+@media (min-width: 1180px) {
+  :root {
+    --gutter: 0px;
+    --dock: 0px;
+  }
+}
+
+/* ---------- Hell / Dunkel umschalten (nur hier) ---------- */
+:root {
+  --L: initial;
+  --D: ;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --L: ;
+    --D: initial;
+    color-scheme: dark;
+  }
+}
+[data-theme="light"] {
+  --L: initial;
+  --D: ;
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --L: ;
+  --D: initial;
+  color-scheme: dark;
+}

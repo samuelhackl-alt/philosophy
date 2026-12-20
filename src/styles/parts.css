@@ -1,0 +1,644 @@
+/* ---------- 5 · Kleine Bausteine ----------
+   Profilbild, Live-Punkt, Knöpfe, Umschalter, Reiter, Themen, Resonanz, Wellenform, Abzeichen. */
+
+/* Profilbild: mit Absicht flach und matt, damit es nie wie Glas wirkt.
+   Farbton (--ah) und Teilungswinkel (--aa) kommen aus dem Namen (src/components/ui/avatar.tsx). */
+.avatar {
+  --ah: 230;
+  --aa: 140deg;
+  --as: 32px;
+  position: relative;
+  width: var(--as);
+  height: var(--as);
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: linear-gradient(var(--aa), oklch(var(--avatar-a-lc) var(--ah)) 0 50%, oklch(var(--avatar-b-lc) calc(var(--ah) + 24)) 50% 100%);
+  color: oklch(var(--avatar-ink-lc) var(--ah));
+  font: 600 calc(var(--as) * 0.36) / 1 var(--font-ui);
+  letter-spacing: 0.01em;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.avatar--xs {
+  --as: 20px;
+}
+.avatar--s {
+  --as: 28px;
+}
+.avatar--m {
+  --as: 40px;
+}
+.avatar--l {
+  --as: 44px;
+}
+.avatar--xl {
+  --as: 72px;
+}
+.avatar--2xl {
+  --as: 104px;
+}
+@supports not (color: oklch(50% 0.1 200)) {
+  .avatar {
+    background: var(--space-2);
+    color: var(--ink-2);
+  }
+}
+
+/* Live: der grüne Punkt für „n online“, „n hier“, „Aufnahme läuft“ */
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-2);
+  font: 500 12.5px/1 var(--font-ui);
+  white-space: nowrap;
+}
+.live__dot {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--live);
+  flex: none;
+}
+.live__dot::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1px solid var(--live);
+  opacity: 0.45;
+  animation: ping 2.6s var(--ease-out) infinite;
+}
+@keyframes ping {
+  0% {
+    transform: scale(0.55);
+    opacity: 0.7;
+  }
+  70%,
+  100% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+
+/* Knöpfe. Genau einer pro Ansicht ist --primary.
+   --primary    das, was man als Nächstes tut (Ultramarin)
+   --secondary  gleichrangige Wege daneben (Umriss)
+   --quiet      Nebensächliches (nur Text)
+   --danger     Unwiderrufliches, erst im Bestätigungsdialog
+   Größen: --s (34 px, Tippfläche bleibt 44 px), ohne Zusatz (44 px), --l (52 px); --wide füllt die Breite. */
+.btn {
+  --btn-ink: var(--ink);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--tap);
+  padding: 0 20px;
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--btn-ink);
+  font: 600 var(--t-m) / 1 var(--font-ui);
+  white-space: nowrap;
+  text-align: center;
+  -webkit-user-select: none;
+  user-select: none;
+  transition:
+    transform 0.12s ease,
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.btn:active {
+  transform: scale(0.97);
+}
+.btn--primary {
+  --btn-ink: var(--accent-ink);
+  background: var(--accent);
+}
+.btn--secondary {
+  border-color: var(--line-2);
+}
+.btn--secondary[aria-current],
+.btn--secondary[aria-pressed="true"] {
+  --btn-ink: var(--space);
+  background: var(--ink);
+  border-color: var(--ink);
+}
+.btn--quiet {
+  --btn-ink: var(--ink-2);
+  padding: 0 14px;
+}
+.btn--danger {
+  --btn-ink: var(--danger-ink);
+  background: var(--danger);
+}
+.btn--s {
+  min-height: 34px;
+  padding: 0 15px;
+  font-size: var(--t-s);
+}
+.btn--l,
+.btn--block {
+  min-height: 52px;
+  padding: 0 26px;
+  font-size: var(--th-s);
+}
+.btn--wide,
+.btn--block {
+  width: 100%;
+}
+.btn .ico {
+  width: 20px;
+  height: 20px;
+}
+.btn > .ico:first-child {
+  margin-left: -4px;
+}
+.btn > .ico:last-child:not(:first-child) {
+  margin-right: -4px;
+}
+.btn--s .ico {
+  width: 16px;
+  height: 16px;
+}
+.btn:disabled,
+.btn[aria-disabled="true"] {
+  opacity: 0.42;
+  pointer-events: none;
+}
+/* beschäftigt: die Beschriftung bleibt als Platzhalter stehen, darüber dreht sich ein Ring */
+.btn[aria-busy="true"] {
+  color: transparent;
+  pointer-events: none;
+}
+.btn[aria-busy="true"]::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border-radius: 50%;
+  border: 2px solid var(--btn-ink);
+  border-right-color: transparent;
+  animation: spin 0.7s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Folgen: klein, daneben steht immer ein Name. Gedrückt = „Du folgst“. */
+.btn--follow {
+  min-height: 34px;
+  padding: 0 15px;
+  font-size: var(--t-s);
+  border-color: var(--line-2);
+}
+.btn--s::after,
+.btn--follow::after,
+.seg__opt::after,
+.chip::after,
+.thema::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 100%;
+  min-width: var(--tap);
+  height: var(--tap);
+  transform: translate(-50%, -50%);
+}
+.btn--follow[aria-pressed="true"] {
+  --btn-ink: var(--space);
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+/* Knopf, der nur ein Icon zeigt (immer mit aria-label) */
+.iconbtn {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: var(--tap);
+  height: var(--tap);
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-2);
+  transition:
+    transform 0.12s ease,
+    color 0.15s ease;
+}
+.iconbtn:active {
+  transform: scale(0.92);
+}
+.iconbtn[aria-pressed="true"] {
+  color: var(--accent);
+}
+.iconbtn[aria-pressed="true"] .ico {
+  fill: currentColor;
+}
+.iconbtn:disabled {
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+/* Textlink in der Oberfläche (in Fließtext übernimmt .prose) */
+.link {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+  text-decoration-color: var(--accent-glow);
+}
+
+/* Umschalter mit gleitendem Daumen: --n = Anzahl, --i = gewählte Stelle (0 …) */
+.seg {
+  --n: 2;
+  --i: 0;
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: repeat(var(--n), 1fr);
+  height: 36px;
+  padding: 3px;
+  border-radius: var(--r-pill);
+  background: var(--space-2);
+}
+.seg::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / var(--n));
+  border-radius: var(--r-pill);
+  background: var(--seg-thumb);
+  box-shadow: var(--shadow-thumb);
+  transform: translateX(calc(100% * var(--i)));
+  transition: transform 0.3s var(--ease-out);
+}
+.seg__opt {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  min-width: 70px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: none;
+  color: var(--ink-2);
+  font: 500 13.5px/1 var(--font-ui);
+  white-space: nowrap;
+}
+.seg__opt[aria-pressed="true"],
+.seg__opt[aria-current] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.seg--wide {
+  display: grid;
+  width: 100%;
+}
+.seg--wide .seg__opt {
+  min-width: 0;
+  padding: 0 8px;
+}
+
+/* Reiter: Links zu Ansichten derselben Seite („Für dich · Neu · Resonanz“) */
+.tabs {
+  display: flex;
+  gap: var(--s-6);
+  padding: 0 var(--gutter);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+.tabs__tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: var(--tap);
+  color: var(--ink-2);
+  font: 500 14.5px/1 var(--font-ui);
+  white-space: nowrap;
+}
+.tabs__tab[aria-current] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.tabs__tab[aria-current]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--ink);
+}
+.tabs__tab:focus-visible {
+  outline-offset: -2px;
+}
+.tabs__count {
+  color: var(--ink-3);
+  font-weight: 500;
+}
+
+/* Thema: ein kleiner Ring im Farbton des Themas */
+.dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 50%;
+  background: oklch(var(--thema-dot-lc) var(--h) / 0.28);
+  box-shadow: inset 0 0 0 1.5px oklch(var(--thema-dot-lc) var(--h));
+}
+.themen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+.thema {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  color: var(--ink-2);
+  font: 500 12.5px/1 var(--font-ui);
+  white-space: nowrap;
+}
+.thema::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 50%;
+  background: oklch(var(--thema-dot-lc) var(--h) / 0.28);
+  box-shadow: inset 0 0 0 1.5px oklch(var(--thema-dot-lc) var(--h));
+}
+
+/* Chip: ein Thema zum Auswählen oder Ansteuern */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 14px 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--ink);
+  font: 500 14.5px/1 var(--font-ui);
+  white-space: nowrap;
+  transition:
+    transform 0.12s ease,
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+.chip::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border-radius: 50%;
+  background: oklch(var(--thema-dot-lc) var(--h) / 0.28);
+  box-shadow: inset 0 0 0 1.5px oklch(var(--thema-dot-lc) var(--h));
+}
+.chip .ico {
+  display: none;
+  margin-right: -3px;
+}
+.chip[aria-pressed="true"],
+.chip[aria-current] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.chip[aria-pressed="true"] .ico {
+  display: block;
+}
+.chip:active {
+  transform: scale(0.97);
+}
+.chip:disabled {
+  opacity: 0.42;
+  pointer-events: none;
+}
+@supports not (color: oklch(50% 0.1 200)) {
+  .dot,
+  .thema::before,
+  .chip::before {
+    background: var(--line);
+    box-shadow: inset 0 0 0 1.5px var(--ink-3);
+  }
+}
+
+.sectionlabel {
+  font: 600 var(--t-s) / 1.2 var(--font-ui);
+  color: var(--ink-2);
+  letter-spacing: 0.005em;
+}
+
+/* Abzeichen: kleine, ruhige Kennzeichnung („Beispielprofil“, „Entwurf“) */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  flex: none;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-pill);
+  color: var(--ink-2);
+  font: 500 11.5px/1 var(--font-ui);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.badge--accent {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.badge--danger {
+  border-color: transparent;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-weight: 600;
+}
+.badge--live::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--live);
+}
+/* Zähler (ungelesene Mitteilungen) */
+.badge--count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  justify-content: center;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: 600 11.5px/20px var(--font-ui);
+  letter-spacing: 0;
+}
+/* „KI“: eckig und in Mono – die Maschine ist anderer Art, keine Warnung */
+.badge--ki,
+.ki__badge {
+  display: inline-grid;
+  place-items: center;
+  height: 20px;
+  padding: 0 6px;
+  flex: none;
+  border: 0;
+  border-radius: 3px;
+  background: var(--ink);
+  color: var(--space);
+  font: 600 11px/1 var(--font-machine);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Resonanz: immer eine kleine Glasblase mit der Zahl. Resonanz geben lässt sie wachsen. */
+.reso {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--tap);
+  min-width: var(--tap);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: 500 var(--t-s) / 1 var(--font-ui);
+}
+.reso__orb {
+  --d: 36px;
+  width: var(--d);
+  height: var(--d);
+  flex: none;
+  display: grid;
+  place-items: center;
+  transition:
+    transform 0.5s var(--ease-spring),
+    width 0.4s var(--ease-spring),
+    height 0.4s var(--ease-spring);
+}
+.reso__orb .num {
+  font: 600 11px/1 var(--font-ui);
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+.reso:active .reso__orb {
+  transform: scale(1.14);
+  transition-duration: 0.12s;
+}
+.reso[aria-pressed="true"] {
+  color: var(--accent);
+}
+.reso[aria-pressed="true"] .reso__orb {
+  box-shadow:
+    inset 0 0 0 1.5px var(--accent),
+    inset 0 0 0 2.5px var(--glass-edge-in),
+    var(--glass-drop) oklch(var(--glass-drop-lc) var(--h) / var(--glass-drop-a)),
+    0 0 0 4px var(--accent-soft);
+}
+.reso[aria-pressed="true"] .reso__orb .num {
+  color: var(--accent);
+}
+
+/* Wellenform und Abspieler: jeder Balken ist ein <i style="--v:0.42"> (Höhe 0–1) */
+.wave {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  min-width: 0;
+  flex: 1;
+}
+.wave i {
+  flex: 1 1 2px;
+  min-width: 1.5px;
+  max-width: 3px;
+  height: calc(var(--v, 0.3) * 100%);
+  min-height: 3px;
+  border-radius: 2px;
+  background: var(--ink-3);
+  opacity: 0.5;
+}
+.wave i.is-on {
+  background: var(--ink);
+  opacity: 1;
+}
+.player {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.player__btn {
+  display: grid;
+  place-items: center;
+  width: var(--tap);
+  height: var(--tap);
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--space);
+  transition: transform 0.12s ease;
+}
+.player__btn:active {
+  transform: scale(0.94);
+}
+.player__btn .ico {
+  width: 20px;
+  height: 20px;
+  margin-left: 2px;
+}
+.player__time {
+  flex: none;
+  color: var(--ink-2);
+  font: 500 12.5px/1 var(--font-ui);
+}
