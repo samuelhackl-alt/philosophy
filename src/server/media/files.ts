@@ -8,7 +8,8 @@ import { env } from "@/lib/env";
 
 /** Ordner, in dem Aufnahmen liegen. Dateinamen werden immer selbst erzeugt, nie vom Nutzer übernommen. */
 export function mediaDir(): string {
-  const dir = path.join(env.DATA_DIR, "media");
+  // Der Kommentar hält den Paketierer davon ab, jeden Ordner namens „media“ ins Produktionspaket zu kopieren.
+  const dir = path.join(/* turbopackIgnore: true */ env.DATA_DIR, "media");
   mkdirSync(dir, { recursive: true });
   return dir;
 }

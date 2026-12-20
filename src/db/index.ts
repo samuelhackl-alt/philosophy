@@ -29,7 +29,7 @@ const store: Store = (globalStore.__thinkleDb ??= {});
 let wrapper: Db | undefined;
 
 export function databaseFile(): string {
-  return path.join(env.DATA_DIR, "thinkle.db");
+  return path.join(/* turbopackIgnore: true */ env.DATA_DIR, "thinkle.db");
 }
 
 export function getSqlite(): Sqlite {
