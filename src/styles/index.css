@@ -36,6 +36,13 @@
 @import "./thinkle.css";
 @import "./essay.css";
 @import "./media.css";
+@import "./account.css";
+@import "./editor.css";
+@import "./themen.css";
+@import "./koepfe.css";
+@import "./sammlung.css";
+@import "./admin.css";
+@import "./texte.css";
 @import "./stilprobe.css";
 
 /* Bewegung, Zeigergeräte, „weniger Bewegung“ – immer zuletzt */

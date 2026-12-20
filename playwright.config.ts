@@ -32,6 +32,8 @@ export default defineConfig({
     timezoneId: "Europe/Berlin",
     trace: "off",
     screenshot: "only-on-failure",
+    // Für Aufnahmen im Test: Chromium liefert ein künstliches Mikrofon- und Kamerabild und fragt nicht nach.
+    launchOptions: { args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] },
   },
   projects: [
     { name: "iphone", use: { ...devices["iPhone 15 Pro"], browserName: "chromium" } },
