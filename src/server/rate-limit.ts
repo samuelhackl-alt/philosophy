@@ -59,6 +59,8 @@ export const RATE = {
   passwordResetPerAccount: { limit: 3, windowMs: HOUR },
   verifyMailPerAccount: { limit: 3, windowMs: HOUR },
   postPerUser: { limit: 30, windowMs: 10 * MINUTE },
+  /** Der Essay-Editor speichert alle paar Sekunden von selbst. */
+  essaySavePerUser: { limit: 400, windowMs: 10 * MINUTE },
   uploadPerUser: { limit: 20, windowMs: 10 * MINUTE },
   reportPerUser: { limit: 10, windowMs: HOUR },
   followPerUser: { limit: 120, windowMs: 10 * MINUTE },
