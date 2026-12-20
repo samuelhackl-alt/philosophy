@@ -14,7 +14,7 @@ export default function GlobalError({ error, retry }: { error: unknown; retry: (
   }, [error]);
 
   return (
-    <html lang={site.language}>
+    <html lang={site.language} data-scroll-behavior="smooth">
       <body>
         <title>{`Fehler – ${site.name}`}</title>
         <main className="main lonepage">

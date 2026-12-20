@@ -234,7 +234,8 @@
   margin-left: auto;
   letter-spacing: .02em;
   text-transform: none;
-  color: var(--ink-3);
+  /* --ink-2, nicht --ink-3: auf der dichteren Maschinenfläche wäre Meta-Grau zu schwach (unter 4,5:1) */
+  color: var(--ink-2);
   font: 400 12px/1 var(--font-ui);
 }
 .ki__text {

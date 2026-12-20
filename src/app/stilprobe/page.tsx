@@ -53,6 +53,7 @@ const colors: Array<[token: string, role: string]> = [
   ["--ink-3", "Meta"],
   ["--line", "Haarlinien"],
   ["--line-2", "Umrisse"],
+  ["--field-line", "Rand von Feldern"],
   ["--accent", "der nächste Schritt"],
   ["--accent-soft", "gewählt, leise"],
   ["--live", "live"],

@@ -1,3 +1,5 @@
+import type { Metadata } from "next";
+
 import { Page, SideBlock } from "@/components/shell/page";
 import { OnlineCount } from "@/components/shell/presence";
 import { LinkButton } from "@/components/ui/button";
@@ -6,6 +8,9 @@ import { LoginPrompt } from "@/components/ui/login-prompt";
 import { TopicChip } from "@/components/ui/topic";
 import { getViewer } from "@/server/auth/viewer";
 import { listTopicRefs } from "@/server/topics";
+
+// Titel und Beschreibung kommen aus dem Root-Layout (Name und Leitsatz der Plattform).
+export const metadata: Metadata = { alternates: { canonical: "/" } };
 
 /** Der Denkraum. Solange noch nichts geteilt wurde: ein ruhiger Anfang mit den Themen. */
 export default async function HomePage() {

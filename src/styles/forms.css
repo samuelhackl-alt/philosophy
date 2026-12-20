@@ -75,7 +75,8 @@
   display: block;
   width: 100%;
   min-width: 0;
-  border: 1px solid var(--line-2);
+  /* kräftiger als andere Umrisse: der Rand ist das Einzige, woran man ein leeres Feld erkennt */
+  border: 1px solid var(--field-line);
   background: var(--surface);
   color: var(--ink);
   font: 400 var(--t-l) / 1.4 var(--font-ui);
@@ -175,7 +176,7 @@
   height: 22px;
   flex: none;
   margin: 0;
-  border: 1.5px solid var(--line-2);
+  border: 1.5px solid var(--field-line);
   border-radius: 7px;
   background: var(--surface);
   -webkit-appearance: none;

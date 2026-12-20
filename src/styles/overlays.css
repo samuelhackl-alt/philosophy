@@ -257,6 +257,12 @@ dialog.overlay[open] .overlay__scrim {
   width: max-content;
   min-width: 248px;
   max-width: min(320px, calc(100vw - 24px));
+  /* niedrige Fenster (iPhone quer, kleines iPhone): das Menü rollt in sich, statt unten abgeschnitten zu werden */
+  max-height: calc(100vh - var(--topbar-h) - var(--dock) - 20px);
+  max-height: calc(100dvh - var(--topbar-h) - var(--dock) - env(safe-area-inset-top, 0px) - 20px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   padding: 6px;
   border-radius: var(--r-pop);
   background: var(--surface);

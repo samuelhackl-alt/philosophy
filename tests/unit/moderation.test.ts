@@ -1,0 +1,453 @@
+import { and, eq } from "drizzle-orm";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { limits } from "@/config/site";
+import { db, schema } from "@/db";
+import { newId } from "@/lib/ids";
+import {
+  countOpenReports,
+  createReport,
+  createTopic,
+  deleteTopic,
+  dismissReport,
+  hidePostAsAdmin,
+  listAccounts,
+  listHiddenPosts,
+  listReports,
+  listTopicsForAdmin,
+  reinstateAccount,
+  resolveReport,
+  suspendAccount,
+  unhidePostAsAdmin,
+  updateTopic,
+} from "@/server/moderation";
+import { listNotifications } from "@/server/notifications";
+import { createThinkle } from "@/server/posts/mutations";
+import { getPost } from "@/server/posts/queries";
+import { recordPulse } from "@/server/presence";
+import { RATE, resetAllRateLimits } from "@/server/rate-limit";
+import { searchPosts } from "@/server/search/query";
+import { listTopicRefs } from "@/server/topics";
+
+import { makeUser } from "../helpers/factories";
+
+type Person = { id: string; isAdmin: boolean };
+let helene: Person, tariq: Person, emil: Person, admin: Person, zweiteLeitung: Person;
+
+function must<T extends { ok: boolean }>(result: T): Extract<T, { ok: true }> {
+  if (!result.ok) throw new Error(`unerwarteter Fehler: ${JSON.stringify(result)}`);
+  return result as Extract<T, { ok: true }>;
+}
+function error(result: { ok: boolean; error?: string }): string {
+  if (result.ok) throw new Error("Fehler erwartet, aber es hat geklappt");
+  return result.error ?? "";
+}
+function thinkle(authorId: string, body: string): string {
+  return must(createThinkle({ authorId, kind: "text", body })).id;
+}
+function report(reporterId: string, targetId: string, targetType: "post" | "user" = "post") {
+  return createReport({ reporterId, targetType, targetId, reason: "spam", details: "" });
+}
+/** Verschiebt den Zeitpunkt einer Meldung, damit die Reihenfolge im Test feststeht. */
+function backdate(reportId: string, ms: number) {
+  db.update(schema.reports).set({ createdAt: Date.now() - ms }).where(eq(schema.reports.id, reportId)).run();
+}
+function statusOf(reportId: string) {
+  return db.select().from(schema.reports).where(eq(schema.reports.id, reportId)).get()!;
+}
+
+beforeAll(() => {
+  helene = makeUser("helene", { displayName: "Helene Brandt" });
+  tariq = makeUser("tariq", { displayName: "Tariq Özdemir" });
+  emil = makeUser("emil");
+  admin = makeUser("leitung", { role: "admin" });
+  zweiteLeitung = makeUser("leitung2", { role: "admin" });
+  listTopicRefs();
+});
+
+beforeEach(() => {
+  resetAllRateLimits();
+  db.delete(schema.reports).run();
+});
+
+describe("Melden", () => {
+  it("nimmt eine Meldung zu einem Beitrag und zu einem Konto an", () => {
+    const post = thinkle(helene.id, "Ein gemeldeter Gedanke.");
+    const first = must(createReport({ reporterId: tariq.id, targetType: "post", targetId: post, reason: "beleidigung", details: "  Zeile eins.\r\n\r\n\r\n\r\nZeile zwei.  " }));
+    expect(statusOf(first.id)).toMatchObject({ status: "open", reason: "beleidigung", details: "Zeile eins.\n\nZeile zwei.", reporterId: tariq.id });
+    must(report(tariq.id, helene.id, "user"));
+    // Eine Meldung blendet nichts aus.
+    expect(getPost(post, null)).not.toBeNull();
+  });
+
+  it("prüft Grund, Ziel und Länge der Erläuterung", () => {
+    const post = thinkle(helene.id, "Noch ein Gedanke.");
+    expect(error(createReport({ reporterId: tariq.id, targetType: "post", targetId: post, reason: "unsinn" as never }))).toContain("Grund");
+    expect(error(createReport({ reporterId: tariq.id, targetType: "thema" as never, targetId: post, reason: "spam" }))).toBeTruthy();
+    expect(error(createReport({ reporterId: tariq.id, targetType: "post", targetId: "x' OR 1=1", reason: "spam" }))).toBeTruthy();
+    expect(error(createReport({ reporterId: tariq.id, targetType: "post", targetId: post, reason: "spam", details: "x".repeat(limits.reportDetailsChars + 1) }))).toContain(String(limits.reportDetailsChars));
+    must(createReport({ reporterId: tariq.id, targetType: "post", targetId: post, reason: "spam", details: "x".repeat(limits.reportDetailsChars) }));
+    expect(error(createReport({ reporterId: emil.id, targetType: "post", targetId: post, reason: "sonstiges", details: "   " }))).toContain("Beschreib");
+    expect(db.select().from(schema.reports).all()).toHaveLength(1);
+  });
+
+  it("lässt nichts Eigenes melden", () => {
+    const post = thinkle(helene.id, "Mein eigener Gedanke.");
+    expect(error(report(helene.id, post))).toContain("Eigene Beiträge");
+    expect(error(report(helene.id, helene.id, "user"))).toContain("eigenes Konto");
+  });
+
+  it("lässt je Mitglied und Ziel nur eine offene Meldung zu", () => {
+    const post = thinkle(helene.id, "Ein doppelt gemeldeter Gedanke.");
+    const first = must(report(tariq.id, post));
+    expect(error(report(tariq.id, post))).toContain("bereits gemeldet");
+    // Ein anderes Mitglied darf denselben Beitrag melden.
+    must(report(emil.id, post));
+    // Nach der Bearbeitung ist eine neue Meldung wieder möglich.
+    must(dismissReport(first.id, admin.id));
+    must(report(tariq.id, post));
+    // Dieselbe Kennung als Konto ist ein anderes Ziel.
+    must(report(tariq.id, helene.id, "user"));
+    expect(error(report(tariq.id, helene.id, "user"))).toContain("bereits gemeldet");
+  });
+
+  it("nimmt nur Meldungen zu öffentlich Sichtbarem an", () => {
+    expect(error(report(tariq.id, "gibtesnicht234"))).toContain("gibt es nicht mehr");
+    expect(error(report(tariq.id, "gibtesnicht234", "user"))).toContain("gibt es nicht mehr");
+    const post = thinkle(helene.id, "Ein bald verborgener Gedanke.");
+    must(hidePostAsAdmin(post, admin.id, "Test der Moderation"));
+    expect(error(report(tariq.id, post))).toContain("gibt es nicht mehr");
+    const gesperrt = makeUser(`gesperrt${newId(4)}`, { status: "suspended" });
+    expect(error(report(tariq.id, gesperrt.id, "user"))).toContain("gibt es nicht mehr");
+    // Gesperrte Konten melden nichts.
+    const anderer = thinkle(helene.id, "Ein Gedanke für alle.");
+    expect(error(report(gesperrt.id, anderer))).toBeTruthy();
+    expect(error(report("unbekannt12345", anderer))).toBeTruthy();
+  });
+
+  it("begrenzt die Zahl der Meldungen pro Stunde", () => {
+    const posts = Array.from({ length: RATE.reportPerUser.limit + 1 }, (_, index) => thinkle(helene.id, `Gedanke Nummer ${index}.`));
+    for (const post of posts.slice(0, RATE.reportPerUser.limit)) must(report(tariq.id, post));
+    expect(error(report(tariq.id, posts[RATE.reportPerUser.limit]!))).toContain("Versuch es");
+    // Abgelehnte Versuche (doppelt, eigenes) verbrauchen nichts: Emil kann weiter melden.
+    for (let index = 0; index < 20; index++) report(emil.id, emil.id, "user");
+    must(report(emil.id, posts[0]!));
+  });
+});
+
+describe("Moderation: Rechte", () => {
+  it("prüft die Rolle bei jeder Funktion in der Datenbank", () => {
+    const post = thinkle(helene.id, "Ein Gedanke unter Aufsicht.");
+    const id = must(report(tariq.id, post)).id;
+    const topic = listTopicRefs()[0]!;
+    const attempts = [
+      listReports(tariq.id),
+      resolveReport(id, tariq.id, { hide: true }),
+      dismissReport(id, tariq.id),
+      hidePostAsAdmin(post, tariq.id, "Ich mag das nicht"),
+      unhidePostAsAdmin(post, tariq.id),
+      listHiddenPosts(tariq.id),
+      listAccounts(tariq.id),
+      suspendAccount(helene.id, tariq.id),
+      reinstateAccount(helene.id, tariq.id),
+      createTopic(tariq.id, { name: "Unfug", hue: 10 }),
+      updateTopic(topic.id, tariq.id, { name: "Unfug" }),
+      deleteTopic(topic.id, tariq.id),
+      listTopicsForAdmin(tariq.id),
+      listReports(""),
+      listReports("gibtesnicht234"),
+    ];
+    for (const attempt of attempts) expect(error(attempt)).toContain("Moderationsrechte");
+    expect(countOpenReports(tariq.id)).toBe(0);
+    expect(statusOf(id).status).toBe("open");
+    expect(getPost(post, null)).not.toBeNull();
+
+    // Eine gesperrte oder herabgestufte Moderation verliert die Rechte sofort.
+    const ehemals = makeUser(`ehemals${newId(4)}`, { role: "admin" });
+    must(listReports(ehemals.id));
+    db.update(schema.users).set({ role: "member" }).where(eq(schema.users.id, ehemals.id)).run();
+    expect(error(listReports(ehemals.id))).toContain("Moderationsrechte");
+    db.update(schema.users).set({ role: "admin", status: "suspended" }).where(eq(schema.users.id, ehemals.id)).run();
+    expect(error(resolveReport(id, ehemals.id, { hide: true }))).toContain("Moderationsrechte");
+  });
+});
+
+describe("Moderation: Meldungen bearbeiten", () => {
+  it("zeigt in der Warteschlange Ziel, meldendes Mitglied, Zahl offener Meldungen und die KI-Empfehlung", () => {
+    const post = thinkle(helene.id, "Ein Gedanke in der Warteschlange.");
+    const first = must(createReport({ reporterId: tariq.id, targetType: "post", targetId: post, reason: "plagiat", details: "Steht so bei Arendt." })).id;
+    backdate(first, 3000);
+    backdate(must(report(emil.id, post)).id, 2000);
+    must(report(emil.id, tariq.id, "user"));
+
+    const now = Date.now();
+    db.insert(schema.moderationReviews).values({ id: newId(), postId: post, trigger: "report", status: "ready", verdict: "kein_veto", rationale: "alt", createdAt: now - 1000 }).run();
+    db.insert(schema.moderationReviews).values({ id: newId(), postId: post, reportId: first, trigger: "report", status: "ready", verdict: "veto", category: "plagiat", rationale: "Wörtliche Übernahme ohne Quelle.", model: "test", createdAt: now }).run();
+
+    const queue = must(listReports(admin.id)).reports;
+    expect(queue).toHaveLength(3);
+    expect(countOpenReports(admin.id)).toBe(3);
+    // Die älteste Meldung zuerst.
+    expect(queue[0]).toMatchObject({
+      id: first,
+      reason: "plagiat",
+      reasonLabel: "Plagiat oder fremder Text ohne Quelle",
+      details: "Steht so bei Arendt.",
+      status: "open",
+      openCount: 2,
+      reporter: { id: tariq.id, username: "tariq", displayName: "Tariq Özdemir" },
+      resolvedBy: null,
+    });
+    const target = queue[0]!.target;
+    if (target.type !== "post") throw new Error("Beitrag erwartet");
+    expect(target.post).toMatchObject({ id: post, body: "Ein Gedanke in der Warteschlange.", author: { id: helene.id } });
+    expect(target.review).toMatchObject({ verdict: "veto", category: "plagiat", rationale: "Wörtliche Übernahme ohne Quelle.", decision: null });
+
+    const userTarget = queue[2]!.target;
+    if (userTarget.type !== "user") throw new Error("Konto erwartet");
+    expect(userTarget.account).toMatchObject({ id: tariq.id, username: "tariq", status: "active", openReportCount: 1 });
+    expect(queue[2]!.openCount).toBe(1);
+  });
+
+  it("blättert durch die Warteschlange", () => {
+    const post = thinkle(helene.id, "Viel gemeldet.");
+    const reporters = Array.from({ length: 5 }, (_, index) => makeUser(`melder${index}${newId(4)}`));
+    const ids = reporters.map((reporter) => must(report(reporter.id, post)).id);
+    // gleiche Zeitpunkte sind möglich: die Reihenfolge muss trotzdem vollständig und ohne Doppelte sein
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: { reports: Array<{ id: string }>; nextCursor: string | null } = must(listReports(admin.id, { limit: 2, cursor }));
+      seen.push(...page.reports.map((entry) => entry.id));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(seen.sort()).toEqual([...ids].sort());
+  });
+
+  it("blendet auf Entscheidung aus, benachrichtigt und schließt alle offenen Meldungen zum Ziel", () => {
+    const post = thinkle(helene.id, "Ein Gedanke über Wolkenkuckucksheimat.");
+    const other = thinkle(helene.id, "Ein unbeteiligter Gedanke.");
+    const first = must(report(tariq.id, post)).id;
+    const second = must(report(emil.id, post)).id;
+    const unrelated = must(report(emil.id, other)).id;
+    const before = listNotifications(helene.id).filter((entry) => entry.type === "hidden").length;
+
+    expect(must(resolveReport(first, admin.id, { hide: true, reason: "  Werbung für ein\nProdukt " }))).toMatchObject({ closed: 2, hidden: true });
+
+    expect(getPost(post, null)).toBeNull();
+    expect(getPost(post, helene)).toMatchObject({ status: "hidden", hiddenReason: "Werbung für ein Produkt" });
+    expect(searchPosts("wolkenkuckucksheimat", null).hits).toHaveLength(0);
+    expect(statusOf(first)).toMatchObject({ status: "resolved", resolvedBy: admin.id });
+    expect(statusOf(second)).toMatchObject({ status: "resolved", resolvedBy: admin.id });
+    expect(statusOf(second).resolvedAt).toBeGreaterThan(0);
+    expect(statusOf(unrelated).status).toBe("open");
+
+    const hidden = listNotifications(helene.id).filter((entry) => entry.type === "hidden");
+    expect(hidden).toHaveLength(before + 1);
+    expect(hidden[0]!.postId).toBe(post);
+
+    // Zweimal entscheiden geht nicht.
+    expect(error(resolveReport(first, admin.id, { hide: true }))).toContain("bereits bearbeitet");
+    expect(error(dismissReport(second, admin.id))).toContain("bereits bearbeitet");
+    expect(error(resolveReport("gibtesnicht234", admin.id, { hide: false }))).toContain("gibt es nicht mehr");
+
+    // In der Liste der erledigten Meldungen steht, wer entschieden hat.
+    const closed = must(listReports(admin.id, { status: "resolved" })).reports;
+    expect(closed.map((entry) => entry.id).sort()).toEqual([first, second].sort());
+    expect(closed[0]!.resolvedBy).toMatchObject({ id: admin.id });
+    expect(closed[0]!.openCount).toBe(0);
+    const target = closed[0]!.target;
+    expect(target.type === "post" && target.post?.status).toBe("hidden");
+  });
+
+  it("nimmt ohne eigene Begründung den Grund der Meldung", () => {
+    const post = thinkle(helene.id, "Ein Gedanke ohne Begründung.");
+    const id = must(createReport({ reporterId: tariq.id, targetType: "post", targetId: post, reason: "beleidigung" })).id;
+    must(resolveReport(id, admin.id, { hide: true }));
+    expect(getPost(post, helene)!.hiddenReason).toBe("Beleidigung oder Herabwürdigung");
+  });
+
+  it("kann eine Meldung als berechtigt abschließen, ohne auszublenden", () => {
+    const post = thinkle(helene.id, "Ein Gedanke, der bleibt.");
+    const id = must(report(tariq.id, post)).id;
+    expect(must(resolveReport(id, admin.id, { hide: false }))).toMatchObject({ closed: 1, hidden: false });
+    expect(getPost(post, null)).not.toBeNull();
+
+    const account = must(report(tariq.id, helene.id, "user")).id;
+    expect(error(resolveReport(account, admin.id, { hide: true }))).toContain("sperren");
+    expect(statusOf(account).status).toBe("open");
+    must(resolveReport(account, admin.id, { hide: false }));
+    expect(statusOf(account).status).toBe("resolved");
+  });
+
+  it("weist eine Meldung zurück – einzeln oder alle zum selben Ziel", () => {
+    const post = thinkle(helene.id, "Ein zu Unrecht gemeldeter Gedanke.");
+    const first = must(report(tariq.id, post)).id;
+    const second = must(report(emil.id, post)).id;
+    expect(must(dismissReport(first, admin.id))).toEqual({ ok: true, closed: 1 });
+    expect(statusOf(first)).toMatchObject({ status: "dismissed", resolvedBy: admin.id });
+    expect(statusOf(second).status).toBe("open");
+    const third = must(report(tariq.id, post)).id;
+    expect(must(dismissReport(second, admin.id, { all: true })).closed).toBe(2);
+    expect(statusOf(third).status).toBe("dismissed");
+    expect(getPost(post, null)).not.toBeNull();
+    expect(must(listReports(admin.id, { status: "closed" })).reports).toHaveLength(3);
+    expect(must(listReports(admin.id, { status: "dismissed" })).reports).toHaveLength(3);
+    expect(must(listReports(admin.id)).reports).toHaveLength(0);
+  });
+
+  it("kommt mit gelöschten Zielen und gelöschten Konten zurecht", () => {
+    const fluechtig = makeUser(`fluechtig${newId(4)}`);
+    const post = thinkle(helene.id, "Ein Gedanke mit flüchtiger Meldung.");
+    backdate(must(report(fluechtig.id, post)).id, 2000);
+    must(report(tariq.id, fluechtig.id, "user"));
+    db.delete(schema.users).where(eq(schema.users.id, fluechtig.id)).run();
+    const queue = must(listReports(admin.id)).reports;
+    expect(queue).toHaveLength(2);
+    expect(queue[0]!.reporter).toBeNull();
+    const gone = queue[1]!.target;
+    expect(gone.type === "user" && gone.account).toBeNull();
+    must(dismissReport(queue[1]!.id, admin.id));
+  });
+});
+
+describe("Moderation: ausblenden ohne Meldung", () => {
+  it("verlangt einen Grund, hält fest, wer ausgeblendet hat, und lässt sich zurücknehmen", () => {
+    const post = thinkle(helene.id, "Ein Gedanke über Zimtsternphysik.");
+    expect(error(hidePostAsAdmin(post, admin.id, "  "))).toContain("Grund");
+    expect(error(hidePostAsAdmin("gibtesnicht234", admin.id, "Verstoß gegen die Richtlinien"))).toContain("gibt es nicht mehr");
+    must(hidePostAsAdmin(post, admin.id, "Verstoß gegen die Richtlinien"));
+
+    const hidden = must(listHiddenPosts(admin.id)).posts;
+    const entry = hidden.find((item) => item.post.id === post)!;
+    expect(entry.post).toMatchObject({ status: "hidden", hiddenReason: "Verstoß gegen die Richtlinien" });
+    expect(entry.hiddenBy).toMatchObject({ id: admin.id, username: "leitung" });
+    expect(entry.hiddenAt).toBeGreaterThan(0);
+    expect(countOpenReports(admin.id)).toBe(0);
+
+    // Noch einmal ausblenden erzeugt keine zweite Mitteilung und keinen zweiten Eintrag.
+    const notes = listNotifications(helene.id).filter((item) => item.type === "hidden" && item.postId === post).length;
+    must(hidePostAsAdmin(post, zweiteLeitung.id, "Anderer Grund"));
+    expect(listNotifications(helene.id).filter((item) => item.type === "hidden" && item.postId === post)).toHaveLength(notes);
+    expect(db.select().from(schema.reports).where(and(eq(schema.reports.targetId, post), eq(schema.reports.targetType, "post"))).all()).toHaveLength(1);
+
+    must(unhidePostAsAdmin(post, admin.id));
+    expect(getPost(post, null)).toMatchObject({ status: "published", hiddenReason: null });
+    expect(searchPosts("zimtsternphysik", null).hits).toHaveLength(1);
+    expect(must(listHiddenPosts(admin.id)).posts.some((item) => item.post.id === post)).toBe(false);
+  });
+
+  it("schließt dabei offene Meldungen zum Beitrag", () => {
+    const post = thinkle(helene.id, "Ein gemeldeter und dann direkt ausgeblendeter Gedanke.");
+    const id = must(report(tariq.id, post)).id;
+    must(hidePostAsAdmin(post, admin.id, "Verstoß gegen die Richtlinien"));
+    expect(statusOf(id)).toMatchObject({ status: "resolved", resolvedBy: admin.id });
+    expect(db.select().from(schema.reports).where(eq(schema.reports.targetId, post)).all()).toHaveLength(1);
+    must(unhidePostAsAdmin(post, admin.id));
+  });
+});
+
+describe("Moderation: Konten", () => {
+  it("listet Konten mit Suche und Filter", () => {
+    const all = must(listAccounts(admin.id, { limit: 100 }));
+    expect(all.total).toBe(all.accounts.length);
+    const account = all.accounts.find((entry) => entry.id === helene.id)!;
+    expect(account).toMatchObject({ username: "helene", email: "helene@example.org", role: "member", status: "active", emailVerified: false, isDemo: false });
+    expect(account.postCount).toBeGreaterThan(0);
+
+    expect(must(listAccounts(admin.id, { q: "ozdemir" })).accounts.map((entry) => entry.id)).toEqual([tariq.id]);
+    expect(must(listAccounts(admin.id, { q: "TARIQ@example" })).accounts.map((entry) => entry.id)).toEqual([tariq.id]);
+    expect(must(listAccounts(admin.id, { q: "%" })).total).toBe(all.total);
+    expect(must(listAccounts(admin.id, { q: "gibtesnicht" })).accounts).toEqual([]);
+
+    const paged = must(listAccounts(admin.id, { limit: 2, offset: 1 }));
+    expect(paged.accounts.map((entry) => entry.id)).toEqual(all.accounts.slice(1, 3).map((entry) => entry.id));
+    expect(paged.total).toBe(all.total);
+
+    const suspended = must(listAccounts(admin.id, { status: "suspended", limit: 100 })).accounts;
+    expect(suspended.every((entry) => entry.status === "suspended")).toBe(true);
+  });
+
+  it("sperrt ein Konto: Sitzungen enden, Beiträge und Profil verschwinden", () => {
+    const stoerer = makeUser(`stoerer${newId(4)}`);
+    const post = thinkle(stoerer.id, "Ein Gedanke über Pfefferminzmetaphysik.");
+    const reportId = must(report(tariq.id, stoerer.id, "user")).id;
+    const now = Date.now();
+    db.insert(schema.sessions).values({ id: newId(), tokenHash: newId(32), userId: stoerer.id, createdAt: now, lastUsedAt: now, expiresAt: now + 60_000 }).run();
+    recordPulse({ userId: stoerer.id });
+
+    must(suspendAccount(stoerer.id, admin.id));
+
+    expect(db.select().from(schema.users).where(eq(schema.users.id, stoerer.id)).get()!.status).toBe("suspended");
+    expect(db.select().from(schema.sessions).where(eq(schema.sessions.userId, stoerer.id)).all()).toHaveLength(0);
+    expect(db.select().from(schema.presence).where(eq(schema.presence.userId, stoerer.id)).all()).toHaveLength(0);
+    expect(getPost(post, null)).toBeNull();
+    expect(searchPosts("pfefferminzmetaphysik", null).hits).toHaveLength(0);
+    expect(statusOf(reportId)).toMatchObject({ status: "resolved", resolvedBy: admin.id });
+    // Wiederholen ändert nichts.
+    must(suspendAccount(stoerer.id, admin.id));
+
+    must(reinstateAccount(stoerer.id, admin.id));
+    expect(getPost(post, null)).not.toBeNull();
+    expect(searchPosts("pfefferminzmetaphysik", null).hits).toHaveLength(1);
+    must(reinstateAccount(stoerer.id, admin.id));
+  });
+
+  it("sperrt nie das eigene Konto und nie ein anderes Mitglied der Moderation", () => {
+    expect(error(suspendAccount(admin.id, admin.id))).toContain("eigenes Konto");
+    expect(error(suspendAccount(zweiteLeitung.id, admin.id))).toContain("Moderation");
+    expect(error(suspendAccount("gibtesnicht234", admin.id))).toContain("gibt es nicht mehr");
+    expect(error(reinstateAccount("gibtesnicht234", admin.id))).toContain("gibt es nicht mehr");
+    expect(db.select().from(schema.users).where(eq(schema.users.id, zweiteLeitung.id)).get()!.status).toBe("active");
+  });
+});
+
+describe("Moderation: Themen", () => {
+  it("legt ein Thema an und ändert es", () => {
+    const created = must(createTopic(admin.id, { name: "  Ökonomie der\nAufmerksamkeit ", description: " Wer bezahlt, wenn wir hinsehen. ", hue: 42 }));
+    expect(created.slug).toBe("oekonomie-der-aufmerksamkeit");
+    const topics = must(listTopicsForAdmin(admin.id)).topics;
+    const topic = topics.find((entry) => entry.id === created.id)!;
+    expect(topic).toMatchObject({ name: "Ökonomie der Aufmerksamkeit", description: "Wer bezahlt, wenn wir hinsehen.", hue: 42, postCount: 0, isCurated: false });
+    expect(topic.position).toBe(Math.max(...topics.map((entry) => entry.position)));
+    expect(topics.find((entry) => entry.slug === "zukunft")!.isCurated).toBe(true);
+
+    must(updateTopic(created.id, admin.id, { name: "Aufmerksamkeit", hue: 300, position: 3 }));
+    const after = must(listTopicsForAdmin(admin.id)).topics.find((entry) => entry.id === created.id)!;
+    // Die Adresse bleibt stabil, auch wenn der Name sich ändert.
+    expect(after).toMatchObject({ name: "Aufmerksamkeit", hue: 300, position: 3, slug: "oekonomie-der-aufmerksamkeit", description: "Wer bezahlt, wenn wir hinsehen." });
+    must(updateTopic(created.id, admin.id, {}));
+    must(updateTopic(created.id, admin.id, { name: "Aufmerksamkeit" }));
+  });
+
+  it("prüft Name, Farbton und Position", () => {
+    expect(error(createTopic(admin.id, { name: "X", hue: 10 }))).toContain("mindestens 2");
+    expect(error(createTopic(admin.id, { name: "y".repeat(41), hue: 10 }))).toContain("höchstens 40");
+    expect(error(createTopic(admin.id, { name: "Farbenlehre", hue: 360 }))).toContain("359");
+    expect(error(createTopic(admin.id, { name: "Farbenlehre", hue: 12.5 }))).toContain("ganze Zahl");
+    expect(error(createTopic(admin.id, { name: "Farbenlehre", hue: "rot" as never }))).toContain("Farbton");
+    expect(error(createTopic(admin.id, { name: "Farbenlehre", hue: 10, position: -1 }))).toContain("Position");
+    expect(error(createTopic(admin.id, { name: "Farbenlehre", hue: 10, description: "z".repeat(241) }))).toContain("240");
+    expect(error(createTopic(admin.id, { name: "!!!", hue: 10 }))).toContain("Buchstaben");
+    // Namen sind eindeutig – ohne Rücksicht auf Großschreibung und Akzente.
+    expect(error(createTopic(admin.id, { name: "zukunft", hue: 10 }))).toContain("gibt es schon");
+    expect(error(createTopic(admin.id, { name: "Asthetik", hue: 10 }))).toContain("gibt es schon");
+    const zeit = listTopicRefs().find((topic) => topic.slug === "zeit")!;
+    expect(error(updateTopic(zeit.id, admin.id, { name: "Zukunft" }))).toContain("heißt schon so");
+    expect(error(updateTopic(zeit.id, admin.id, { hue: -1 }))).toContain("Farbton");
+    expect(error(updateTopic("gibtesnicht", admin.id, { hue: 1 }))).toContain("gibt es nicht mehr");
+  });
+
+  it("entfernt kein Thema, das Beiträge trägt, und keines aus dem Grundbestand", () => {
+    const created = must(createTopic(admin.id, { name: "Vorläufiges", hue: 77 }));
+    const post = must(createThinkle({ authorId: helene.id, kind: "text", body: "Ein vorläufiger Gedanke.", topicIds: [created.id] })).id;
+    expect(error(deleteTopic(created.id, admin.id))).toContain("Beitrag trägt");
+    db.delete(schema.posts).where(eq(schema.posts.id, post)).run();
+    must(deleteTopic(created.id, admin.id));
+    expect(listTopicRefs().some((topic) => topic.id === created.id)).toBe(false);
+    must(deleteTopic(created.id, admin.id));
+
+    const zukunft = listTopicRefs().find((topic) => topic.slug === "zukunft")!;
+    expect(error(deleteTopic(zukunft.id, admin.id))).toContain("Grundbestand");
+  });
+});

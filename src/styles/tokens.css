@@ -54,6 +54,7 @@
   --ink-3: var(--L, #627080) var(--D, #8894a2); /* Meta (4,7:1 auf --space) */
   --line: var(--L, rgba(15, 20, 27, 0.1)) var(--D, rgba(233, 238, 244, 0.11)); /* Haarlinien */
   --line-2: var(--L, rgba(15, 20, 27, 0.2)) var(--D, rgba(233, 238, 244, 0.22)); /* Umrisse von Bedienelementen */
+  --field-line: var(--L, #828c99) var(--D, #66707d); /* Rand von Eingabefeldern und Kästchen (3:1 auf --space und --surface) */
   --accent: var(--L, #2b45d4) var(--D, #a9b8ff); /* Ultramarin: das, was man als Nächstes tut */
   --accent-ink: var(--L, #ffffff) var(--D, #0b1020);
   --accent-soft: var(--L, rgba(43, 69, 212, 0.08)) var(--D, rgba(169, 184, 255, 0.13));
