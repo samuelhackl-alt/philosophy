@@ -1,0 +1,17 @@
+# Nimmt Anfragen für die Domain an, kümmert sich um HTTPS und reicht sie an Thinkle weiter.
+# Caddy setzt X-Forwarded-For selbst – darauf stützen sich die Begrenzungen für Anmeldeversuche.
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Aufnahmen: bis 130 MB pro Anfrage (Video höchstens 120 MB)
+	request_body {
+		max_size 130MB
+	}
+
+	reverse_proxy thinkle:3000 {
+		# Lange Uploads und Wiedergabe nicht vorzeitig beenden
+		transport http {
+			response_header_timeout 5m
+		}
+	}
+}

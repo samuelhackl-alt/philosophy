@@ -1,0 +1,16 @@
+node_modules
+.next
+.next-*
+.git
+.github
+data
+.env*
+!.env.example
+coverage
+test-results
+playwright-report
+tests
+*.md
+Dockerfile
+compose.yaml
+deploy

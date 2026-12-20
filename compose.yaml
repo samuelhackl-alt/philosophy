@@ -1,0 +1,40 @@
+# Thinkle mit HTTPS auf einem eigenen Server (z. B. einem kleinen Cloud-Server).
+#
+#   1. .env.example nach .env.production kopieren und ausfüllen (APP_ORIGIN, ADMIN_EMAILS, SMTP …)
+#   2. In .env.production zusätzlich eintragen:  DOMAIN=deine-adresse.example
+#   3. docker compose --env-file .env.production up -d --build
+#
+# Caddy besorgt und erneuert das HTTPS-Zertifikat für die Domain automatisch.
+# Datenbank und Aufnahmen liegen im Volume "thinkle-daten" – davon regelmäßig eine Sicherung machen.
+
+services:
+  thinkle:
+    build: .
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      DATA_DIR: /data
+    volumes:
+      - thinkle-daten:/data
+    expose:
+      - "3000"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - thinkle
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?Bitte DOMAIN in .env.production eintragen}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-daten:/data
+      - caddy-einstellungen:/config
+
+volumes:
+  thinkle-daten:
+  caddy-daten:
+  caddy-einstellungen:

@@ -14,6 +14,9 @@ const optionalText = z
   .transform((value) => (value === "" ? undefined : value))
   .optional();
 
+/** Leere Angaben („AI_PROVIDER=“ in einer kopierten .env.example) zählen als nicht gesetzt. */
+const emptyToUndefined = (value: unknown) => (typeof value === "string" && value.trim() === "" ? undefined : value);
+
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   /** Öffentliche Adresse, z. B. "https://thinkle.example". Für Links in E-Mails und die Herkunftsprüfung. */
@@ -42,12 +45,12 @@ const EnvSchema = z.object({
   ANTHROPIC_API_KEY: optionalText,
   AI_MODEL: optionalText,
   /** "mock" schaltet die KI-Agenten mit festen Beispielantworten ein (Tests, lokale Vorführung). */
-  AI_PROVIDER: z.enum(["anthropic", "mock"]).optional(),
+  AI_PROVIDER: z.preprocess(emptyToUndefined, z.enum(["anthropic", "mock"]).optional()),
   LEGAL_NAME: optionalText,
   LEGAL_ADDRESS: optionalText,
   LEGAL_EMAIL: optionalText,
   /** "1" erlaubt das Sitzungs-Cookie ohne HTTPS im Produktionsmodus (nur für lokale Tests). */
-  SESSION_COOKIE_INSECURE: z.enum(["0", "1"]).optional(),
+  SESSION_COOKIE_INSECURE: z.preprocess(emptyToUndefined, z.enum(["0", "1"]).optional()),
 });
 
 export type Env = z.infer<typeof EnvSchema>;
