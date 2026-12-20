@@ -1,0 +1,197 @@
+"use server";
+
+import { redirect } from "next/navigation";
+
+import { isProduction } from "@/lib/env";
+import { type FormState, fieldErrors, formText } from "@/lib/form-state";
+import {
+  loginSchema,
+  registerSchema,
+  requestResetSchema,
+  resetPasswordSchema,
+  usernameSchema,
+} from "@/lib/validation/auth";
+import {
+  authenticate,
+  isUsernameAvailable,
+  registerAccount,
+  requestPasswordReset,
+  resetPassword,
+  sendVerificationMail,
+  suggestUsername,
+  verifyEmail,
+} from "@/server/auth/accounts";
+import { endSession, startSession } from "@/server/auth/session";
+import { getViewer } from "@/server/auth/viewer";
+import { firstLinkIn, lastMailFor, mailIsConfigured } from "@/server/mail";
+import { getOwnProfile } from "@/server/people";
+import { RATE, clearRateLimit, rateLimit, retryText } from "@/server/rate-limit";
+import { appOrigin, clientKey, safeNextPath, userAgent } from "@/server/request";
+
+/** Antwort auf Formulare, die eine E-Mail auslösen. `devLink` gibt es nur ohne Mailversand und nie im Betrieb. */
+export type MailFormState<Field extends string = string> = FormState<Field> & { devLink?: string };
+
+/**
+ * Solange kein Mailversand eingerichtet ist (lokales Ausprobieren), zeigt die Oberfläche den Link
+ * direkt an. Im Betrieb gibt es das nie.
+ */
+function devLinkFor(email: string): string | undefined {
+  if (isProduction || mailIsConfigured()) return undefined;
+  const mail = lastMailFor(email);
+  return mail ? firstLinkIn(mail.text) : undefined;
+}
+
+function tooMany(seconds: number): string {
+  return `Zu viele Versuche. Bitte versuch es ${retryText(seconds)} noch einmal.`;
+}
+
+/* ─────────────────────────────── Anmelden und Abmelden ─────────────────────────────── */
+
+/** Felder: `identifier` (E-Mail-Adresse oder Benutzername), `password`, `weiter` (Ziel nach dem Anmelden). */
+export async function loginAction(
+  _previous: FormState<"identifier" | "password">,
+  formData: FormData,
+): Promise<FormState<"identifier" | "password">> {
+  const values = { identifier: formText(formData, "identifier").slice(0, 254) };
+  const parsed = loginSchema.safeParse({ identifier: values.identifier, password: formText(formData, "password") });
+  if (!parsed.success) return { ok: false, errors: fieldErrors(parsed.error), values };
+
+  const accountKey = `login:konto:${parsed.data.identifier.toLowerCase().replace(/^@/, "")}`;
+  const perClient = rateLimit(`login:geraet:${await clientKey()}`, RATE.loginPerClient.limit, RATE.loginPerClient.windowMs);
+  if (!perClient.ok) return { ok: false, message: tooMany(perClient.retryAfterSeconds), values };
+  const perAccount = rateLimit(accountKey, RATE.loginPerAccount.limit, RATE.loginPerAccount.windowMs);
+  if (!perAccount.ok) return { ok: false, message: tooMany(perAccount.retryAfterSeconds), values };
+
+  const result = await authenticate(parsed.data.identifier, parsed.data.password);
+  if (!result.ok) {
+    return {
+      ok: false,
+      message:
+        result.reason === "suspended"
+          ? "Dieses Konto ist gesperrt. Wenn du das für einen Irrtum hältst, wende dich an die Moderation."
+          : "Die Zugangsdaten stimmen nicht. Bitte prüfe E-Mail-Adresse oder Benutzername und Passwort.",
+      values,
+    };
+  }
+
+  clearRateLimit(accountKey);
+  await startSession(result.userId, await userAgent());
+  redirect(safeNextPath(formText(formData, "weiter"), "/"));
+}
+
+export async function logoutAction(): Promise<void> {
+  await endSession();
+  redirect("/");
+}
+
+/* ─────────────────────────────── Konto erstellen ─────────────────────────────── */
+
+type RegisterField = "displayName" | "username" | "email" | "password" | "consent";
+
+/**
+ * Felder: `displayName`, `username`, `email`, `password`, `consent` (Kästchen). Das unsichtbare
+ * Feld `homepage` füllen nur automatische Programme aus; dann wird nichts angelegt.
+ */
+export async function registerAction(_previous: FormState<RegisterField>, formData: FormData): Promise<FormState<RegisterField>> {
+  const values = {
+    displayName: formText(formData, "displayName").slice(0, 80),
+    username: formText(formData, "username").trim().toLowerCase().replace(/^@/, "").slice(0, 40),
+    email: formText(formData, "email").slice(0, 254),
+  };
+  if (formText(formData, "homepage") !== "") {
+    return { ok: false, message: "Das Konto konnte nicht erstellt werden. Bitte versuch es noch einmal.", values };
+  }
+
+  const parsed = registerSchema.safeParse({ ...values, password: formText(formData, "password"), consent: formText(formData, "consent") });
+  if (!parsed.success) return { ok: false, errors: fieldErrors(parsed.error), values };
+
+  const limit = rateLimit(`registrieren:${await clientKey()}`, RATE.registerPerClient.limit, RATE.registerPerClient.windowMs);
+  if (!limit.ok) return { ok: false, message: tooMany(limit.retryAfterSeconds), values };
+
+  const { displayName, username, email, password } = parsed.data;
+  const result = await registerAccount({ displayName, username, email, password }, await appOrigin());
+  if (!result.ok) return { ok: false, errors: { [result.field]: result.message }, values };
+
+  await startSession(result.userId, await userAgent());
+  redirect("/willkommen");
+}
+
+/** Prüft live, ob ein Benutzername frei ist. */
+export async function checkUsernameAction(username: string): Promise<{ available: boolean; message: string }> {
+  const limit = rateLimit(`benutzername:${await clientKey()}`, RATE.usernameCheckPerClient.limit, RATE.usernameCheckPerClient.windowMs);
+  if (!limit.ok) return { available: false, message: "" };
+  const parsed = usernameSchema.safeParse(typeof username === "string" ? username.trim().toLowerCase() : "");
+  if (!parsed.success) return { available: false, message: parsed.error.issues[0]?.message ?? "Dieser Benutzername geht leider nicht." };
+  return isUsernameAvailable(parsed.data)
+    ? { available: true, message: "Dieser Benutzername ist frei." }
+    : { available: false, message: "Dieser Benutzername ist schon vergeben." };
+}
+
+/** Schlägt zu einem Anzeigenamen einen freien Benutzernamen vor („Helene Brandt“ → „helene_brandt“). */
+export async function suggestUsernameAction(displayName: string): Promise<string> {
+  const limit = rateLimit(`benutzername:${await clientKey()}`, RATE.usernameCheckPerClient.limit, RATE.usernameCheckPerClient.windowMs);
+  if (!limit.ok || typeof displayName !== "string") return "";
+  return suggestUsername(displayName.slice(0, 80));
+}
+
+/* ─────────────────────────────── E-Mail-Adresse bestätigen ─────────────────────────────── */
+
+/** Feld: `token` (aus dem Link in der E-Mail). */
+export async function verifyEmailAction(_previous: FormState, formData: FormData): Promise<FormState> {
+  const token = formText(formData, "token");
+  if (token.length < 20 || token.length > 200 || !verifyEmail(token)) {
+    return { ok: false, message: "Dieser Link ist abgelaufen oder wurde schon benutzt. Du kannst dir in den Einstellungen einen neuen schicken lassen." };
+  }
+  return { ok: true, message: "Deine E-Mail-Adresse ist bestätigt." };
+}
+
+/** Schickt den Bestätigungslink noch einmal an das angemeldete Mitglied. */
+export async function resendVerificationAction(): Promise<MailFormState> {
+  const viewer = await getViewer();
+  if (!viewer) return { ok: false, message: "Bitte melde dich zuerst an." };
+  if (viewer.emailVerified) return { ok: true, message: "Deine E-Mail-Adresse ist schon bestätigt." };
+  const limit = rateLimit(`bestaetigen:${viewer.id}`, RATE.verifyMailPerAccount.limit, RATE.verifyMailPerAccount.windowMs);
+  if (!limit.ok) return { ok: false, message: tooMany(limit.retryAfterSeconds) };
+  await sendVerificationMail(viewer.id, await appOrigin());
+  const email = getOwnProfile(viewer.id)?.email;
+  return { ok: true, message: "Die E-Mail mit dem Bestätigungslink ist unterwegs.", devLink: email ? devLinkFor(email) : undefined };
+}
+
+/* ─────────────────────────────── Passwort vergessen ─────────────────────────────── */
+
+/** Feld: `email`. Die Antwort ist immer dieselbe, egal ob es das Konto gibt. */
+export async function requestPasswordResetAction(_previous: MailFormState<"email">, formData: FormData): Promise<MailFormState<"email">> {
+  const values = { email: formText(formData, "email").slice(0, 254) };
+  const parsed = requestResetSchema.safeParse(values);
+  if (!parsed.success) return { ok: false, errors: fieldErrors(parsed.error), values };
+
+  const perClient = rateLimit(`zuruecksetzen:geraet:${await clientKey()}`, RATE.passwordResetPerClient.limit, RATE.passwordResetPerClient.windowMs);
+  if (!perClient.ok) return { ok: false, message: tooMany(perClient.retryAfterSeconds), values };
+  const perAccount = rateLimit(`zuruecksetzen:konto:${parsed.data.email}`, RATE.passwordResetPerAccount.limit, RATE.passwordResetPerAccount.windowMs);
+  // Auch bei erreichter Grenze dieselbe Antwort – sonst ließe sich ablesen, ob es das Konto gibt.
+  if (perAccount.ok) await requestPasswordReset(parsed.data.email, await appOrigin());
+
+  return {
+    ok: true,
+    message: "Wenn es zu dieser Adresse ein Konto gibt, ist eine E-Mail mit einem Link unterwegs. Er gilt 60 Minuten.",
+    devLink: devLinkFor(parsed.data.email),
+  };
+}
+
+/** Felder: `token` (aus dem Link), `password`. Danach ist man angemeldet. */
+export async function resetPasswordAction(_previous: FormState<"password">, formData: FormData): Promise<FormState<"password">> {
+  const parsed = resetPasswordSchema.safeParse({ token: formText(formData, "token"), password: formText(formData, "password") });
+  if (!parsed.success) {
+    const errors = fieldErrors<"password" | "token">(parsed.error);
+    if (errors.token) return { ok: false, message: "Dieser Link ist ungültig. Fordere bitte einen neuen an." };
+    return { ok: false, errors: { password: errors.password } };
+  }
+  const limit = rateLimit(`zuruecksetzen:geraet:${await clientKey()}`, RATE.passwordResetPerClient.limit, RATE.passwordResetPerClient.windowMs);
+  if (!limit.ok) return { ok: false, message: tooMany(limit.retryAfterSeconds) };
+
+  const result = await resetPassword(parsed.data.token, parsed.data.password);
+  if (!result.ok) return { ok: false, message: "Dieser Link ist abgelaufen oder wurde schon benutzt. Fordere bitte einen neuen an." };
+
+  await startSession(result.userId, await userAgent());
+  redirect("/");
+}
