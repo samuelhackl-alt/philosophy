@@ -14,6 +14,7 @@ import { splitLinks } from "@/lib/text";
 import type { PostView } from "@/server/posts/types";
 
 import { PostActions } from "./post-actions";
+import { PostMenu } from "./post-menu";
 import { Rings } from "./rings";
 
 type PostCardProps = {
@@ -40,7 +41,7 @@ export function ThoughtText({ text }: { text: string }): ReactNode {
  * Zeitangabe wie „vor 12 Min.“. Der Text entsteht auf dem Server; lädt der Browser später
  * Beiträge nach, darf seine Uhr ein paar Sekunden weiter sein – darum ohne Abgleich-Warnung.
  */
-function PostTime({ timestamp }: { timestamp: number }) {
+export function PostTime({ timestamp }: { timestamp: number }) {
   return (
     <time dateTime={isoDate(timestamp)} title={formatDateTime(timestamp)} suppressHydrationWarning>
       {relativeTime(timestamp)}
@@ -64,7 +65,7 @@ function articleLabel(post: PostView): string {
 }
 
 /** Hinweis über einem Beitrag, den nur noch man selbst (oder die Moderation) sieht. */
-function StatusNote({ post }: { post: PostView }) {
+export function StatusNote({ post }: { post: PostView }) {
   if (post.status === "published") return null;
   if (post.status === "draft") {
     return (
@@ -111,7 +112,7 @@ export function PostCard({ post, guest = false, className }: PostCardProps) {
           <p className="ki__text">
             <ThoughtText text={post.body} />
           </p>
-          <p className="ki__ok">
+          <div className="ki__ok">
             <Icon name="check" />
             <span>
               freigegeben von{" "}
@@ -119,7 +120,8 @@ export function PostCard({ post, guest = false, className }: PostCardProps) {
                 <b>{post.author.displayName}</b>
               </Link>
             </span>
-          </p>
+            <PostMenu post={post} guest={guest} className="ki__more" />
+          </div>
         </div>
         <TopicList topics={post.topics} />
         {live ? <PostActions post={post} guest={guest} /> : null}
@@ -152,6 +154,7 @@ export function PostCard({ post, guest = false, className }: PostCardProps) {
             {mark.label}
           </span>
         ) : null}
+        <PostMenu post={post} guest={guest} className="post__more" />
       </header>
       <StatusNote post={post} />
 
@@ -163,7 +166,7 @@ export function PostCard({ post, guest = false, className }: PostCardProps) {
           <Rings seed={post.essay.slug ?? post.id} width={620} height={300} cx={0.86} cy={0.06} />
           <span className="essaycard__kicker">
             <Icon name="essay" />
-            Essay · {formatReadingTime(post.essay.readingMinutes)}
+            {post.isReply ? "Replik" : "Essay"} · {formatReadingTime(post.essay.readingMinutes)}
           </span>
           <span className="essaycard__title">{post.essay.title}</span>
           {post.essay.subtitle ? <span className="essaycard__sub">{post.essay.subtitle}</span> : null}

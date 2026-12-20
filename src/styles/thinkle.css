@@ -2,6 +2,112 @@
    Oben die Thinkle selbst, groß in ihrer Blase (.root__bubble.glass), darunter Aktionen
    (.actions), dann das Gespräch (.conv mit .reply). Der KI-Agent (.ki) ist das einzige
    Eckige in einer Welt aus Kugeln. Unten angedockt: die Antwortleiste (.replybar). */
+/* Der Weg zu einer Antwort: die Beiträge davor, kompakt, mit einer feinen Linie verbunden. */
+.ancestors {
+  padding: 6px 0 2px;
+  border-bottom: 1px solid var(--line);
+}
+.ancestors ol {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ancestor {
+  position: relative;
+}
+.ancestor__link {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: var(--tap);
+  padding: 8px 0 10px;
+  color: var(--ink);
+}
+.ancestor .avatar,
+.ancestor .ki__badge {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  margin-top: 1px;
+}
+.ancestor .ki__badge {
+  width: 28px;
+  text-align: center;
+}
+/* Verbindungslinie zum nächsten Beitrag */
+.ancestor::before {
+  content: "";
+  position: absolute;
+  left: 13.5px;
+  top: 40px;
+  bottom: -8px;
+  width: 1px;
+  background: var(--line-2);
+}
+.ancestor--gone::before {
+  top: 34px;
+}
+.ancestor__body {
+  display: block;
+  min-width: 0;
+  flex: 1;
+}
+.ancestor__who {
+  display: block;
+  font: 600 13.5px/1.3 var(--font-ui);
+}
+.ancestor__when {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.ancestor__text {
+  display: -webkit-box;
+  margin-top: 2px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  color: var(--ink-2);
+  font: 400 16px/1.42 var(--font-thought);
+  overflow-wrap: break-word;
+}
+.ancestor__text .ico {
+  margin-right: 6px;
+  vertical-align: -2px;
+  color: var(--ink-3);
+}
+.ancestor__text--ki {
+  font: 400 13px/1.55 var(--font-machine);
+  letter-spacing: -.012em;
+}
+.ancestor__text--essay {
+  color: var(--ink);
+}
+.ancestor--gone {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--tap);
+  padding: 4px 0 6px 4px;
+  color: var(--ink-2);
+  font: 400 13.5px/1.4 var(--font-ui);
+}
+.ancestor--gone .ico {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  margin-right: 6px;
+  color: var(--ink-3);
+  background: var(--space);
+}
+
+.root {
+  scroll-margin-top: calc(var(--topbar-h) + 12px);
+}
+.root:focus {
+  outline: none;
+}
 .root__id {
   display: block;
   min-width: 0;
@@ -33,6 +139,55 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.root__head .badge {
+  flex: none;
+}
+.root__who .root__id {
+  flex: 1;
+}
+.root__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Ein längerer Gedanke steht ohne Blase: groß, in der Serife, linksbündig. */
+.root__thought {
+  max-width: none;
+  margin: 14px 0 4px;
+  font-size: 22px;
+  line-height: 1.4;
+  letter-spacing: -.008em;
+  white-space: pre-line;
+}
+/* Beschreibung unter einer Aufnahme */
+.root__thought--caption {
+  margin-top: 4px;
+  font-size: 19px;
+  line-height: 1.42;
+}
+.root .maudio {
+  margin: 14px 0 10px;
+}
+.root .mvideo {
+  margin: 12px 0 12px;
+}
+.root .veto,
+.root .post__note {
+  margin-top: 8px;
+}
+.root--muted .thought,
+.root--muted .ki__text {
+  color: var(--ink-2);
+}
+.ki--root {
+  margin: 12px 0 4px;
+  padding: 18px 18px 14px;
+}
+.ki--root .ki__text {
+  font-size: 15.5px;
+  line-height: 1.66;
+  white-space: pre-line;
 }
 .root__bubble {
   --d: min(calc(100vw - 2 * var(--gutter) - 24px), 340px);
@@ -68,7 +223,17 @@
   margin-top: 14px;
   min-height: 32px;
   color: var(--ink-3);
-  font: 400 13px/1 var(--font-ui);
+  font: 400 13px/1.3 var(--font-ui);
+}
+.root__meta time {
+  white-space: nowrap;
+}
+/* ohne Blase steht auch die Zeile darunter linksbündig */
+.root__thought ~ .root__meta,
+.ki--root ~ .root__meta,
+.maudio ~ .root__meta,
+.mvideo ~ .root__meta {
+  justify-content: flex-start;
 }
 .actions {
   display: grid;
@@ -122,6 +287,15 @@
 }
 .action[aria-pressed="true"] .ico {
   fill: currentColor;
+}
+button.action,
+a.action {
+  cursor: pointer;
+}
+.action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 12px;
 }
 /* „Aus dieser Thinkle ist ein Essay geworden“ */
 .grew {
@@ -181,6 +355,26 @@
 .conv__sort {
   color: var(--ink-3);
   font: 400 12.5px/1 var(--font-ui);
+}
+.conv {
+  scroll-margin-top: calc(var(--topbar-h) + 8px);
+}
+.conv__list > .post:first-child {
+  border-top: 0;
+}
+.post--answer {
+  scroll-margin-top: calc(var(--topbar-h) + 12px);
+}
+.conv__empty {
+  margin: 0;
+  padding: 6px 0 18px;
+  max-width: 34em;
+  color: var(--ink-2);
+  font: 400 var(--t-m) / 1.5 var(--font-ui);
+}
+.conv__guest {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
 }
 .reply {
   padding: 8px 0 14px;
@@ -306,76 +500,291 @@
   transform: rotate(90deg);
 }
 
-/* KI-Agent dazuholen */
+/* KI-Agent dazuholen: eckig wie alles, was von der Maschine kommt */
 .summon {
-  margin: 4px 0 8px;
-  padding: 16px;
+  margin: 14px 0 8px;
+  padding: 2px 16px;
   border: 1px solid var(--line-2);
   border-radius: var(--r-machine);
+  scroll-margin-top: calc(var(--topbar-h) + 12px);
+}
+.summon:focus {
+  outline: none;
+}
+.summon:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.summon--open {
+  padding-bottom: 14px;
 }
 .summon__title {
+  margin: 0;
+  font: 600 15px/1.2 var(--font-ui);
+}
+.summon__toggle {
   display: flex;
   align-items: center;
   gap: 10px;
-  font: 600 15px/1.2 var(--font-ui);
+  width: 100%;
+  min-height: 52px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.summon__toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--r-machine);
+}
+.summon__chev {
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  color: var(--ink-3);
+  transform: rotate(90deg);
+  transition: transform .18s ease;
+}
+.summon__toggle[aria-expanded="true"] .summon__chev {
+  transform: rotate(-90deg);
 }
 .summon__roles {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
   gap: 6px;
-  margin: 14px 0 12px;
+  min-width: 0;
+  margin: 2px 0 14px;
+  padding: 0;
+  border: 0;
 }
 .summon__role {
-  flex: 1 1 auto;
-  min-height: 44px;
-  padding: 0 8px;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 2px;
+  align-items: center;
+  min-height: 56px;
+  padding: 9px 12px;
   border: 1px solid var(--line-2);
   border-radius: var(--r-machine);
   background: var(--surface);
   color: var(--ink);
-  font: 500 13.5px/1 var(--font-ui);
-  transition: transform .12s ease,border-color .15s ease;
+  cursor: pointer;
+  transition: border-color .15s ease;
 }
-.summon__role:active {
-  transform: scale(.97);
+.summon__role input {
+  grid-row: 1 / span 2;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  border: 1.5px solid var(--field-line);
+  border-radius: 50%;
+  background: var(--surface);
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
 }
-.summon__role[aria-pressed="true"] {
+.summon__role input:checked {
+  border-color: var(--ink);
+  background: radial-gradient(circle, var(--ink) 0 5px, transparent 5.5px);
+}
+.summon__role input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.summon__role:has(input:checked) {
   border-color: var(--ink);
   box-shadow: inset 0 0 0 1px var(--ink);
 }
-.summon__note {
+.summon__roles:disabled .summon__role {
+  opacity: .55;
+  cursor: default;
+}
+.summon__rolename {
+  font: 600 14.5px/1.25 var(--font-ui);
+}
+.summon__roledesc {
+  grid-column: 2;
   color: var(--ink-2);
-  font: 400 13px/1.45 var(--font-ui);
+  font: 400 13px/1.4 var(--font-ui);
+}
+.summon__go {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-bottom: 12px;
+}
+.summon__quota,
+.ki__left {
+  color: var(--ink-2);
+  font: 400 13px/1.4 var(--font-ui);
+}
+.summon__note {
+  margin: 0;
+  max-width: 40em;
+  color: var(--ink-2);
+  font: 400 13px/1.5 var(--font-ui);
+}
+.summon__note .link {
+  white-space: nowrap;
+}
+.summon__error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 12px;
+  color: var(--danger-ink);
+  font: 400 13.5px/1.45 var(--font-ui);
+}
+.summon__error .ico {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+}
+/* Der Entwurf: derselbe Maschinenblock wie später im Gespräch, gestrichelt, solange nur du ihn siehst */
+.summon--draft {
+  padding: 0;
+  border: 0;
+}
+.summon--draft .summon__note {
+  margin-top: 10px;
+}
+.ki--draft {
+  margin: 0;
+  border-style: dashed;
+}
+.ki__state {
+  margin-left: auto;
+  padding: 3px 7px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-machine);
+  color: var(--ink-2);
+  letter-spacing: .05em;
+}
+.ki--draft .ki__text {
+  white-space: pre-line;
+}
+.ki__text--working {
+  color: var(--ink-2);
+}
+.ki__text--failed {
+  color: var(--danger-ink);
+  font: 400 14px/1.5 var(--font-ui);
+  letter-spacing: 0;
+}
+.ki__dots {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: 6px;
+  vertical-align: 1px;
+}
+.ki__dots i {
+  width: 4px;
+  height: 4px;
+  background: currentColor;
+  opacity: .28;
+  animation: ki-dot 1.5s ease-in-out infinite;
+}
+.ki__dots i:nth-child(2) {
+  animation-delay: .25s;
+}
+.ki__dots i:nth-child(3) {
+  animation-delay: .5s;
+}
+@keyframes ki-dot {
+  0%,
+  60%,
+  100% {
+    opacity: .28;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ki__dots i {
+    animation: none;
+    opacity: .6;
+  }
+}
+.ki--draft .ki__ok .ico {
+  color: var(--ink-3);
+  stroke-width: 1.6;
+}
+.ki__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: 12px;
+}
+.ki__actions .summon__error {
+  flex: 1 1 100%;
+  margin: 0;
+}
+.ki__left {
+  flex: 1 1 100%;
+}
+
+/* Menü „Mehr“ im Kopf einer Karte */
+.post__more {
+  margin-left: auto;
+  margin-right: -10px;
+}
+.post__kind + .post__more {
+  margin-left: -2px;
+}
+.ki__more {
+  margin: -13px -12px -13px auto;
+}
+.ki__ok > span {
+  min-width: 0;
+}
+.post__more .iconbtn,
+.ki__more .iconbtn {
+  color: var(--ink-3);
 }
 
 /* Antwortleiste: am iPhone unten angedockt (die Tab-Leiste weicht, siehe .page--sub) */
 .replybar {
+  --kb: 0px;
   position: fixed;
   left: 0;
   right: 0;
-  bottom: 0;
+  bottom: var(--kb);
   z-index: var(--z-tabbar);
-  display: flex;
-  align-items: center;
-  gap: 6px;
   padding: 8px max(calc(var(--gutter) - 10px), env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) max(var(--gutter), env(safe-area-inset-left, 0px));
   background: var(--surface);
   border-top: 1px solid var(--line);
 }
+.replybar__form {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
 .replybar .avatar {
-  --as: 30px;
-  margin-right: 4px;
+  flex: none;
+  margin: 0 4px 6px 0;
 }
 .replybar__input {
   flex: 1;
   min-width: 0;
-  height: 44px;
-  padding: 0 16px;
+  min-height: 44px;
+  max-height: min(40vh, 200px);
+  max-height: min(40dvh, 200px);
+  padding: 10px 16px;
   border: 1px solid var(--line);
-  border-radius: var(--r-pill);
+  border-radius: 22px;
   background: var(--space);
   color: var(--ink);
-  font: 400 16px/1 var(--font-ui);
+  font: 400 16px/1.4 var(--font-ui);
+  resize: none;
+  overflow-y: auto;
   -webkit-appearance: none;
   appearance: none;
 }
@@ -386,10 +795,58 @@
 .replybar__input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
-  border-radius: var(--r-pill);
+}
+.replybar__alt {
+  display: flex;
+  flex: none;
+}
+.replybar__way {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ink-2);
+  font: 500 13.5px/1 var(--font-ui);
+  cursor: pointer;
+}
+.replybar__way > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.replybar__way:active {
+  transform: scale(.92);
+}
+.replybar__way:focus-visible,
+.replybar__send:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.replybar__way[aria-busy="true"] {
+  opacity: .5;
+}
+.replybar__count {
+  flex: none;
+  align-self: center;
+  min-width: 30px;
+  color: var(--ink-2);
+  font: 500 13px/1 var(--font-ui);
+  text-align: right;
+}
+.replybar__count--over {
+  color: var(--danger-ink);
+  font-weight: 600;
 }
 .replybar__send {
-  display: grid;
+  display: none;
   place-items: center;
   width: 44px;
   height: 44px;
@@ -400,10 +857,8 @@
   border-radius: 50%;
   background: var(--accent);
   color: var(--accent-ink);
+  cursor: pointer;
   transition: transform .12s ease;
-}
-.replybar__send[hidden] {
-  display: none;
 }
 .replybar__send .ico {
   transform: rotate(-90deg);
@@ -411,9 +866,59 @@
 .replybar__send:active {
   transform: scale(.94);
 }
+.replybar__send[aria-busy="true"] {
+  opacity: .6;
+}
+/* Am iPhone ist die Leiste eine Zeile: wer tippt, braucht den Platz der anderen Wege für den Text. */
+.replybar--typing .replybar__send {
+  display: grid;
+}
+.replybar--typing .replybar__alt {
+  display: none;
+}
+.replybar__msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding-right: 10px;
+  color: var(--danger-ink);
+  font: 400 13.5px/1.45 var(--font-ui);
+}
+.replybar__msg .ico {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+}
 /* Platz am unteren Rand freihalten, solange die Antwortleiste angedockt ist */
 body:has(.replybar) {
   --dock: calc(60px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Melden */
+.report__reasons {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.report__reasons .field {
+  margin: 0;
+}
+.report__reasons .check {
+  padding: 9px 0;
+}
+.report__subject {
+  color: var(--ink);
+  font-weight: 600;
+}
+.report__done {
+  display: grid;
+  gap: 14px;
+}
+.report__done:focus {
+  outline: none;
 }
 
 /* Themen als kleine Blasen (Seitenspalte) */
@@ -454,12 +959,102 @@ body:has(.replybar) {
   font: 400 11.5px/1 var(--font-ui);
 }
 
-@media (min-width:700px) and (max-width:1179.98px) {
+/* Ab 700 px steht die Antwortleiste im Fluss der Seite: ein ruhiger Kasten, der am unteren
+   Rand haften bleibt, solange das Gespräch zu sehen ist. Die anderen Wege sind beschriftet. */
+@media (min-width:700px) {
+  .root__thought {
+    font-size: 24px;
+    line-height: 1.38;
+  }
+  .ancestor__text {
+    font-size: 17px;
+  }
+  .summon__roles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .summon__role {
+    align-items: start;
+    align-content: start;
+  }
+  .ki__left {
+    flex: 0 1 auto;
+    margin-left: auto;
+  }
   .replybar {
-    left: 50%;
+    position: sticky;
+    bottom: 16px;
+    left: auto;
     right: auto;
-    width: 640px;
-    transform: translateX(-50%);
+    z-index: 2;
+    margin-top: 22px;
+    padding: 10px 10px 6px 14px;
+    border: 1px solid var(--line-2);
+    border-radius: 26px;
+    box-shadow: var(--shadow-float);
+  }
+  .replybar__form {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .replybar .avatar {
+    margin-top: 6px;
+  }
+  .replybar__input {
+    flex: 1 1 0;
+    padding-left: 6px;
+    border-color: transparent;
+    background: transparent;
+  }
+  .replybar__input:focus-visible {
+    outline: none;
+  }
+  .replybar:focus-within {
+    border-color: var(--accent);
+    box-shadow: var(--shadow-float), 0 0 0 1px var(--accent);
+  }
+  .replybar__send {
+    display: grid;
+    order: 2;
+  }
+  .replybar__send[aria-busy="true"],
+  .replybar:not(.replybar--typing) .replybar__send {
+    opacity: .38;
+  }
+  .replybar__count {
+    order: 1;
+    align-self: flex-start;
+    margin-top: 15px;
+  }
+  .replybar__alt,
+  .replybar--typing .replybar__alt {
+    display: flex;
+    order: 3;
+    flex: 1 1 100%;
+    gap: 4px;
+    margin: 2px 0 0 34px;
+  }
+  .replybar__way {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    width: auto;
+    padding: 0 12px 0 8px;
+    border-radius: var(--r-pill);
+  }
+  .replybar__way .ico {
+    width: 18px;
+    height: 18px;
+  }
+  .replybar__way > span {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip: auto;
+    clip-path: none;
+  }
+  body:has(.replybar) {
+    --dock: 0px;
   }
 }
 @media (min-width:1180px) {
@@ -486,24 +1081,5 @@ body:has(.replybar) {
   }
   .reply .thought {
     font-size: 19px;
-  }
-  .replybar {
-    position: sticky;
-    bottom: 20px;
-    left: auto;
-    right: auto;
-    z-index: 2;
-    margin-top: 22px;
-    padding: 8px 6px 8px 12px;
-    border: 1px solid var(--line-2);
-    border-radius: var(--r-pill);
-    box-shadow: var(--shadow-float);
-  }
-  .replybar__input {
-    border-color: transparent;
-    background: transparent;
-  }
-  body:has(.replybar) {
-    --dock: 0px;
   }
 }

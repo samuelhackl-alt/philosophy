@@ -1,0 +1,302 @@
+import { expect, test, type Page } from "@playwright/test";
+
+import { signInAs, uniqueName, watchForProblems } from "./support";
+
+/**
+ * Die Kontoseiten von Anfang bis Ende: Konto erstellen, Themen wählen, abmelden, anmelden,
+ * Passwort zurücksetzen, Profil ändern, Konto löschen – und die Geräteliste der Einstellungen.
+ */
+
+/** Eigene Geräte-Kennung je Test, damit die Grenzen für Versuche (je Gerät) Tests nicht aneinander koppeln. */
+function randomAddress(): string {
+  const part = () => 1 + Math.floor(Math.random() * 250);
+  return `10.${part()}.${part()}.${part()}`;
+}
+
+/** Fehler der Konsole ohne das, was von noch nicht gebauten Seiten kommt (Vorabladen von Links). */
+function relevant(problems: string[]): string[] {
+  return problems.filter((problem) => !problem.includes("404") && !problem.includes("_rsc"));
+}
+
+async function signOut(page: Page): Promise<void> {
+  await page.goto("/");
+  await page.locator("summary[aria-label^='Konto von']:visible").first().click();
+  await page.getByRole("button", { name: "Abmelden" }).click();
+  await expect(page.getByRole("link", { name: "Anmelden" }).first()).toBeVisible();
+}
+
+test.beforeEach(async ({ context }) => {
+  await context.setExtraHTTPHeaders({ "x-forwarded-for": randomAddress() });
+});
+
+test("Konto erstellen, Themen wählen, anmelden, Passwort zurücksetzen, Profil ändern, Konto löschen", async ({ page }) => {
+  const problems = watchForProblems(page);
+  const username = uniqueName("konto");
+  const email = `${username}@example.org`;
+  const firstPassword = "ein-ruhiger-gedanke-17";
+  const secondPassword = "zweiter-anlauf-im-nebel-23";
+
+  // Konto erstellen: Fehler stehen an den Feldern, die Eingaben bleiben erhalten.
+  await page.goto("/registrieren");
+  await expect(page.getByRole("heading", { level: 1, name: "Konto erstellen" })).toBeVisible();
+  await page.getByLabel("Anzeigename").fill("Karla Probe");
+  // Der Benutzername wird aus dem Anzeigenamen vorgeschlagen …
+  await expect(page.getByLabel("Benutzername")).toHaveValue(/^karla_probe/);
+  // … bis man ihn selbst ändert; dann wird geprüft, ob er frei ist.
+  await page.getByLabel("Benutzername").fill(username);
+  await expect(page.locator("#register-username-status")).toHaveText("Dieser Benutzername ist frei.");
+  await page.getByLabel("E-Mail-Adresse").fill(email);
+  await page.getByLabel("Passwort", { exact: true }).fill("kurz");
+  await page.getByRole("button", { name: "Konto erstellen" }).click();
+  await expect(page.getByText("Mindestens 10 Zeichen.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Bitte stimme den Richtlinien und der Datenschutzerklärung zu.")).toBeVisible();
+  await expect(page.getByLabel("Anzeigename")).toHaveValue("Karla Probe");
+  await expect(page.getByLabel("Benutzername")).toHaveValue(username);
+  await expect(page.getByLabel("E-Mail-Adresse")).toHaveValue(email);
+  await expect(page.getByLabel("Passwort", { exact: true })).toHaveValue("");
+
+  await page.getByLabel("Passwort", { exact: true }).fill(firstPassword);
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Konto erstellen" }).click();
+
+  // Willkommen: Themen als Blasen wählen, dann in den Denkraum.
+  await expect(page).toHaveURL(/\/willkommen$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Willkommen, Karla" })).toBeVisible();
+  await expect(page.getByText("Wir haben dir eine E-Mail mit einem Bestätigungslink geschickt.")).toBeVisible();
+  const bubbles = page.getByRole("group", { name: "Themen, denen du folgst" }).getByRole("button");
+  await bubbles.nth(0).click();
+  await bubbles.nth(2).click();
+  await expect(bubbles.nth(0)).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Auswahl speichern" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.locator("summary[aria-label='Konto von Karla Probe']").first()).toBeAttached();
+
+  // Die Auswahl ist gemerkt.
+  await page.goto("/willkommen");
+  await expect(page.getByRole("group", { name: "Themen, denen du folgst" }).locator("button[aria-pressed='true']")).toHaveCount(2);
+
+  // Abmelden, dann mit falschem Passwort: eine Meldung, die nichts über das Konto verrät.
+  await signOut(page);
+  await page.goto("/anmelden?weiter=%2Feinstellungen");
+  await page.getByLabel("E-Mail-Adresse oder Benutzername").fill(username);
+  await page.getByLabel("Passwort", { exact: true }).fill("ganz-sicher-falsch-99");
+  await page.getByRole("button", { name: "Anmelden" }).click();
+  const generic = "Die Zugangsdaten stimmen nicht. Bitte prüfe E-Mail-Adresse oder Benutzername und Passwort.";
+  await expect(page.getByRole("alert").filter({ hasText: generic })).toBeVisible();
+  await expect(page.getByLabel("Passwort", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("E-Mail-Adresse oder Benutzername")).toHaveValue(username);
+  // Dieselbe Meldung für ein Konto, das es nicht gibt.
+  const nobody = `${uniqueName("niemand")}@example.org`;
+  await page.getByLabel("E-Mail-Adresse oder Benutzername").fill(nobody);
+  await page.getByLabel("Passwort", { exact: true }).fill("ganz-sicher-falsch-99");
+  await page.getByRole("button", { name: "Anmelden" }).click();
+  await expect(page.getByLabel("Passwort", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("E-Mail-Adresse oder Benutzername")).toHaveValue(nobody);
+  await expect(page.getByRole("alert").filter({ hasText: generic })).toBeVisible();
+
+  // Mit dem richtigen Passwort geht es weiter zum Ziel aus „weiter“.
+  await page.getByLabel("E-Mail-Adresse oder Benutzername").fill(email);
+  await page.getByLabel("Passwort", { exact: true }).fill(firstPassword);
+  await page.getByRole("button", { name: "Anmelden" }).click();
+  await expect(page).toHaveURL(/\/einstellungen$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Einstellungen" })).toBeVisible();
+
+  // Passwort vergessen: dem Entwicklungslink folgen, neues Passwort festlegen, angemeldet.
+  await signOut(page);
+  await page.goto("/passwort-vergessen");
+  await page.getByLabel("E-Mail-Adresse").fill(email);
+  await page.getByRole("button", { name: "Link schicken" }).click();
+  await expect(page.getByText("Wenn es zu dieser Adresse ein Konto gibt, ist eine E-Mail mit einem Link unterwegs.")).toBeVisible();
+  const resetLink = await page.getByTestId("dev-link").getAttribute("href");
+  expect(resetLink).toContain("/passwort-zuruecksetzen/");
+  await page.goto(new URL(resetLink ?? "", page.url()).pathname);
+  await page.getByLabel("Neues Passwort", { exact: true }).fill(secondPassword);
+  await page.getByRole("button", { name: "Passwort speichern und anmelden" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.locator("summary[aria-label='Konto von Karla Probe']").first()).toBeAttached();
+
+  // Der Link gilt nur einmal: beim zweiten Versuch führt der Weg zu einem neuen.
+  await signOut(page);
+  await page.goto(new URL(resetLink ?? "", page.url()).pathname);
+  await page.getByLabel("Neues Passwort", { exact: true }).fill("noch-ein-anderes-wort-31");
+  await page.getByRole("button", { name: "Passwort speichern und anmelden" }).click();
+  await expect(page.getByText("Dieser Link ist abgelaufen oder wurde schon benutzt.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Neuen Link anfordern" })).toBeVisible();
+
+  // Mit dem neuen Passwort anmelden; Anzeigename in den Einstellungen ändern und sehen.
+  await page.goto("/anmelden");
+  await page.getByLabel("E-Mail-Adresse oder Benutzername").fill(username);
+  await page.getByLabel("Passwort", { exact: true }).fill(secondPassword);
+  await page.getByRole("button", { name: "Anmelden" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto("/einstellungen");
+  await page.getByLabel("Anzeigename").fill("Karla Neuname");
+  await page.getByLabel("Kurzzeile").fill("Denkt gern in Fußnoten.");
+  await page.getByRole("button", { name: "Profil speichern" }).click();
+  await expect(page.getByText("Dein Profil ist gespeichert.")).toBeVisible();
+  await expect(page.locator("summary[aria-label='Konto von Karla Neuname']").first()).toBeAttached();
+  await page.reload();
+  await expect(page.getByLabel("Anzeigename")).toHaveValue("Karla Neuname");
+  await expect(page.getByLabel("Kurzzeile")).toHaveValue("Denkt gern in Fußnoten.");
+
+  // Konto löschen: falsches Passwort bleibt im Dialog, das richtige löscht endgültig.
+  await page.getByRole("button", { name: "Konto löschen …" }).click();
+  const dialog = page.getByRole("dialog", { name: "Konto endgültig löschen?" });
+  await dialog.getByLabel("Passwort", { exact: true }).fill("ganz-sicher-falsch-99");
+  await dialog.getByRole("button", { name: "Konto endgültig löschen" }).click();
+  await expect(dialog.getByText("Das Passwort stimmt nicht.")).toBeVisible();
+  await dialog.getByLabel("Passwort", { exact: true }).fill(secondPassword);
+  await dialog.getByRole("button", { name: "Konto endgültig löschen" }).click();
+  await expect(page).toHaveURL(/\/\?konto=geloescht$/);
+
+  // Das Konto gibt es nicht mehr.
+  await page.goto("/anmelden");
+  await page.getByLabel("E-Mail-Adresse oder Benutzername").fill(username);
+  await page.getByLabel("Passwort", { exact: true }).fill(secondPassword);
+  await page.getByRole("button", { name: "Anmelden" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: generic })).toBeVisible();
+
+  expect(relevant(problems)).toEqual([]);
+});
+
+test("Einstellungen: Profilbild, Passwort anzeigen, Geräte abmelden, Bestätigungslink", async ({ page, context, browser }) => {
+  const problems = watchForProblems(page);
+  const username = uniqueName("geraet");
+
+  // Gäste landen bei der Anmeldung und kommen danach zurück.
+  await page.goto("/einstellungen");
+  await expect(page).toHaveURL(/\/anmelden\?weiter=%2Feinstellungen$/);
+
+  await signInAs(context, username);
+
+  // Wer angemeldet ist, wird von der Anmeldung weitergeschickt.
+  await page.goto("/anmelden?weiter=%2Feinstellungen");
+  await expect(page).toHaveURL(/\/einstellungen$/);
+
+  // Die Abschnitte sind über die kleine Navigation erreichbar.
+  const nav = page.getByRole("navigation", { name: "Abschnitte der Einstellungen" });
+  for (const name of ["Profil", "Konto", "Darstellung", "Themen", "Sicherheit", "Konto löschen"]) {
+    await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
+  }
+
+  // Profilbild: wird im Browser auf 256 px zugeschnitten und hochgeladen, lässt sich wieder entfernen.
+  const png = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 900;
+    canvas.height = 600;
+    const context2d = canvas.getContext("2d");
+    if (!context2d) throw new Error("keine Zeichenfläche");
+    context2d.fillStyle = "#2b45d4";
+    context2d.fillRect(0, 0, 900, 600);
+    return canvas.toDataURL("image/png").split(",")[1] ?? "";
+  });
+  await page.getByTestId("avatar-file").setInputFiles({ name: "bild.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+  await expect(page.getByText("Dein Profilbild ist gespeichert.")).toBeVisible();
+  const picture = page.locator(".avataredit img");
+  await expect(picture).toBeVisible();
+  const size = await picture.evaluate(async (image: HTMLImageElement) => {
+    await image.decode();
+    return [image.naturalWidth, image.naturalHeight];
+  });
+  expect(size).toEqual([256, 256]);
+  await page.getByRole("button", { name: "Bild entfernen" }).click();
+  await expect(page.getByText("Dein Profilbild ist entfernt.")).toBeVisible();
+  await expect(page.locator(".avataredit img")).toHaveCount(0);
+
+  // Passwort anzeigen und wieder verbergen.
+  const current = page.getByLabel("Aktuelles Passwort", { exact: true });
+  await current.fill("sichtbar-oder-nicht");
+  await expect(current).toHaveAttribute("type", "password");
+  const toggle = page.locator(".pwfield", { has: current }).getByRole("button", { name: "Passwort anzeigen" });
+  await toggle.click();
+  await expect(current).toHaveAttribute("type", "text");
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await toggle.click();
+  await expect(current).toHaveAttribute("type", "password");
+  await expect(current).toHaveValue("sichtbar-oder-nicht");
+
+  // Geräte: das eigene ist markiert, das andere lässt sich abmelden.
+  // Ein zweites Gerät meldet sich an (dafür braucht das Konto ein bekanntes Passwort).
+  const password = "ein-ruhiger-gedanke-17";
+  const other = await browser.newContext({
+    baseURL: new URL(page.url()).origin,
+    userAgent: "Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
+    extraHTTPHeaders: { "x-forwarded-for": randomAddress() },
+  });
+  const otherPage = await other.newPage();
+  await otherPage.goto("/registrieren");
+  const second = uniqueName("zweit");
+  await otherPage.getByLabel("Anzeigename").fill("Zwei Geräte");
+  await otherPage.getByLabel("Benutzername").fill(second);
+  await otherPage.getByLabel("E-Mail-Adresse").fill(`${second}@example.org`);
+  await otherPage.getByLabel("Passwort", { exact: true }).fill(password);
+  await otherPage.getByRole("checkbox").check();
+  await otherPage.getByRole("button", { name: "Konto erstellen" }).click();
+  await expect(otherPage).toHaveURL(/\/willkommen$/);
+  // Dasselbe Konto auf diesem Gerät: abmelden, dann über das Formular anmelden.
+  await signOut(page);
+  await page.goto("/anmelden?weiter=%2Feinstellungen%23sicherheit");
+  await page.getByLabel("E-Mail-Adresse oder Benutzername").fill(second);
+  await page.getByLabel("Passwort", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Anmelden" }).click();
+  await expect(page).toHaveURL(/\/einstellungen#sicherheit$/);
+  const sessions = page.locator(".sessions__item");
+  await expect(sessions).toHaveCount(2);
+  await expect(sessions.first()).toContainText("Dieses Gerät");
+  await expect(sessions.nth(1)).toContainText("Safari auf iPad");
+  await sessions.nth(1).getByRole("button", { name: /abmelden/ }).click();
+  await expect(page.getByText("Safari auf iPad ist abgemeldet.")).toBeVisible();
+  await expect(sessions).toHaveCount(1);
+  await expect(page.getByText("Du bist nur auf diesem Gerät angemeldet.")).toBeVisible();
+  await otherPage.goto("/einstellungen");
+  await expect(otherPage).toHaveURL(/\/anmelden\?weiter=%2Feinstellungen$/);
+  await other.close();
+
+  expect(relevant(problems)).toEqual([]);
+});
+
+test("E-Mail-Adresse bestätigen braucht einen Klick; ein falscher Link sagt, wie es weitergeht", async ({ page }) => {
+  const problems = watchForProblems(page);
+  const username = uniqueName("mail");
+
+  await page.goto("/registrieren");
+  await page.getByLabel("Anzeigename").fill("Mara Beleg");
+  await page.getByLabel("Benutzername").fill(username);
+  await page.getByLabel("E-Mail-Adresse").fill(`${username}@example.org`);
+  await page.getByLabel("Passwort", { exact: true }).fill("ein-ruhiger-gedanke-17");
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Konto erstellen" }).click();
+  await expect(page).toHaveURL(/\/willkommen$/);
+
+  // „Erneut senden“ zeigt ohne Mailversand den Link als Entwicklungshilfe.
+  await page.getByRole("button", { name: "Erneut senden" }).click();
+  await expect(page.getByText("Die E-Mail mit dem Bestätigungslink ist unterwegs.")).toBeVisible();
+  const link = await page.getByTestId("dev-link").getAttribute("href");
+  expect(link).toContain("/email-bestaetigen/");
+
+  // Das Öffnen des Links allein bestätigt nichts.
+  await page.goto(new URL(link ?? "", page.url()).pathname);
+  await page.goto("/einstellungen");
+  await expect(page.getByText("Noch nicht bestätigt")).toBeVisible();
+
+  await page.goto(new URL(link ?? "", page.url()).pathname);
+  await page.getByRole("button", { name: "E-Mail-Adresse bestätigen" }).click();
+  await expect(page.getByText("Deine E-Mail-Adresse ist bestätigt.")).toBeVisible();
+  await page.goto("/einstellungen");
+  await expect(page.locator("#konto").getByText("Bestätigt", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Erneut senden" })).toHaveCount(0);
+
+  // Ein verbrauchter Link.
+  await page.goto(new URL(link ?? "", page.url()).pathname);
+  await page.getByRole("button", { name: "E-Mail-Adresse bestätigen" }).click();
+  await expect(page.getByText("Dieser Link ist abgelaufen oder wurde schon benutzt.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Zu den Einstellungen" })).toBeVisible();
+
+  // Ein unvollständiger Link zum Zurücksetzen.
+  await page.goto("/passwort-zuruecksetzen/kaputt");
+  await expect(page.getByText("Dieser Link ist unvollständig oder ungültig.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Neuen Link anfordern" })).toBeVisible();
+
+  expect(relevant(problems)).toEqual([]);
+});

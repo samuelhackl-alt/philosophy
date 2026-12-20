@@ -1,0 +1,148 @@
+"use client";
+
+import Link from "next/link";
+import { useActionState } from "react";
+
+import { type MailFormState, requestPasswordResetAction, resetPasswordAction, verifyEmailAction } from "@/app/_actions/auth";
+import { LinkButton } from "@/components/ui/button";
+import { Input } from "@/components/ui/field";
+import { FormMessage, Notice } from "@/components/ui/notice";
+import { SubmitButton } from "@/components/ui/submit-button";
+import { limits } from "@/config/site";
+import { type FormState, initialFormState } from "@/lib/form-state";
+
+import { DevLink } from "./dev-link";
+import { PasswordField } from "./password-field";
+
+/** Passwort vergessen: die Antwort ist immer dieselbe, egal ob es das Konto gibt. */
+export function ForgotPasswordForm() {
+  const [state, action] = useActionState<MailFormState<"email">, FormData>(requestPasswordResetAction, initialFormState);
+  if (state.ok) {
+    return (
+      <div className="form">
+        <FormMessage state={state} />
+        <DevLink href={state.devLink} label="Neues Passwort festlegen" />
+        <p className="form__note">Nichts angekommen? Sieh im Spam-Ordner nach oder prüfe, ob du dich mit einer anderen Adresse angemeldet hast.</p>
+        <div className="form__actions">
+          <LinkButton href="/anmelden">Zur Anmeldung</LinkButton>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <form action={action} className="form" noValidate>
+      <FormMessage state={state} />
+      <Input
+        label="E-Mail-Adresse"
+        name="email"
+        type="email"
+        inputMode="email"
+        autoComplete="email"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        enterKeyHint="send"
+        required
+        maxLength={254}
+        defaultValue={state.values?.email ?? ""}
+        error={state.errors?.email}
+      />
+      <div className="form__actions">
+        <SubmitButton wide>Link schicken</SubmitButton>
+      </div>
+      <p className="form__note account-links">
+        <Link className="link" href="/anmelden">
+          Zurück zur Anmeldung
+        </Link>
+      </p>
+    </form>
+  );
+}
+
+/** Neues Passwort festlegen. Ist der Link ungültig oder abgelaufen, führt der Weg zu einem neuen. */
+export function ResetPasswordForm({ token }: { token: string }) {
+  const [state, action] = useActionState<FormState<"password">, FormData>(resetPasswordAction, initialFormState);
+  // Eine Meldung zum ganzen Formular heißt hier: mit diesem Link geht es nicht weiter.
+  const linkFailed = !state.ok && Boolean(state.message) && !state.message?.startsWith("Zu viele");
+  if (linkFailed) {
+    return (
+      <div className="form">
+        <FormMessage state={state} />
+        <div className="form__actions">
+          <LinkButton href="/passwort-vergessen" variant="primary">
+            Neuen Link anfordern
+          </LinkButton>
+          <LinkButton href="/anmelden" variant="quiet">
+            Zur Anmeldung
+          </LinkButton>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <form action={action} className="form" noValidate>
+      <FormMessage state={state} />
+      <input type="hidden" name="token" value={token} />
+      <PasswordField
+        label="Neues Passwort"
+        name="password"
+        autoComplete="new-password"
+        enterKeyHint="done"
+        required
+        minLength={limits.passwordMin}
+        maxLength={limits.passwordMax}
+        help={`Mindestens ${limits.passwordMin} Zeichen und nichts, das leicht zu erraten ist.`}
+        error={state.errors?.password}
+      />
+      <div className="form__actions">
+        <SubmitButton wide>Passwort speichern und anmelden</SubmitButton>
+      </div>
+      <p className="form__note">Danach bist du angemeldet. Alle anderen Geräte werden abgemeldet.</p>
+    </form>
+  );
+}
+
+/**
+ * E-Mail-Adresse bestätigen – erst nach einem Klick auf den Knopf. Programme, die E-Mails auf
+ * Schadlinks prüfen, öffnen jeden Link; so verbrauchen sie den Link nicht.
+ */
+export function VerifyEmailForm({ token, signedIn }: { token: string; signedIn: boolean }) {
+  const [state, action] = useActionState<FormState, FormData>(verifyEmailAction, initialFormState);
+  if (state.ok) {
+    return (
+      <div className="form">
+        <FormMessage state={state} />
+        <div className="form__actions">
+          <LinkButton href="/" variant="primary">
+            Zum Denkraum
+          </LinkButton>
+        </div>
+      </div>
+    );
+  }
+  if (state.message) {
+    return (
+      <div className="form">
+        <Notice tone="error">Dieser Link ist abgelaufen oder wurde schon benutzt.</Notice>
+        <p className="form__note">
+          {signedIn
+            ? "In den Einstellungen kannst du dir einen neuen Link schicken lassen."
+            : "Melde dich an – in den Einstellungen kannst du dir dann einen neuen Link schicken lassen."}
+        </p>
+        <div className="form__actions">
+          <LinkButton href={signedIn ? "/einstellungen#konto" : "/anmelden?weiter=%2Feinstellungen%23konto"} variant="primary">
+            {signedIn ? "Zu den Einstellungen" : "Anmelden"}
+          </LinkButton>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <form action={action} className="form">
+      <input type="hidden" name="token" value={token} />
+      <div className="form__actions">
+        <SubmitButton wide>E-Mail-Adresse bestätigen</SubmitButton>
+      </div>
+    </form>
+  );
+}

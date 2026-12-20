@@ -1,0 +1,227 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { type FormEvent, type KeyboardEvent, useActionState, useEffect, useId, useRef, useState } from "react";
+
+import { startEssayAction } from "@/app/_actions/essays";
+import { createThinkleAction } from "@/app/_actions/posts";
+import { postNoun, remainingChars } from "@/components/post/post-menu-rules";
+import { Avatar } from "@/components/ui/avatar";
+import { cx } from "@/components/ui/cx";
+import { Icon } from "@/components/ui/icon";
+import { limits } from "@/config/site";
+import { initialThinkleFormState } from "@/lib/action-result";
+import { initialFormState } from "@/lib/form-state";
+import { countChars } from "@/lib/text";
+
+type ReplyBarProps = {
+  /** Beitrag, auf den geantwortet wird */
+  postId: string;
+  /** Name der Person, der geantwortet wird – für die Beschriftung des Feldes */
+  toName: string;
+  /** wer antwortet (für das Profilbild) */
+  viewer: { id: string; displayName: string; avatarVersion: number | null };
+  /** true, wenn der Beitrag ein Essay ist: dann heißt es „auf den Essay antworten“ */
+  toEssay?: boolean;
+};
+
+/** Sucht den neuen Beitrag im Dokument; er erscheint, sobald der Server die Seite neu geliefert hat. */
+function whenPresent(id: string, timeoutMs: number): Promise<HTMLElement | null> {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const look = () => {
+      const found = document.getElementById(id);
+      if (found) resolve(found);
+      else if (Date.now() - started > timeoutMs) resolve(null);
+      else window.setTimeout(look, 120);
+    };
+    look();
+  });
+}
+
+/** Rollt zu einem Beitrag und gibt ihm den Fokus (ohne Animation bei „weniger Bewegung“). */
+export function revealPost(element: HTMLElement): void {
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  element.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
+  element.focus({ preventScroll: true });
+}
+
+/**
+ * Die Antwortleiste: am iPhone unten angedockt (über dem sicheren Bereich), ab 700 px im Fluss
+ * der Seite. Ein Textfeld, das mit dem Text wächst; daneben die anderen Wege zu antworten –
+ * Audio, Video (beides öffnet den Composer) und „Replik schreiben“ (ein Essay als Antwort).
+ * Nach dem Senden steht die neue Antwort im Gespräch, die Seite rollt zu ihr.
+ */
+export function ReplyBar({ postId, toName, viewer, toEssay = false }: ReplyBarProps) {
+  const router = useRouter();
+  const [state, formAction, pending] = useActionState(createThinkleAction, initialThinkleFormState);
+  const [essayState, essayAction, essayPending] = useActionState(startEssayAction, initialFormState);
+  const [text, setText] = useState("");
+  const [announcement, setAnnouncement] = useState("");
+  const [localError, setLocalError] = useState<string | null>(null);
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const formId = useId();
+  const essayFormId = useId();
+  const counterId = useId();
+  const messageId = useId();
+
+  const used = countChars(text.trim());
+  const remaining = remainingChars(used, limits.thinkleChars);
+  const empty = used === 0;
+
+  // Das Feld wächst mit dem Text (bis zur Höchsthöhe aus dem Stylesheet, dann rollt es).
+  useEffect(() => {
+    const field = fieldRef.current;
+    if (!field) return;
+    field.style.height = "auto";
+    field.style.height = `${field.scrollHeight + 2}px`;
+  }, [text]);
+
+  // Nach dem Teilen: Feld leeren, Seite neu laden lassen, zur neuen Antwort rollen, ansagen.
+  const [handled, setHandled] = useState(state);
+  if (handled !== state) {
+    setHandled(state);
+    if (state.ok) {
+      setText("");
+      setLocalError(null);
+    }
+  }
+  useEffect(() => {
+    if (!state.ok || !state.postId) return;
+    let cancelled = false;
+    const id = `beitrag-${state.postId}`;
+    void (async () => {
+      // Die Server Action liefert die neue Seite meist gleich mit; sonst hilft das Neuladen nach.
+      let element = await whenPresent(id, 600);
+      if (!element && !cancelled) {
+        router.refresh();
+        element = await whenPresent(id, 6000);
+      }
+      if (cancelled) return;
+      if (element) {
+        revealPost(element);
+        setAnnouncement("Deine Antwort steht im Gespräch.");
+      } else {
+        setAnnouncement("Deine Antwort ist geteilt. Lade die Seite neu, um sie zu sehen.");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [state, router]);
+
+  // Bildschirm-Keyboard (iOS): die angedockte Leiste rückt über die verdeckte Fläche.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const bar = barRef.current;
+    if (!viewport || !bar) return;
+    const update = () => {
+      const covered = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      bar.style.setProperty("--kb", covered > 80 ? `${Math.round(covered)}px` : "0px");
+    };
+    viewport.addEventListener("resize", update);
+    viewport.addEventListener("scroll", update);
+    return () => {
+      viewport.removeEventListener("resize", update);
+      viewport.removeEventListener("scroll", update);
+    };
+  }, []);
+
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    if (pending) {
+      event.preventDefault();
+      return;
+    }
+    if (empty) {
+      event.preventDefault();
+      setLocalError("Schreib erst ein paar Worte – eine leere Antwort lässt sich nicht teilen.");
+      fieldRef.current?.focus();
+      return;
+    }
+    if (remaining.over) {
+      event.preventDefault();
+      setLocalError(`Deine Antwort ist ${-remaining.left} Zeichen zu lang. Kürze sie oder schreib eine Replik – dort ist Platz.`);
+      fieldRef.current?.focus();
+      return;
+    }
+    setLocalError(null);
+    setAnnouncement("");
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    // Cmd/Strg + Eingabe sendet; die Eingabetaste allein macht eine neue Zeile.
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      event.currentTarget.form?.requestSubmit();
+    }
+  }
+
+  const error = localError ?? (!state.ok && state.message ? state.message : null) ?? (!essayState.ok && essayState.message ? essayState.message : null);
+  const target = toEssay ? postNoun({ kind: "essay", isReply: false, agentRole: null }).dative : null;
+
+  return (
+    <div ref={barRef} className={cx("replybar", !empty && "replybar--typing")} id="antworten-feld">
+      {error ? (
+        <p className="replybar__msg" id={messageId} role="alert">
+          <Icon name="warnung" />
+          <span>{error}</span>
+        </p>
+      ) : null}
+      <form id={formId} className="replybar__form" action={formAction} onSubmit={onSubmit} aria-label={`Auf ${target ?? toName} antworten`}>
+        <input type="hidden" name="kind" value="text" />
+        <input type="hidden" name="replyToId" value={postId} />
+        <Avatar name={viewer.displayName} userId={viewer.id} avatarVersion={viewer.avatarVersion} size={32} />
+        <textarea
+          ref={fieldRef}
+          className="replybar__input"
+          name="body"
+          rows={1}
+          value={text}
+          onChange={(event) => {
+            setText(event.target.value);
+            if (localError) setLocalError(null);
+          }}
+          onKeyDown={onKeyDown}
+          placeholder="Antworten …"
+          aria-label={`Antwort an ${toName} als Text schreiben`}
+          aria-describedby={cx(remaining.show && counterId, error && messageId) || undefined}
+          aria-invalid={remaining.over || undefined}
+          autoComplete="off"
+          enterKeyHint="enter"
+        />
+        <span className="replybar__alt">
+          <Link className="replybar__way" href={`/neu?antwort=${encodeURIComponent(postId)}&art=audio`} aria-label="Mit Audio antworten" prefetch={false}>
+            <Icon name="mic" />
+            <span>Audio</span>
+          </Link>
+          <Link className="replybar__way" href={`/neu?antwort=${encodeURIComponent(postId)}&art=video`} aria-label="Mit Video antworten" prefetch={false}>
+            <Icon name="video" />
+            <span>Video</span>
+          </Link>
+          {/* gehört zum zweiten Formular unten: beginnt einen Essay als Antwort */}
+          <button type="submit" form={essayFormId} className="replybar__way" aria-label="Replik schreiben: mit einem Essay antworten" aria-busy={essayPending || undefined} title="Mit einem Essay antworten">
+            <Icon name="essay" />
+            <span>Replik schreiben</span>
+          </button>
+        </span>
+        {remaining.show ? (
+          <span className={cx("replybar__count", "num", remaining.over && "replybar__count--over")} id={counterId}>
+            <span aria-hidden="true">{remaining.left}</span>
+            <span className="visually-hidden">{remaining.over ? `${-remaining.left} Zeichen zu viel` : `noch ${remaining.left} Zeichen`}</span>
+          </span>
+        ) : null}
+        <button type="submit" className="replybar__send" aria-label="Antwort senden" aria-busy={pending || undefined} aria-disabled={pending || undefined} title="Antwort senden (Strg oder ⌘ + Eingabe)">
+          <Icon name="pfeil" />
+        </button>
+      </form>
+      <form id={essayFormId} action={essayAction} hidden>
+        <input type="hidden" name="replyToId" value={postId} />
+      </form>
+      <p className="visually-hidden" role="status" aria-live="polite">
+        {announcement}
+      </p>
+    </div>
+  );
+}

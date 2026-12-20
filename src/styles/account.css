@@ -2,3 +2,354 @@
    Konto: Anmelden, Konto erstellen, Passwort, Willkommen, Einstellungen
    Nur Tokens aus tokens.css benutzen; heller und dunkler Modus gleichwertig.
    ========================================================================== */
+
+/* ---------- Kleine Formulare (Anmelden, Konto erstellen, Passwort) ---------- */
+.page--form .pagehead {
+  padding-bottom: var(--s-6);
+}
+.page--form .page__body {
+  padding-bottom: var(--s-12);
+}
+.account-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 var(--s-5);
+}
+/* Links unter einem Formular: die ganze Zeile ist 44 px hoch und damit gut zu treffen */
+.account-links > * {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.35em;
+  min-height: var(--tap);
+}
+.account-links .link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+}
+
+/* Passwortfeld mit Umschalter „anzeigen“ */
+.pwfield {
+  position: relative;
+  display: grid;
+}
+.pwfield .input {
+  padding-right: calc(var(--tap) + var(--s-2));
+}
+.pwfield__toggle {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: var(--tap);
+  height: var(--tap);
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ink-2);
+  transform: translateY(-50%);
+  -webkit-tap-highlight-color: transparent;
+}
+.pwfield__toggle[aria-pressed="true"] {
+  color: var(--accent);
+}
+.pwfield__toggle .ico {
+  width: 20px;
+  height: 20px;
+}
+
+/* Benutzername mit vorangestelltem @ */
+.userfield {
+  position: relative;
+  display: grid;
+}
+.userfield__at {
+  position: absolute;
+  top: 50%;
+  left: 17px;
+  color: var(--ink-3);
+  font: 400 var(--t-l) / 1 var(--font-ui);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.userfield .input {
+  padding-left: 36px;
+}
+.userfield__status {
+  min-height: 1.45em;
+  color: var(--ink-2);
+  font: 500 var(--t-s) / 1.45 var(--font-ui);
+}
+/* Signalgrün, für kleinen Text zur Schriftfarbe hin gemischt (Kontrast in beiden Modi) */
+.userfield__status--free {
+  color: color-mix(in oklab, var(--live) 62%, var(--ink));
+}
+.userfield__status--taken {
+  color: var(--danger);
+}
+
+/* Falle für automatische Programme: aus dem Bild, ohne Platz, nicht bedienbar */
+.hp {
+  position: absolute;
+  left: -200vw;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Entwicklungshilfe: deutlich als solche erkennbar */
+.devlink {
+  border: 1px dashed var(--line-2);
+  background: transparent;
+}
+.devlink p + p {
+  margin-top: var(--s-1);
+}
+.devlink a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  overflow-wrap: anywhere;
+}
+
+/* „Erneut senden“ mit Antwort darunter */
+.resend {
+  display: grid;
+  justify-items: start;
+  gap: var(--s-3);
+}
+.resend__result {
+  display: grid;
+  gap: var(--s-3);
+  justify-self: stretch;
+}
+.resend__result:empty {
+  display: none;
+}
+
+/* ---------- Willkommen ---------- */
+.page--welcome .pagehead {
+  padding-top: var(--s-6);
+  padding-bottom: var(--s-6);
+}
+.page--welcome .pagehead__title {
+  font-size: var(--th-2xl);
+}
+.page--welcome .page__body {
+  padding-bottom: var(--s-12);
+}
+.welcome {
+  display: grid;
+  gap: var(--s-8);
+}
+.welcome__pick .themabubbles {
+  justify-content: center;
+}
+.welcome__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-3);
+}
+.welcome__mail {
+  display: grid;
+  gap: var(--s-3);
+  max-width: 34em;
+  margin: var(--s-12) auto 0;
+  padding-top: var(--s-6);
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 699.98px) {
+  /* Am Telefon bleiben die Knöpfe in Reichweite des Daumens, über der Tab-Leiste */
+  .welcome__actions {
+    position: sticky;
+    bottom: var(--dock);
+    z-index: 2;
+    margin: 0 calc(-1 * var(--gutter));
+    padding: var(--s-3) var(--gutter);
+    background: linear-gradient(to top, var(--space) 70%, transparent);
+  }
+}
+
+/* ---------- Einstellungen ---------- */
+.page--settings .page__body {
+  padding-bottom: var(--s-16);
+}
+.settings__nav {
+  margin: 0 calc(-1 * var(--gutter)) var(--s-2);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.settings__nav::-webkit-scrollbar {
+  display: none;
+}
+.settings__nav ul {
+  display: flex;
+  gap: var(--s-2);
+  width: max-content;
+  padding: 2px var(--gutter);
+  list-style: none;
+}
+.settings__nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  padding: 0 var(--s-4);
+  border-radius: var(--r-pill);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--ink);
+  font: 500 14px/1 var(--font-ui);
+  white-space: nowrap;
+}
+.settings__section {
+  display: grid;
+  gap: var(--s-5);
+  padding: var(--s-8) 0;
+  border-top: 1px solid var(--line);
+  /* Sprungziel: nicht unter der oberen Leiste verschwinden */
+  scroll-margin-top: calc(var(--topbar-h) + env(safe-area-inset-top, 0px) + var(--s-2));
+}
+.settings__nav + .settings__section {
+  border-top: 0;
+  padding-top: var(--s-6);
+}
+.settings__head {
+  display: grid;
+  gap: var(--s-1);
+}
+.settings__title {
+  font: 400 var(--th-l) / 1.2 var(--font-thought);
+  letter-spacing: -0.01em;
+}
+.settings__sub {
+  margin-top: var(--s-4);
+}
+.settings__facts {
+  display: grid;
+  gap: var(--s-4);
+}
+.settings__facts dt {
+  color: var(--ink-2);
+  font: 600 var(--t-s) / 1.3 var(--font-ui);
+}
+.settings__facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-3);
+  margin-top: 2px;
+  font: 400 var(--t-l) / 1.4 var(--font-ui);
+}
+.settings__email {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings__verify {
+  display: grid;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border-radius: var(--r-field);
+  background: var(--space-2);
+}
+.settings__theme {
+  max-width: 420px;
+}
+.settings__removed {
+  display: grid;
+  gap: var(--s-2);
+  padding-left: 1.2em;
+  color: var(--ink);
+  font: 400 var(--t-m) / 1.5 var(--font-ui);
+  list-style: disc;
+}
+.settings__removed li::marker {
+  color: var(--ink-3);
+}
+
+/* Profilbild wählen */
+.avataredit {
+  display: grid;
+  gap: var(--s-3);
+}
+.avataredit__row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-4);
+}
+.avataredit__row > .avatar {
+  flex: none;
+}
+.avataredit__text {
+  display: grid;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.avataredit__title {
+  font: 600 14px/1.3 var(--font-ui);
+}
+.avataredit__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-top: var(--s-1);
+}
+
+/* Angemeldete Geräte */
+.sessions {
+  display: grid;
+  gap: var(--s-4);
+}
+.sessions__list {
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.sessions__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-height: 64px;
+  padding: var(--s-3) 0;
+  border-bottom: 1px solid var(--line);
+}
+.sessions__text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.sessions__device {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+  font: 600 var(--t-m) / 1.35 var(--font-ui);
+}
+.sessions__meta {
+  color: var(--ink-2);
+  font: 400 var(--t-s) / 1.45 var(--font-ui);
+}
+.sessions__item .btn {
+  flex: none;
+}
+
+@media (min-width: 700px) {
+  .settings__facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s-5) var(--s-8);
+  }
+  .settings__nav {
+    overflow: visible;
+  }
+  .settings__nav ul {
+    flex-wrap: wrap;
+    width: auto;
+  }
+}
