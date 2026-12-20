@@ -1,6 +1,6 @@
 import "server-only";
 
-import { spawn } from "node:child_process";
+import { spawn, type StdioOptions } from "node:child_process";
 import os from "node:os";
 
 import { PEAK_COUNT, peaksFromPcm16 } from "@/lib/media/peaks";
@@ -39,13 +39,10 @@ type RunOptions = { timeoutMs: number; captureStdout?: boolean; maxStdoutBytes?:
 
 function run(bin: string, args: readonly string[], options: RunOptions): Promise<{ stdout: Buffer; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, {
-      shell: false,
-      stdio: ["ignore", options.captureStdout ? "pipe" : "ignore", "pipe"],
-      // Nichts aus der Umgebung des Servers (Schlüssel, Adressen) gelangt in das Werkzeug.
-      env: { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", LANG: "C" },
-      cwd: os.tmpdir(),
-    });
+    const stdio: StdioOptions = ["ignore", options.captureStdout ? "pipe" : "ignore", "pipe"];
+    // Nichts aus der Umgebung des Servers (Schlüssel, Adressen) gelangt in das Werkzeug.
+    const toolEnv: Record<string, string> = { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", LANG: "C" };
+    const child = spawn(bin, [...args], { shell: false, stdio, env: toolEnv as NodeJS.ProcessEnv, cwd: os.tmpdir() });
 
     // Niedrigere Priorität: das Umwandeln soll Anfragen an die Seite nie ausbremsen.
     if (child.pid) {

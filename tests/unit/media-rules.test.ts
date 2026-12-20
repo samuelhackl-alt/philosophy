@@ -1,0 +1,305 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { limits } from "@/config/site";
+import { cleanPeaks, normalizePeaks, PEAK_COUNT, peaksFromLevels, peaksFromPcm16, resamplePeaks } from "@/lib/media/peaks";
+import { blobTypeFor, pickRecordingFormat } from "@/lib/media/recording-format";
+import { DURATION_TOLERANCE_MS, isMediaId, isMediaKind, maxBytes, maxBytesText, maxDurationText, maxSeconds } from "@/lib/media/rules";
+import { mediaStatusUrl, mediaUrl, posterUrl, uploadUrl } from "@/lib/media/urls";
+import { buildNormalizeArgs, durationCapSeconds, MediaRejectedError, planNormalization, type ProbeResult } from "@/server/media/ffmpeg";
+import { originalKey, partKey, playableKey, posterKey } from "@/server/media/keys";
+import { mediaPath } from "@/server/media/files";
+import { ifNoneMatchMatches, ifRangeMatches, parseRange } from "@/server/media/range";
+import { planServe, serveFile } from "@/server/media/serve";
+import { containerAllowedFor, containerFromMime, demuxerFor, sniffMedia, uploadedMime } from "@/server/media/sniff";
+
+const bytes = (...parts: Array<string | number[]>) =>
+  new Uint8Array(Buffer.concat([...parts.map((part) => (typeof part === "string" ? Buffer.from(part, "latin1") : Buffer.from(part))), Buffer.alloc(64)]));
+
+describe("Erkennen am Dateianfang", () => {
+  it("erkennt die fünf erlaubten Formate", () => {
+    expect(sniffMedia(bytes([0, 0, 0, 0x20], "ftypisom"))).toBe("mp4");
+    expect(sniffMedia(bytes([0, 0, 0, 0x1c], "ftypM4A "))).toBe("mp4");
+    expect(sniffMedia(bytes([0, 0, 0, 0x14], "ftypqt  "))).toBe("mp4");
+    expect(sniffMedia(bytes([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0x82, 0x84], "webm"))).toBe("webm");
+    expect(sniffMedia(bytes("OggS", [0, 2, 0, 0, 0, 0, 0, 0, 0, 0]))).toBe("ogg");
+    expect(sniffMedia(bytes("RIFF", [1, 2, 3, 4], "WAVEfmt "))).toBe("wav");
+    expect(sniffMedia(bytes("ID3", [4, 0, 0, 0, 0, 0, 0x15]))).toBe("mp3");
+    expect(sniffMedia(bytes([0xff, 0xfb, 0x90, 0x64]))).toBe("mp3");
+  });
+
+  it("lehnt alles andere ab", () => {
+    expect(sniffMedia(new Uint8Array(4))).toBeNull();
+    expect(sniffMedia(bytes("#EXTM3U\n#EXT-X-VERSION:3\n"))).toBeNull();
+    expect(sniffMedia(bytes("ffconcat version 1.0\nfile /etc/passwd\n"))).toBeNull();
+    expect(sniffMedia(bytes([0x89], "PNG\r\n", [0x1a, 0x0a]))).toBeNull();
+    expect(sniffMedia(bytes("<!doctype html><script>"))).toBeNull();
+    expect(sniffMedia(bytes("<svg xmlns='http://www.w3.org/2000/svg'>"))).toBeNull();
+    // Standbilder im MP4-Gewand (HEIC, AVIF)
+    expect(sniffMedia(bytes([0, 0, 0, 0x18], "ftypheic"))).toBeNull();
+    expect(sniffMedia(bytes([0, 0, 0, 0x18], "ftypavif"))).toBeNull();
+    // Matroska, das kein WebM ist
+    expect(sniffMedia(new Uint8Array(Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x82, 0x88]), Buffer.from("matroska"), Buffer.alloc(64)])))).toBeNull();
+    // AAC ohne Container (ADTS) sieht einem MP3-Rahmen ähnlich
+    expect(sniffMedia(bytes([0xff, 0xf1, 0x50, 0x80]))).toBeNull();
+    expect(sniffMedia(bytes("RIFF", [1, 2, 3, 4], "AVI LIST"))).toBeNull();
+  });
+
+  it("ordnet Typ, Demuxer und erlaubte Formen zu", () => {
+    expect(containerAllowedFor("video", "mp4")).toBe(true);
+    expect(containerAllowedFor("video", "webm")).toBe(true);
+    expect(containerAllowedFor("video", "wav")).toBe(false);
+    expect(containerAllowedFor("video", "mp3")).toBe(false);
+    expect(containerAllowedFor("audio", "ogg")).toBe(true);
+    for (const container of ["mp4", "webm", "ogg", "mp3", "wav"] as const) {
+      expect(containerFromMime(uploadedMime("audio", container))).toBe(container);
+      expect(demuxerFor(container)).toMatch(/^[a-z0-9]+$/);
+    }
+    expect(uploadedMime("video", "webm")).toBe("video/webm");
+    expect(containerFromMime("text/html")).toBeNull();
+  });
+});
+
+describe("Bereichsanfragen", () => {
+  it("liest einfache Bereiche", () => {
+    expect(parseRange(null, 1000)).toEqual({ kind: "full" });
+    expect(parseRange("bytes=0-1", 1000)).toEqual({ kind: "partial", range: { start: 0, end: 1 } });
+    expect(parseRange("bytes=0-", 1000)).toEqual({ kind: "partial", range: { start: 0, end: 999 } });
+    expect(parseRange("bytes=500-", 1000)).toEqual({ kind: "partial", range: { start: 500, end: 999 } });
+    expect(parseRange("bytes=200-299", 1000)).toEqual({ kind: "partial", range: { start: 200, end: 299 } });
+    expect(parseRange(" bytes=999-999 ", 1000)).toEqual({ kind: "partial", range: { start: 999, end: 999 } });
+  });
+
+  it("kürzt ein zu weites Ende und kennt „die letzten N Bytes“", () => {
+    expect(parseRange("bytes=900-5000", 1000)).toEqual({ kind: "partial", range: { start: 900, end: 999 } });
+    expect(parseRange("bytes=-100", 1000)).toEqual({ kind: "partial", range: { start: 900, end: 999 } });
+    expect(parseRange("bytes=-5000", 1000)).toEqual({ kind: "partial", range: { start: 0, end: 999 } });
+  });
+
+  it("meldet Unerfüllbares und übergeht Unlesbares", () => {
+    expect(parseRange("bytes=1000-", 1000)).toEqual({ kind: "unsatisfiable" });
+    expect(parseRange("bytes=5000-6000", 1000)).toEqual({ kind: "unsatisfiable" });
+    expect(parseRange("bytes=-0", 1000)).toEqual({ kind: "unsatisfiable" });
+    expect(parseRange("bytes=0-", 0)).toEqual({ kind: "unsatisfiable" });
+    expect(parseRange("bytes=-", 1000)).toEqual({ kind: "full" });
+    expect(parseRange("bytes=5-2", 1000)).toEqual({ kind: "full" });
+    expect(parseRange("bytes=0-1,5-9", 1000)).toEqual({ kind: "full" });
+    expect(parseRange("items=0-1", 1000)).toEqual({ kind: "full" });
+    expect(parseRange("bytes=a-b", 1000)).toEqual({ kind: "full" });
+    expect(parseRange("bytes=99999999999999999999-", 1000)).toEqual({ kind: "full" });
+  });
+
+  it("prüft If-Range und If-None-Match", () => {
+    expect(ifRangeMatches(null, '"a"', 0)).toBe(true);
+    expect(ifRangeMatches('"a"', '"a"', 0)).toBe(true);
+    expect(ifRangeMatches('"b"', '"a"', 0)).toBe(false);
+    expect(ifRangeMatches('W/"a"', '"a"', 0)).toBe(false);
+    expect(ifRangeMatches("Wed, 21 Oct 2015 07:28:00 GMT", '"a"', Date.parse("Wed, 21 Oct 2015 07:28:00 GMT") + 400)).toBe(true);
+    expect(ifRangeMatches("Wed, 21 Oct 2015 07:28:00 GMT", '"a"', Date.parse("Wed, 21 Oct 2015 07:29:00 GMT"))).toBe(false);
+    expect(ifRangeMatches("unsinn", '"a"', 0)).toBe(false);
+    expect(ifNoneMatchMatches(null, '"a"')).toBe(false);
+    expect(ifNoneMatchMatches('"x", W/"a"', '"a"')).toBe(true);
+    expect(ifNoneMatchMatches("*", '"a"')).toBe(true);
+    expect(ifNoneMatchMatches('"x"', '"a"')).toBe(false);
+  });
+});
+
+describe("Ausliefern", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "thinkle-serve-"));
+  const file = path.join(dir, "probe.m4a");
+  writeFileSync(file, Buffer.from(Array.from({ length: 1000 }, (_, index) => index % 251)));
+  const options = { file, contentType: "audio/mp4", filename: "abc.m4a", cacheControl: "private, max-age=3600, no-transform", etagSeed: "abc" };
+  const headers = (values: Record<string, string>) => (name: string) => values[name] ?? null;
+
+  it("antwortet mit 200, 206, 304, 416 und 404", async () => {
+    const full = await planServe("GET", headers({}), options);
+    expect(full).toMatchObject({ status: 200, hasBody: true });
+    expect(full.headers).toMatchObject({
+      "Content-Type": "audio/mp4",
+      "Content-Length": "1000",
+      "Accept-Ranges": "bytes",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Disposition": 'inline; filename="abc.m4a"',
+      "Cache-Control": "private, max-age=3600, no-transform",
+    });
+    const etag = full.headers.ETag!;
+    expect(etag).toMatch(/^"abc-3e8-[0-9a-f]+"$/);
+
+    const part = await planServe("GET", headers({ range: "bytes=0-1" }), options);
+    expect(part).toMatchObject({ status: 206, range: { start: 0, end: 1 }, hasBody: true });
+    expect(part.headers).toMatchObject({ "Content-Range": "bytes 0-1/1000", "Content-Length": "2" });
+
+    expect(await planServe("HEAD", headers({ range: "bytes=100-" }), options)).toMatchObject({ status: 206, hasBody: false });
+    expect(await planServe("GET", headers({ "if-none-match": etag }), options)).toMatchObject({ status: 304, hasBody: false });
+    const beyond = await planServe("GET", headers({ range: "bytes=1000-" }), options);
+    expect(beyond.status).toBe(416);
+    expect(beyond.headers["Content-Range"]).toBe("bytes */1000");
+    // Veraltete Kennung bei If-Range: die ganze Datei.
+    expect(await planServe("GET", headers({ range: "bytes=0-1", "if-range": '"alt"' }), options)).toMatchObject({ status: 200 });
+    expect(await planServe("GET", headers({ range: "bytes=0-1", "if-range": etag }), options)).toMatchObject({ status: 206 });
+    expect(await planServe("GET", headers({}), { ...options, file: path.join(dir, "fehlt.m4a") })).toMatchObject({ status: 404 });
+    expect(await planServe("GET", headers({}), { ...options, file: dir })).toMatchObject({ status: 404 });
+  });
+
+  it("liefert genau die verlangten Bytes", async () => {
+    const response = await serveFile(new Request("http://x/media/abc", { headers: { Range: "bytes=250-259" } }), options);
+    expect(response.status).toBe(206);
+    expect(response.headers.get("content-range")).toBe("bytes 250-259/1000");
+    expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([250, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
+
+    const tail = await serveFile(new Request("http://x/media/abc", { headers: { Range: "bytes=-3" } }), options);
+    expect([...new Uint8Array(await tail.arrayBuffer())]).toEqual([997 % 251, 998 % 251, 999 % 251]);
+
+    const whole = await serveFile(new Request("http://x/media/abc"), options);
+    expect(whole.status).toBe(200);
+    expect((await whole.arrayBuffer()).byteLength).toBe(1000);
+
+    const head = await serveFile(new Request("http://x/media/abc", { method: "HEAD" }), options);
+    expect(head.status).toBe(200);
+    expect(head.body).toBeNull();
+
+    const missing = await serveFile(new Request("http://x/media/abc"), { ...options, file: path.join(dir, "fehlt") });
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get("cache-control")).toBe("no-store");
+  });
+});
+
+describe("Regeln und Namen", () => {
+  it("nimmt die Grenzen aus der Konfiguration", () => {
+    expect(maxSeconds("audio")).toBe(limits.audioSeconds);
+    expect(maxSeconds("video")).toBe(limits.videoSeconds);
+    expect(maxBytes("audio")).toBe(limits.audioBytes);
+    expect(maxBytes("video")).toBe(limits.videoBytes);
+    expect(durationCapSeconds("audio")).toBe(limits.audioSeconds + DURATION_TOLERANCE_MS / 1000);
+    expect(maxDurationText("audio")).toBe("3\u00a0Minuten");
+    expect(maxDurationText("video")).toBe("2\u00a0Minuten");
+    expect(maxBytesText("audio")).toBe("20\u00a0MB");
+    expect(isMediaKind("audio")).toBe(true);
+    expect(isMediaKind("essay")).toBe(false);
+  });
+
+  it("baut Adressen und Dateinamen nur aus der Kennung", () => {
+    expect(mediaUrl("abc234def567gh")).toBe("/media/abc234def567gh");
+    expect(posterUrl("abc234def567gh")).toBe("/media/abc234def567gh/poster");
+    expect(mediaStatusUrl("abc234def567gh")).toBe("/api/media/abc234def567gh");
+    expect(uploadUrl("video")).toBe("/api/media?kind=video");
+    expect(isMediaId("abc234def567gh")).toBe(true);
+    expect(isMediaId("../../etc/passwd")).toBe(false);
+    expect(isMediaId("ABC234DEF567GH")).toBe(false);
+    expect(isMediaId("")).toBe(false);
+    const id = "abc234def567gh";
+    for (const key of [originalKey(id, "webm"), originalKey(id, "mp4"), playableKey(id, "audio"), playableKey(id, "video"), posterKey(id), partKey(id, "up"), partKey(id, "out"), partKey(id, "pic")]) {
+      expect(mediaPath(key).endsWith(key)).toBe(true);
+    }
+    expect(() => mediaPath("../geheim")).toThrow();
+  });
+
+  it("plant die Umwandlung", () => {
+    const base: ProbeResult = { durationSec: 10, sizeBytes: 1_000_000, tagNames: [] };
+    const h264 = { codec: "h264", profile: "High", pixFmt: "yuv420p", width: 1280, height: 720, fps: 30, rotation: 0 };
+    expect(planNormalization("audio", { ...base, audio: { codec: "opus", channels: 1 } })).toEqual({ copyVideo: false, audioChannels: 1 });
+    expect(planNormalization("audio", { ...base, audio: { codec: "aac", channels: 6 } })).toEqual({ copyVideo: false, audioChannels: 2 });
+    expect(planNormalization("video", { ...base, video: h264, audio: { codec: "aac", channels: 1 } })).toEqual({ copyVideo: true, audioChannels: 1 });
+    expect(planNormalization("video", { ...base, video: { ...h264, width: 1920, height: 1080 } })).toEqual({ copyVideo: false, audioChannels: 0 });
+    expect(planNormalization("video", { ...base, video: { ...h264, codec: "vp9" } }).copyVideo).toBe(false);
+    expect(planNormalization("video", { ...base, video: { ...h264, pixFmt: "yuv420p10le" } }).copyVideo).toBe(false);
+    expect(planNormalization("video", { ...base, sizeBytes: 50_000_000, video: h264 }).copyVideo).toBe(false);
+    const code = (run: () => unknown) => {
+      try {
+        run();
+        return null;
+      } catch (error) {
+        return error instanceof MediaRejectedError ? error.code : "anderer Fehler";
+      }
+    };
+    expect(code(() => planNormalization("audio", base))).toBe("no-audio");
+    expect(code(() => planNormalization("video", { ...base, audio: { codec: "aac" } }))).toBe("no-video");
+    expect(code(() => planNormalization("audio", { ...base, durationSec: limits.audioSeconds + 4, audio: { codec: "aac" } }))).toBe("too-long");
+    expect(code(() => planNormalization("audio", { ...base, durationSec: limits.audioSeconds + 2, audio: { codec: "aac" } }))).toBeNull();
+    expect(code(() => planNormalization("video", { ...base, video: { ...h264, width: 7680, height: 4320 } }))).toBe("frame-too-large");
+  });
+
+  it("ruft ffmpeg nur mit lokalen Dateien, erzwungenem Format und ohne Metadaten auf", () => {
+    const args = buildNormalizeArgs("video", { copyVideo: false, audioChannels: 1 }, "/data/media/in.webm", "matroska", "/data/media/out.part");
+    const input = args.indexOf("-i");
+    expect(args.slice(0, input + 2)).toEqual(["-hide_banner", "-nostdin", "-loglevel", "error", "-protocol_whitelist", "file", "-y", "-f", "matroska", "-i", "file:/data/media/in.webm"]);
+    expect(args.join(" ")).toContain("-map_metadata -1");
+    expect(args.join(" ")).toContain("-map 0:v:0 -map 0:a:0?");
+    expect(args.join(" ")).toContain("-c:v libx264");
+    expect(args.join(" ")).toContain("-movflags +faststart -f mp4 file:/data/media/out.part");
+    expect(args[args.indexOf("-t") + 1]).toBe(String(limits.videoSeconds + DURATION_TOLERANCE_MS / 1000 + 1));
+    const audio = buildNormalizeArgs("audio", { copyVideo: false, audioChannels: 2 }, "/in", "wav", "/out");
+    expect(audio.join(" ")).toContain("-map 0:a:0 -vn");
+    expect(audio.join(" ")).toContain("-c:a aac -b:a 128k -ac 2 -ar 48000");
+    expect(audio.join(" ")).not.toContain("libx264");
+  });
+});
+
+describe("Wellenform", () => {
+  it("verdichtet rohen Ton zu Werten zwischen 0 und 1", () => {
+    const samples = 8000;
+    const pcm = Buffer.alloc(samples * 2);
+    // erste Hälfte leise, zweite laut
+    for (let index = 0; index < samples; index++) pcm.writeInt16LE(Math.round(Math.sin(index / 5) * (index < samples / 2 ? 3000 : 30000)), index * 2);
+    const peaks = peaksFromPcm16(new Uint8Array(pcm));
+    expect(peaks).toHaveLength(PEAK_COUNT);
+    expect(Math.max(...peaks)).toBe(1);
+    expect(peaks[10]!).toBeGreaterThan(0.05);
+    expect(peaks[10]!).toBeLessThan(0.15);
+    expect(peaks[80]!).toBeGreaterThan(0.9);
+    expect(peaksFromPcm16(new Uint8Array(0))).toEqual([]);
+    // ungerade Länge und versetzter Puffer
+    expect(peaksFromPcm16(new Uint8Array(pcm.buffer, pcm.byteOffset + 2, 1001), 4)).toHaveLength(4);
+  });
+
+  it("bläst Stille nicht auf und rundet", () => {
+    expect(normalizePeaks([0.001, 0.002, 0])).toEqual([0.02, 0.04, 0]);
+    expect(normalizePeaks([0.5, 0.25, Number.NaN])).toEqual([1, 0.5, 0]);
+    expect(peaksFromLevels([0.1, 0.9, 0.2, 0.3], 2)).toEqual([1, 0.33]);
+    expect(peaksFromLevels([], 4)).toEqual([]);
+  });
+
+  it("passt die Zahl der Balken an", () => {
+    expect(resamplePeaks([0, 1, 0.5, 0.25], 2)).toEqual([1, 0.5]);
+    expect(resamplePeaks([0.5], 3)).toEqual([0.5, 0.5, 0.5]);
+    expect(resamplePeaks([], 3, 0.1)).toEqual([0.1, 0.1, 0.1]);
+    expect(resamplePeaks([0, 0], 2, 0.08)).toEqual([0.08, 0.08]);
+    expect(resamplePeaks([1], 0)).toEqual([]);
+  });
+
+  it("prüft gespeicherte Werte", () => {
+    expect(cleanPeaks([0, 0.5, 2, -1])).toEqual([0, 0.5, 1, 0]);
+    expect(cleanPeaks(null)).toBeNull();
+    expect(cleanPeaks([])).toBeNull();
+    expect(cleanPeaks([0.1, "x"])).toBeNull();
+    expect(cleanPeaks([Number.NaN])).toBeNull();
+    expect(cleanPeaks(new Array(500).fill(0.1))).toBeNull();
+  });
+});
+
+describe("Aufnahmeformat im Browser", () => {
+  it("fragt den Browser und bevorzugt AAC/H.264 in MP4", () => {
+    const safari = (type: string) => type.includes("mp4");
+    const chromiumLinux = (type: string) => type.startsWith("audio/webm") || type.startsWith("video/webm") || type === "audio/mp4" || type === "video/mp4";
+    const firefox = (type: string) => type === "audio/ogg;codecs=opus" || type === "audio/webm;codecs=opus" || type === "video/webm;codecs=vp8,opus" || type === "video/webm";
+    expect(pickRecordingFormat("audio", safari)).toEqual({ mimeType: "audio/mp4;codecs=mp4a.40.2", container: "mp4" });
+    expect(pickRecordingFormat("video", safari).container).toBe("mp4");
+    // Chromium unter Linux sagt zu bloßem „audio/mp4“ ja, würde aber Opus hineinschreiben: WebM gewinnt.
+    expect(pickRecordingFormat("audio", chromiumLinux)).toEqual({ mimeType: "audio/webm;codecs=opus", container: "webm" });
+    expect(pickRecordingFormat("video", chromiumLinux).mimeType).toBe("video/webm;codecs=vp9,opus");
+    expect(pickRecordingFormat("video", firefox).mimeType).toBe("video/webm;codecs=vp8,opus");
+    expect(pickRecordingFormat("audio", () => false)).toEqual({ mimeType: "", container: "unknown" });
+    // Ohne MediaRecorder (Node) gilt nichts als unterstützt.
+    expect(pickRecordingFormat("audio").mimeType).toBe("");
+  });
+
+  it("leitet den Typ des Blobs ab", () => {
+    expect(blobTypeFor("video", "video/webm;codecs=vp9,opus", "")).toBe("video/webm");
+    expect(blobTypeFor("audio", "", "audio/mp4;codecs=mp4a.40.2")).toBe("audio/mp4");
+    expect(blobTypeFor("audio", "", "")).toBe("audio/mp4");
+    expect(blobTypeFor("video", "", "")).toBe("video/mp4");
+  });
+});

@@ -20,7 +20,7 @@ export const MAX_RUN_MS = AI_TIMEOUT_MS * (AI_MAX_RETRIES + 1) + 30_000;
 
 /** Merkt vor, dass gleich ein Aufruf startet (zwischen Anlegen und Start soll nichts als verwaist gelten). */
 export function markScheduled(key: string): void {
-  if (!runs.has(key)) runs.set(key, { startedAt: Date.now(), promise: null });
+  if (!runs.get(key)?.promise) runs.set(key, { startedAt: Date.now(), promise: null });
 }
 
 /** Ist dieser Aufruf vorgemerkt oder unterwegs – und noch nicht überfällig? */

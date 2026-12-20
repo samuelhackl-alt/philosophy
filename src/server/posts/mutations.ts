@@ -65,6 +65,8 @@ export function createThinkle(input: CreateThinkleInput): Result<{ id: string }>
       if (!recording || recording.ownerId !== input.authorId) return fail("Die Aufnahme wurde nicht gefunden. Nimm sie bitte noch einmal auf.");
       if (recording.kind !== input.kind) return fail("Die Aufnahme passt nicht zur gewählten Form.");
       if (recording.status === "failed") return fail("Die Aufnahme konnte nicht verarbeitet werden. Nimm sie bitte noch einmal auf.");
+      // Veröffentlicht wird nur, was fertig umgewandelt ist: ein Beitrag hat immer eine abspielbare Aufnahme.
+      if (recording.status !== "ready") return fail("Die Aufnahme wird noch vorbereitet. Einen Moment noch, dann kannst du sie teilen.");
       const used = tx.select({ id: posts.id }).from(posts).where(eq(posts.mediaId, input.mediaId)).get();
       if (used) return fail("Diese Aufnahme wurde schon geteilt.");
     }

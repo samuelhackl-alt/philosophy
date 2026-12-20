@@ -337,7 +337,8 @@ export const MODERATION_JSON_SCHEMA: Record<string, unknown> = {
 };
 
 export function buildModerationPrompt(input: ModerationPromptInput): { system: string; user: string } {
-  const parts = ["Aufgabe: Prüf den Beitrag in <beitrag_zur_pruefung> gegen die Richtlinien und gib deine Empfehlung ab."];
+  // Die Aufgabe nennt den Block ohne spitze Klammern: jede Marke kommt in der Nachricht genau einmal vor.
+  const parts = ["Aufgabe: Prüf den Beitrag im Block „beitrag_zur_pruefung“ gegen die Richtlinien und gib deine Empfehlung ab."];
 
   if (input.context) {
     parts.push(`<kontext>\n${renderForReview(input.context, PROMPT_LIMITS.entryChars)}\n</kontext>`);

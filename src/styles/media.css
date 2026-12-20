@@ -1,0 +1,483 @@
+/* ---------- Aufnahmen: Player und Rekorder ----------
+   Player:   .maudio (Audio; baut auf .player und .wave aus parts.css) · .mvideo (Video; sieht aus
+             wie .poster aus strom.css) · je eine kleine Fassung (--compact) für Karten und Blasen.
+   Rekorder: .mrec ergänzt .rec aus compose.css um das, was dort nur skizziert war: Vorschau der
+             Kamera, Fortschritt des Hochladens, Meldungen, Dateiauswahl.
+   Nur Tokens aus tokens.css. */
+
+/* Hinweis statt Player: „wird noch vorbereitet“ */
+.mnote {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--ink-2);
+  font: 400 var(--t-s) / 1.4 var(--font-ui);
+}
+.mnote .ico {
+  flex: none;
+  color: var(--ink-3);
+}
+
+/* ── Audio ── */
+.maudio {
+  position: relative;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.maudio__track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 120px;
+  min-width: 0;
+  /* Tippfläche über die volle Höhe des Knopfes, auch wenn die Balken niedriger sind */
+  height: var(--tap);
+  border-radius: 8px;
+  cursor: pointer;
+  /* Wischen über die Wellenform spult, statt die Seite zu rollen */
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.maudio__track .wave {
+  width: 100%;
+  pointer-events: none;
+}
+.maudio .player__btn {
+  position: relative;
+}
+.maudio .player__btn:disabled {
+  opacity: 0.42;
+}
+.maudio .player__btn .ico[class] {
+  margin-left: 0;
+}
+.maudio:not(.is-playing) .player__btn .ico {
+  margin-left: 2px;
+}
+/* Lädt: ein ruhiger Ring um den Knopf */
+.maudio.is-loading .player__btn::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-2);
+  border-top-color: var(--accent);
+  animation: mspin 0.9s linear infinite;
+}
+@keyframes mspin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.maudio .player__time {
+  min-width: 5.6em;
+  text-align: right;
+}
+.maudio__error {
+  flex: 1 0 100%;
+  margin: 2px 0 0;
+  color: var(--danger);
+  font: 400 var(--t-xs) / 1.4 var(--font-ui);
+}
+.maudio--compact {
+  gap: 10px;
+}
+.maudio--compact .wave {
+  height: 26px;
+}
+.maudio--compact .player__time {
+  min-width: 2.6em;
+}
+
+/* ── Video ── */
+.mvideo {
+  --maxh: min(72dvh, 560px);
+  position: relative;
+  display: block;
+  /* Hochkant-Videos werden schmaler statt höher als der Bildschirm */
+  width: min(100%, calc(var(--maxh) * var(--ar, 1.7778)));
+  aspect-ratio: var(--ar, 1.7778);
+  margin: 0;
+  border-radius: var(--r-media);
+  overflow: hidden;
+  background: linear-gradient(160deg, var(--poster-0), var(--poster-1));
+  color: var(--on-media);
+}
+.mvideo--compact {
+  --maxh: min(48dvh, 320px);
+}
+.mvideo__el {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: transparent;
+}
+.mvideo:not(.is-started) .mvideo__el {
+  object-fit: cover;
+}
+.mvideo__play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--media-play-ink);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.mvideo__play:focus-visible {
+  outline-offset: -4px;
+}
+.mvideo__disc {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--media-play);
+  transition: transform 0.14s ease;
+}
+.mvideo__play:active .mvideo__disc {
+  transform: scale(0.94);
+}
+.mvideo__disc .ico {
+  width: 24px;
+  height: 24px;
+  margin-left: 3px;
+}
+.mvideo--compact .mvideo__disc {
+  width: var(--tap);
+  height: var(--tap);
+}
+.mvideo--compact .mvideo__disc .ico {
+  width: 20px;
+  height: 20px;
+}
+.mvideo__time {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--media-chip);
+  color: var(--on-media);
+  font: 500 12px/1 var(--font-ui);
+  pointer-events: none;
+}
+.mvideo__error {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 10px;
+  padding: 8px 12px;
+  border-radius: var(--r-field);
+  background: var(--media-chip);
+  color: var(--on-media);
+  font: 400 var(--t-xs) / 1.4 var(--font-ui);
+}
+
+/* ── Rekorder ── */
+.mrec {
+  width: 100%;
+}
+/* Platz für den Ring um die Blase (220 px), auch wenn der Rahmen drumherum niedrig ist */
+.mrec .rec__stage {
+  min-height: 236px;
+}
+.mrec .rec__status .ico {
+  flex: none;
+}
+.mrec .rec__status.is-ready {
+  color: var(--ink);
+}
+.mrec .rec__status.is-ready .ico {
+  color: var(--live);
+}
+.mrec .rec__status.is-failed .ico {
+  color: var(--danger);
+}
+.mrec .rec__stop:disabled {
+  opacity: 0.5;
+}
+.mrec .rec__wave {
+  width: 108px;
+  justify-content: center;
+}
+.mrec .rec__wave i {
+  flex: none;
+}
+.mrec__start,
+.mrec__done {
+  gap: 8px;
+  max-width: 420px;
+}
+.mrec__done {
+  margin-top: var(--s-3);
+  gap: 12px;
+}
+.mrec__notice {
+  width: 100%;
+  max-width: 420px;
+  margin: 0 0 12px;
+  text-align: left;
+}
+.mrec__done .mrec__notice {
+  margin: 0;
+}
+
+/* Dateiauswahl: das Feld selbst ist unsichtbar, sein <label> ist der Knopf */
+.mrec__file {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+.mrec__fileinput {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+.mrec__file label {
+  cursor: pointer;
+}
+.mrec__fileinput:focus-visible + label {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Anhören und Ansehen vor dem Teilen */
+.mrec__listen {
+  width: 100%;
+  padding: 10px 14px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-media);
+  background: var(--surface);
+}
+.mrec__watch {
+  width: 100%;
+  display: grid;
+  justify-items: center;
+}
+.mrec__review {
+  flex-wrap: wrap;
+  margin: 0;
+}
+.mrec__review .btn {
+  flex: 1 1 140px;
+}
+.mrec__filehint {
+  margin: 0;
+  color: var(--ink-2);
+  font: 400 var(--t-xs) / 1.45 var(--font-ui);
+  text-align: center;
+}
+.mrec__filename {
+  display: block;
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Fortschritt des Hochladens */
+.mrec__bar {
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+.mrec__bar i {
+  display: block;
+  width: var(--p, 0%);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.25s linear;
+}
+/* Vorbereiten auf dem Server: Dauer unbekannt, die Linie atmet */
+.mrec__bar.is-open i {
+  animation: mbreathe 1.6s ease-in-out infinite;
+}
+@keyframes mbreathe {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Vorschau der Kamera: der Rahmen hat das Seitenverhältnis des Bildes, Start und Stopp liegen
+   darin – so bleibt alles Wichtige zusammen sichtbar, auch in einem niedrigen Blatt. */
+.mrec__frame {
+  --maxh: min(56dvh, 500px);
+  position: relative;
+  flex: none;
+  width: min(100%, calc(var(--maxh) * var(--ar, 0.75)));
+  aspect-ratio: var(--ar, 0.75);
+  margin: 4px 0 14px;
+  border-radius: var(--r-media);
+  overflow: hidden;
+  background: linear-gradient(160deg, var(--poster-0), var(--poster-1));
+  color: var(--on-media);
+}
+.mrec__preview {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* Die vordere Kamera wie ein Spiegel – so bewegt man sich, wie man es erwartet */
+.mrec__preview.is-mirrored {
+  transform: scaleX(-1);
+}
+.mrec__clock {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--media-chip);
+  color: var(--on-media);
+  font: 500 13px/1 var(--font-ui);
+}
+.mrec__left {
+  color: var(--on-media-2);
+  font-weight: 400;
+}
+.mrec__chip {
+  position: absolute;
+  top: 8px;
+  background: var(--media-chip);
+  color: var(--on-media);
+}
+.mrec__off {
+  left: 8px;
+}
+.mrec__switch {
+  right: 8px;
+}
+.mrec__dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.mrec__dock > * {
+  pointer-events: auto;
+}
+.mrec__docklabel {
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--media-chip);
+  color: var(--on-media);
+  font: 500 12px/1 var(--font-ui);
+}
+.mrec__stop {
+  width: 64px;
+  height: 64px;
+}
+.mrec__stop .ico {
+  width: 28px;
+  height: 28px;
+}
+.mrec__progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: var(--p, 0%);
+  height: 3px;
+  background: var(--on-media);
+  transition: width 0.2s linear;
+}
+
+@media (min-width: 700px) {
+  .mrec__frame {
+    --maxh: min(50dvh, 420px);
+  }
+  .mrec__watch .mvideo {
+    --maxh: min(52dvh, 420px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Die beiden Lade-Anzeigen bleiben: sie sind klein und die einzige Auskunft „es läuft“. */
+  .maudio.is-loading .player__btn::after {
+    animation-duration: 1.4s !important;
+    animation-iteration-count: infinite !important;
+  }
+  .mrec__bar.is-open i {
+    animation: none !important;
+    opacity: 0.7;
+  }
+}
+
+/* Stilprobe der Aufnahmen (/stilprobe/medien, nur in der Entwicklung) */
+.mprobe {
+  display: grid;
+  gap: var(--s-8);
+}
+.mprobe__block {
+  display: grid;
+  gap: var(--s-4);
+}
+.mprobe__block > h2 {
+  margin: 0;
+  font: 600 var(--t-m) / 1.3 var(--font-ui);
+}
+.mprobe__card {
+  display: flex;
+  flex-direction: column;
+  min-height: 420px;
+  padding: var(--s-4) 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sheet);
+  background: var(--surface);
+}
+.mprobe__state {
+  margin: 0;
+  color: var(--ink-2);
+  font: 400 var(--t-xs) / 1.5 var(--font-machine);
+  overflow-wrap: anywhere;
+}
+.mprobe__list {
+  display: grid;
+  gap: var(--s-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mprobe__item {
+  display: grid;
+  gap: var(--s-2);
+}
+.mprobe__caption {
+  margin: 0;
+  font: 400 var(--th-s) / 1.4 var(--font-thought);
+}

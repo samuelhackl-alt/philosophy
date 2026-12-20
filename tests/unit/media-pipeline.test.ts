@@ -1,0 +1,285 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { limits } from "@/config/site";
+import { db, schema } from "@/db";
+import { PEAK_COUNT } from "@/lib/media/peaks";
+import { probe } from "@/server/media/ffmpeg";
+import { mediaDir, mediaPath } from "@/server/media/files";
+import { failureCodeOf, recoverInterruptedMedia, sweepAbandonedMedia, whenMediaIdle } from "@/server/media/queue";
+import { discardOwnMedia, receiveUpload, toMediaStatus } from "@/server/media/store";
+import { createThinkle } from "@/server/posts/mutations";
+
+import { makeUser } from "../helpers/factories";
+import { createReadyMedia, makeSampleFile, uploadFile } from "../helpers/media";
+
+const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0 && spawnSync("ffprobe", ["-version"]).status === 0;
+
+let dir: string;
+let owner: { id: string };
+
+beforeAll(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), "thinkle-media-test-"));
+  owner = makeUser("aufnahme");
+});
+
+afterAll(async () => {
+  await whenMediaIdle();
+  await rm(dir, { recursive: true, force: true });
+});
+
+function streamOf(...chunks: Uint8Array[]): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      controller.close();
+    },
+  });
+}
+
+/** Steht das Verzeichnis (moov) vor den Daten (mdat)? Dann kann das Abspielen sofort beginnen. */
+function isFastStart(file: string): boolean {
+  const bytes = readFileSync(file);
+  const moov = bytes.indexOf("moov");
+  const mdat = bytes.indexOf("mdat");
+  return moov > 0 && mdat > 0 && moov < mdat;
+}
+
+function filesOf(id: string): string[] {
+  return readdirSync(mediaDir()).filter((name) => name.startsWith(id));
+}
+
+describe.runIf(hasFfmpeg)("Verarbeitung von Aufnahmen", () => {
+  it("macht aus WebM/Opus eine M4A-Datei mit AAC, Dauer und Wellenform", async () => {
+    const file = await makeSampleFile(dir, "audio", { seconds: 4, format: "webm" });
+    const { outcome, media } = await uploadFile(owner.id, "audio", file);
+    expect(outcome).toMatchObject({ ok: true, media: { status: "uploaded", kind: "audio" } });
+    expect(media).toMatchObject({ status: "ready", mime: "audio/mp4", width: null, height: null, posterKey: null });
+    expect(media!.storageKey).toBe(`${media!.id}.m4a`);
+    expect(Math.abs(media!.durationMs - 4000)).toBeLessThan(250);
+    expect(media!.peaks).toHaveLength(PEAK_COUNT);
+    expect(media!.peaks!.every((value) => value >= 0 && value <= 1)).toBe(true);
+    expect(Math.max(...media!.peaks!)).toBe(1);
+    // Der Ton schwillt an und ab: die Wellenform ist nicht flach.
+    expect(Math.min(...media!.peaks!)).toBeLessThan(0.6);
+
+    const info = await probe(mediaPath(media!.storageKey), "mov");
+    expect(info.audio).toMatchObject({ codec: "aac", sampleRate: 48000 });
+    expect(info.video).toBeUndefined();
+    expect(isFastStart(mediaPath(media!.storageKey))).toBe(true);
+    // Die hochgeladene Datei und alle Zwischendateien sind weg.
+    expect(filesOf(media!.id)).toEqual([`${media!.id}.m4a`]);
+    expect(toMediaStatus(media!)).toMatchObject({ status: "ready", error: null, hasPoster: false });
+  });
+
+  it("verarbeitet MP4/AAC (Safari) und WAV und MP3", async () => {
+    for (const format of ["mp4", "wav", "mp3"] as const) {
+      const recording = await createReadyMedia(owner.id, "audio", { seconds: 2, format });
+      expect(recording).toMatchObject({ status: "ready", mime: "audio/mp4" });
+      expect(Math.abs(recording.durationMs - 2000)).toBeLessThan(250);
+      expect((await probe(mediaPath(recording.storageKey), "mov")).audio?.codec).toBe("aac");
+    }
+  });
+
+  it("macht aus WebM-Video ein MP4 mit H.264 und AAC, Standbild und Maßen", async () => {
+    const recording = await createReadyMedia(owner.id, "video", { seconds: 2, format: "webm", size: "640x360" });
+    expect(recording).toMatchObject({ status: "ready", mime: "video/mp4", width: 640, height: 360 });
+    expect(recording.storageKey).toBe(`${recording.id}.mp4`);
+    expect(recording.posterKey).toBe(`${recording.id}p.jpg`);
+    expect(recording.peaks).toHaveLength(PEAK_COUNT);
+    expect(Math.abs(recording.durationMs - 2000)).toBeLessThan(300);
+
+    const info = await probe(mediaPath(recording.storageKey), "mov");
+    expect(info.video).toMatchObject({ codec: "h264", pixFmt: "yuv420p", width: 640, height: 360 });
+    expect(info.audio?.codec).toBe("aac");
+    expect(isFastStart(mediaPath(recording.storageKey))).toBe(true);
+
+    const poster = readFileSync(mediaPath(recording.posterKey!));
+    expect([poster[0], poster[1], poster[2]]).toEqual([0xff, 0xd8, 0xff]);
+    expect(toMediaStatus(recording).hasPoster).toBe(true);
+  });
+
+  it("verkleinert auf höchstens 720p und entfernt Metadaten wie den Aufnahmeort", async () => {
+    const file = await makeSampleFile(dir, "video", {
+      seconds: 1,
+      format: "mp4",
+      size: "1080x1920",
+      metadata: { location: "+52.5200+013.4050/", "com.apple.quicktime.location.ISO6709": "+52.5200+013.4050/", title: "Geheim", artist: "Helene" },
+    });
+    const source = await probe(file, "mov");
+    expect(source.tagNames).toContain("location");
+
+    const { media } = await uploadFile(owner.id, "video", file);
+    expect(media).toMatchObject({ status: "ready", width: 720, height: 1280 });
+    const info = await probe(mediaPath(media!.storageKey), "mov");
+    expect(info.video).toMatchObject({ width: 720, height: 1280, codec: "h264" });
+    const personal = info.tagNames.filter((name) => !["major_brand", "minor_version", "compatible_brands", "handler_name", "vendor_id", "language", "encoder"].includes(name));
+    expect(personal).toEqual([]);
+    const bytes = readFileSync(mediaPath(media!.storageKey)).toString("latin1");
+    expect(bytes.includes("+52.5200")).toBe(false);
+    expect(bytes.includes("Geheim")).toBe(false);
+  });
+
+  it("übernimmt ein passendes H.264-Bild unverändert und kommt ohne Tonspur aus", async () => {
+    const recording = await createReadyMedia(owner.id, "video", { seconds: 1, format: "mp4", size: "320x240", silent: true });
+    expect(recording).toMatchObject({ status: "ready", width: 320, height: 240, peaks: null });
+    expect(recording.posterKey).not.toBeNull();
+  });
+
+  it("lehnt eine zu lange Aufnahme ab", async () => {
+    const file = await makeSampleFile(dir, "audio", { seconds: limits.audioSeconds + 8, format: "wav" });
+    const { outcome, media } = await uploadFile(owner.id, "audio", file);
+    expect(outcome.ok).toBe(true);
+    expect(media).toMatchObject({ status: "failed" });
+    expect(failureCodeOf(media!.id)).toBe("too-long");
+    expect(toMediaStatus(media!).error).toMatch(/länger als erlaubt/);
+    expect(filesOf(media!.id)).toEqual([]);
+  });
+
+  it("lässt eine Aufnahme knapp über der Grenze zu (Spielraum)", async () => {
+    const recording = await createReadyMedia(owner.id, "audio", { seconds: limits.audioSeconds + 2, format: "wav" });
+    expect(recording.status).toBe("ready");
+  });
+
+  it("lehnt ab, was nur wie eine Aufnahme beginnt", async () => {
+    // Richtiger Dateianfang (ftyp), danach Unsinn.
+    const fake = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypisom"), Buffer.alloc(2000, 0x41)]);
+    const outcome = await receiveUpload({ ownerId: owner.id, kind: "audio", body: streamOf(fake), declaredLength: fake.length });
+    expect(outcome.ok).toBe(true);
+    await whenMediaIdle();
+    const id = outcome.ok ? outcome.media.id : "";
+    const row = db.select().from(schema.media).where(eq(schema.media.id, id)).get();
+    expect(row?.status).toBe("failed");
+    expect(failureCodeOf(id)).toBe("unreadable");
+    expect(filesOf(id)).toEqual([]);
+
+    // Ein Video ohne Bild ist kein Video.
+    const audioOnly = await makeSampleFile(dir, "audio", { seconds: 1, format: "mp4" });
+    const second = await uploadFile(owner.id, "video", audioOnly);
+    expect(second.media?.status).toBe("failed");
+    expect(failureCodeOf(second.media!.id)).toBe("no-video");
+  });
+});
+
+describe("Annahme von Uploads", () => {
+  it("lehnt falsche Dateitypen am Dateianfang ab – egal, was behauptet wird", async () => {
+    const before = readdirSync(mediaDir()).length;
+    const text = Buffer.from("#EXTM3U\n#EXT-X-TARGETDURATION:10\nfile:///etc/passwd\n".repeat(4));
+    expect(await receiveUpload({ ownerId: owner.id, kind: "audio", body: streamOf(text), declaredLength: text.length })).toMatchObject({ ok: false, status: 415, code: "unsupported-type" });
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(200)]);
+    expect(await receiveUpload({ ownerId: owner.id, kind: "video", body: streamOf(png), declaredLength: png.length })).toMatchObject({ ok: false, status: 415 });
+    // Ton-Formate sind als Video nicht erlaubt.
+    const wav = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WAVEfmt "), Buffer.alloc(100)]);
+    expect(await receiveUpload({ ownerId: owner.id, kind: "video", body: streamOf(wav), declaredLength: wav.length })).toMatchObject({ ok: false, status: 415 });
+    expect(await receiveUpload({ ownerId: owner.id, kind: "audio", body: streamOf(Buffer.from("kurz")), declaredLength: 4 })).toMatchObject({ ok: false, status: 415 });
+    expect(readdirSync(mediaDir()).length).toBe(before);
+  });
+
+  it("lehnt Leeres und Abgeschnittenes ab", async () => {
+    expect(await receiveUpload({ ownerId: owner.id, kind: "audio", body: null, declaredLength: null })).toMatchObject({ ok: false, status: 400, code: "empty" });
+    expect(await receiveUpload({ ownerId: owner.id, kind: "audio", body: streamOf(), declaredLength: null })).toMatchObject({ ok: false, status: 400, code: "empty" });
+    const wav = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WAVEfmt "), Buffer.alloc(100)]);
+    expect(await receiveUpload({ ownerId: owner.id, kind: "audio", body: streamOf(wav), declaredLength: wav.length + 50 })).toMatchObject({ ok: false, status: 400, code: "incomplete" });
+    expect(readdirSync(mediaDir()).filter((name) => name.endsWith(".part"))).toEqual([]);
+  });
+
+  it("setzt die Größengrenze durch – angekündigt und beim Mitlesen", async () => {
+    expect(await receiveUpload({ ownerId: owner.id, kind: "audio", body: streamOf(Buffer.alloc(10)), declaredLength: limits.audioBytes + 1 })).toMatchObject({ ok: false, status: 413, code: "too-large" });
+
+    // Ohne Ankündigung: der Strom wird abgebrochen, sobald er die Grenze überschreitet.
+    const head = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WAVEfmt "), Buffer.alloc(1024 * 1024 - 16)]);
+    const megabyte = Buffer.alloc(1024 * 1024, 1);
+    let sent = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(sent === 0 ? head : megabyte);
+        sent += 1;
+        if (sent > 200) controller.close();
+      },
+    });
+    const outcome = await receiveUpload({ ownerId: owner.id, kind: "audio", body: endless, declaredLength: null });
+    expect(outcome).toMatchObject({ ok: false, status: 413, code: "too-large" });
+    // Nicht alles gelesen: höchstens ein paar Megabyte über der Grenze.
+    expect(sent).toBeLessThan(limits.audioBytes / (1024 * 1024) + 8);
+    expect(readdirSync(mediaDir()).filter((name) => name.endsWith(".part"))).toEqual([]);
+  });
+});
+
+describe.runIf(hasFfmpeg)("Aufräumen, Neustart und Teilen", () => {
+  it("verwirft eigene, ungeteilte Aufnahmen – fremde und geteilte nicht", async () => {
+    const other = makeUser("fremde");
+    const recording = await createReadyMedia(owner.id, "audio", { seconds: 1 });
+    expect(await discardOwnMedia(recording.id, other.id)).toMatchObject({ ok: false, status: 404 });
+    expect(await discardOwnMedia(recording.id, owner.id)).toEqual({ ok: true });
+    expect(filesOf(recording.id)).toEqual([]);
+    expect(db.select().from(schema.media).where(eq(schema.media.id, recording.id)).get()).toBeUndefined();
+
+    const shared = await createReadyMedia(owner.id, "audio", { seconds: 1 });
+    expect(createThinkle({ authorId: owner.id, kind: "audio", body: "Über das Zögern", mediaId: shared.id })).toMatchObject({ ok: true });
+    expect(await discardOwnMedia(shared.id, owner.id)).toMatchObject({ ok: false, status: 409, code: "in-use" });
+    expect(existsSync(mediaPath(shared.storageKey))).toBe(true);
+  });
+
+  it("teilt nur fertige Aufnahmen", async () => {
+    const recording = await createReadyMedia(owner.id, "audio", { seconds: 1 });
+    for (const status of ["uploaded", "processing", "failed"] as const) {
+      db.update(schema.media).set({ status }).where(eq(schema.media.id, recording.id)).run();
+      expect(createThinkle({ authorId: owner.id, kind: "audio", body: "Noch nicht bereit", mediaId: recording.id })).toMatchObject({ ok: false });
+    }
+    db.update(schema.media).set({ status: "ready" }).where(eq(schema.media.id, recording.id)).run();
+    expect(createThinkle({ authorId: owner.id, kind: "audio", body: "Jetzt bereit", mediaId: recording.id })).toMatchObject({ ok: true });
+  });
+
+  it("löscht nach 24 Stunden, was nie geteilt wurde", async () => {
+    const abandoned = await createReadyMedia(owner.id, "video", { seconds: 1 });
+    const fresh = await createReadyMedia(owner.id, "audio", { seconds: 1 });
+    const shared = await createReadyMedia(owner.id, "audio", { seconds: 1 });
+    expect(createThinkle({ authorId: owner.id, kind: "audio", body: "Bleibt", mediaId: shared.id })).toMatchObject({ ok: true });
+    const longAgo = Date.now() - 25 * 60 * 60 * 1000;
+    db.update(schema.media).set({ createdAt: longAgo }).where(eq(schema.media.id, abandoned.id)).run();
+    db.update(schema.media).set({ createdAt: longAgo }).where(eq(schema.media.id, shared.id)).run();
+
+    const stray = path.join(mediaDir(), "abcdefgh12345678up.part");
+    writeFileSync(stray, "rest");
+    utimesSync(stray, new Date(longAgo), new Date(longAgo));
+
+    const result = await sweepAbandonedMedia();
+    expect(result.removed).toBeGreaterThanOrEqual(1);
+    expect(result.partsRemoved).toBe(1);
+    expect(filesOf(abandoned.id)).toEqual([]);
+    expect(db.select().from(schema.media).where(eq(schema.media.id, abandoned.id)).get()).toBeUndefined();
+    expect(existsSync(mediaPath(fresh.storageKey))).toBe(true);
+    expect(existsSync(mediaPath(shared.storageKey))).toBe(true);
+    expect(existsSync(stray)).toBe(false);
+  });
+
+  it("nimmt nach einem Neustart liegengebliebene Aufnahmen wieder auf", async () => {
+    // So sieht eine Aufnahme aus, die ein Neustart mitten in der Arbeit erwischt hat.
+    const file = await makeSampleFile(dir, "audio", { seconds: 1, format: "webm" });
+    const make = (id: string, createdAt: number, withFile: boolean) => {
+      const storageKey = `${id}raw.webm`;
+      if (withFile) writeFileSync(mediaPath(storageKey), readFileSync(file));
+      db.insert(schema.media)
+        .values({ id, ownerId: owner.id, kind: "audio", mime: "audio/webm", sizeBytes: 1, storageKey, status: "processing", createdAt })
+        .run();
+    };
+    make("neustartjung01", Date.now() - 60_000, true);
+    make("neustartalt001", Date.now() - 3 * 60 * 60 * 1000, true);
+    make("neustartleer01", Date.now() - 60_000, false);
+
+    expect(recoverInterruptedMedia()).toEqual({ requeued: 1, failed: 2 });
+    await whenMediaIdle();
+    const status = (id: string) => db.select().from(schema.media).where(eq(schema.media.id, id)).get()?.status;
+    expect(status("neustartjung01")).toBe("ready");
+    expect(status("neustartalt001")).toBe("failed");
+    expect(status("neustartleer01")).toBe("failed");
+    expect(filesOf("neustartalt001")).toEqual([]);
+    expect(filesOf("neustartjung01")).toEqual(["neustartjung01.m4a"]);
+  });
+});
