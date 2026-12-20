@@ -18,6 +18,7 @@ next-env.d.ts
 
 # Tests
 /coverage
+/.e2e-data/
 /test-results/
 /playwright-report/
 
