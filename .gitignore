@@ -1,0 +1,27 @@
+# Abhängigkeiten
+/node_modules
+
+# Next.js
+/.next/
+/.next-*/
+/out/
+/build
+next-env.d.ts
+*.tsbuildinfo
+
+# Daten der laufenden Plattform (Datenbank, Aufnahmen) – gehören nie ins Repository
+/data/
+
+# Geheimnisse und lokale Einstellungen – gehören nie ins Repository
+.env*
+!.env.example
+
+# Tests
+/coverage
+/test-results/
+/playwright-report/
+
+# Sonstiges
+.DS_Store
+*.pem
+npm-debug.log*
