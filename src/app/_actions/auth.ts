@@ -25,6 +25,7 @@ import { endSession, startSession } from "@/server/auth/session";
 import { getViewer } from "@/server/auth/viewer";
 import { firstLinkIn, lastMailFor, mailIsConfigured } from "@/server/mail";
 import { getOwnProfile } from "@/server/people";
+import { clearPresence } from "@/server/presence";
 import { RATE, clearRateLimit, rateLimit, retryText } from "@/server/rate-limit";
 import { appOrigin, clientKey, safeNextPath, userAgent } from "@/server/request";
 
@@ -80,7 +81,10 @@ export async function loginAction(
 }
 
 export async function logoutAction(): Promise<void> {
+  const viewer = await getViewer();
   await endSession();
+  // Wer sich abmeldet, zählt sofort nicht mehr als „online“.
+  if (viewer) clearPresence(viewer.id);
   redirect("/");
 }
 

@@ -14,8 +14,9 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   // Ein eigenständiges Paket für den Betrieb auf einem kleinen Server (siehe Dockerfile).
   output: "standalone",
-  // Die Datenbank-Migrationen werden zur Laufzeit von der Festplatte gelesen.
-  outputFileTracingIncludes: { "/*": ["./drizzle/**/*"] },
+  // Die Datenbank-Migrationen werden zur Laufzeit von der Festplatte gelesen, ebenso die Texte
+  // der Beispiel-Essays (die Moderation kann Beispielinhalte einspielen und wieder entfernen).
+  outputFileTracingIncludes: { "/*": ["./drizzle/**/*", "./scripts/seed-data/essays/*.html"] },
 
   // Erlaubt mehrere Entwicklungsserver nebeneinander (jeder mit eigenem Ordner).
   distDir: process.env.NEXT_DIST_DIR || ".next",

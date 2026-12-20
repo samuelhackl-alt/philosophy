@@ -293,6 +293,11 @@
   .space--off {
     display: none;
   }
+  /* Auf iPhone und iPad reicht das Feld bis an den Bildschirmrand. Der Lichthof einer Blase am
+     Rand darf die Seite nicht breiter machen, sonst ließe sie sich seitlich verschieben. */
+  .bubblefield {
+    overflow-x: clip;
+  }
 }
 
 /* Über dem Feld (iPhone, iPad) und über dem Strom (Mac) steht dasselbe: für Gäste der
