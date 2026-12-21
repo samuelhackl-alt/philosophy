@@ -26,6 +26,9 @@
 .page--essay .topbar__tools {
   gap: 2px;
 }
+.essaymenu {
+  display: flex;
+}
 /* Die Antwortleiste dockt hier nicht an: sie steht am Ende des Gesprächs, der Text bleibt frei. */
 body:has(.page--essay) {
   --dock: env(safe-area-inset-bottom, 0px);
@@ -105,8 +108,12 @@ body:has(.page--essay) {
   letter-spacing: -0.022em;
   text-wrap: balance;
   overflow-wrap: break-word;
+  /* Im Titel trennen nur sehr lange Wörter – und nie nach wenigen Buchstaben. */
   -webkit-hyphens: auto;
   hyphens: auto;
+  -webkit-hyphenate-limit-before: 6;
+  -webkit-hyphenate-limit-after: 6;
+  hyphenate-limit-chars: 14 6 6;
 }
 .essay__sub {
   max-width: 22em;
@@ -313,6 +320,7 @@ body:has(.page--essay) {
   font-variant-numeric: normal;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  hanging-punctuation: none;
   tab-size: 2;
 }
 .essay__text code {
@@ -382,6 +390,8 @@ body:has(.page--essay) {
   margin: 0;
   padding: 5px 0 5px 0.2em;
   border-radius: 4px;
+  /* der Rücksprung soll nicht allein in der letzten Zeile stehen */
+  text-wrap: pretty;
   scroll-margin-top: 48px;
 }
 .prose .essay-footnotes li::marker {
@@ -681,7 +691,7 @@ body:has(.page--essay) {
 }
 
 /* ---------- breite Bildschirme: Schiene links, Text daneben ---------- */
-@media (min-width: 1000px) {
+@media screen and (min-width: 1000px) {
   .page--essay {
     --bar: 72px;
     --read-gutter: 40px;
@@ -858,7 +868,7 @@ body:has(.page--essay) {
 }
 
 /* sehr breite Bildschirme: eine leere dritte Spalte rückt den Text in die Mitte */
-@media (min-width: 1280px) {
+@media screen and (min-width: 1280px) {
   .essay,
   .essay__more {
     grid-template-columns: 200px minmax(0, 660px) 200px;

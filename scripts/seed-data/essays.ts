@@ -6,7 +6,7 @@
  * Drei Essays sind überarbeitete Fassungen vorhandener Entwürfe, fünf sind neu. Einer ist eine
  * Replik auf einen anderen Essay, einer ist aus einer Thinkle ausgebaut.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import type { DemoEssay } from "./types";
@@ -134,9 +134,15 @@ export const demoEssays: DemoEssay[] = [
   },
 ];
 
-/** Ordner mit den HTML-Schnipseln: liegt neben dieser Datei, gleichgültig, von wo das Skript gestartet wird. */
+/**
+ * Ordner mit den HTML-Schnipseln. Aus der laufenden Plattform heraus (Moderation → Betrieb) ist
+ * diese Datei gebündelt und liegt nicht mehr neben den Texten; darum zuerst vom Arbeitsordner
+ * aus suchen (dorthin legt auch das Produktionspaket die Texte), sonst neben dieser Datei.
+ */
 export function essaysDir(): string {
-  return path.join(__dirname, "essays");
+  const fromRoot = path.join(/* turbopackIgnore: true */ process.cwd(), "scripts", "seed-data", "essays");
+  if (existsSync(fromRoot)) return fromRoot;
+  return path.join(/* turbopackIgnore: true */ __dirname, "essays");
 }
 
 /** Liest den Text eines Beispiel-Essays. */

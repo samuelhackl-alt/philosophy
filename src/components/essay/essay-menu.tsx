@@ -1,10 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 
 import { setEssayFeaturedAction } from "@/app/_actions/essays";
-import { ReportButton } from "@/components/report/report-button";
+import { ReportDialog } from "@/components/report/report-button";
 import { Icon } from "@/components/ui/icon";
 import { useLoginPrompt } from "@/components/ui/login-prompt-dialog";
 import { Menu, MenuButton, MenuLink, MenuSeparator } from "@/components/ui/menu";
@@ -41,6 +41,25 @@ export function EssayMenu({ postId, href, title, authorName, isAuthor, isAdmin, 
   const [shown, setShown] = useState({ value: featured, from: featured });
   if (shown.from !== featured) setShown({ value: featured, from: featured });
 
+  // Der Dialog „Melden“ steht neben dem Menü, nicht darin: ein geschlossenes Menü zeigt nichts an.
+  const [reportOpen, setReportOpen] = useState(false);
+  const holderRef = useRef<HTMLSpanElement>(null);
+
+  function report() {
+    if (guest) askLogin("Um etwas zu melden, brauchst du ein Konto.");
+    else setReportOpen(true);
+  }
+
+  /** Nach dem Schließen des Dialogs geht der Fokus zurück zum Knopf „Mehr“. */
+  function closeReport() {
+    setReportOpen(false);
+    window.requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && active instanceof HTMLElement && active.offsetParent !== null) return;
+      holderRef.current?.querySelector("summary")?.focus();
+    });
+  }
+
   async function copyLink() {
     const url = new URL(href, window.location.origin).toString();
     try {
@@ -75,29 +94,34 @@ export function EssayMenu({ postId, href, title, authorName, isAuthor, isAdmin, 
   }
 
   return (
-    <Menu label="Mehr zu diesem Essay" trigger={<Icon name="mehr" />} triggerClassName="iconbtn">
-      <MenuButton icon="link" onClick={() => void copyLink()}>
-        Link kopieren
-      </MenuButton>
-      {isAuthor ? (
-        <MenuLink href={`/schreiben/${postId}`} icon="bearbeiten">
-          Bearbeiten
-        </MenuLink>
-      ) : null}
-      {isAdmin ? (
-        <>
-          <MenuSeparator />
-          <MenuButton icon="stern" aria-disabled={pending || undefined} onClick={toggleFeatured}>
-            {shown.value ? "Nicht mehr zeigen" : "Als Essay der Woche zeigen"}
-          </MenuButton>
-        </>
-      ) : null}
-      {isAuthor ? null : (
-        <>
-          {isAdmin ? <MenuSeparator /> : null}
-          <ReportButton as="menu" targetType="post" targetId={postId} guest={guest} subject={`Essay „${title}“ von ${authorName}`} />
-        </>
-      )}
-    </Menu>
+    <span className="essaymenu" ref={holderRef}>
+      <Menu label="Mehr zu diesem Essay" trigger={<Icon name="mehr" />} triggerClassName="iconbtn">
+        <MenuButton icon="link" onClick={() => void copyLink()}>
+          Link kopieren
+        </MenuButton>
+        {isAuthor ? (
+          <MenuLink href={`/schreiben/${postId}`} icon="bearbeiten">
+            Bearbeiten
+          </MenuLink>
+        ) : null}
+        {isAdmin ? (
+          <>
+            <MenuSeparator />
+            <MenuButton icon="stern" aria-disabled={pending || undefined} onClick={toggleFeatured}>
+              {shown.value ? "Nicht mehr zeigen" : "Als Essay der Woche zeigen"}
+            </MenuButton>
+          </>
+        ) : null}
+        {isAuthor ? null : (
+          <>
+            {isAdmin ? <MenuSeparator /> : null}
+            <MenuButton icon="melden" onClick={report}>
+              Melden
+            </MenuButton>
+          </>
+        )}
+      </Menu>
+      {isAuthor ? null : <ReportDialog open={reportOpen} onClose={closeReport} targetType="post" targetId={postId} subject={`Essay „${title}“ von ${authorName}`} />}
+    </span>
   );
 }

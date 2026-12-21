@@ -1,4 +1,823 @@
 /* ==========================================================================
    Essay-Editor (/schreiben) und Entwürfe (/entwuerfe)
    Nur Tokens aus tokens.css benutzen; heller und dunkler Modus gleichwertig.
+
+   Aufbau des Editors (src/components/editor/essay-editor.tsx):
+     .edtop     Knöpfe in der oberen Leiste der Seite („Veröffentlichen“, Menü)
+     .editor >  .edbar (Werkzeuge, Speicherzustand, Umfang) · .edmeta (Zustand, Bezug)
+                · .ednote (Hinweis) · .edhead (Titel, Untertitel) · .edtext (der Text)
+   Die Leiste .edbar liegt am Telefon und am iPad unten – über dem Bildschirm-Keyboard –,
+   mit Maus und Tastatur klebt sie oben unter der Leiste der Seite.
+   Der Text trägt dieselben Klassen wie die Leseansicht (.prose.essay__text): Schreiben
+   sieht aus wie Lesen.
    ========================================================================== */
+
+/* ---------- Seite ---------- */
+body:has(.page--editor) {
+  /* Platz für die Leiste am unteren Rand (Fußzeile und Meldungen rücken darüber) */
+  --dock: calc(82px + env(safe-area-inset-bottom, 0px));
+}
+.page--editor .maincol {
+  margin-left: auto;
+  margin-right: auto;
+}
+.edtop {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: var(--tap);
+}
+.edtop .btn {
+  white-space: nowrap;
+}
+.editor {
+  position: relative;
+  padding-top: 10px;
+}
+
+/* ---------- Leiste: Werkzeuge, Speicherzustand, Umfang ---------- */
+.edbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--z-bar);
+  padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  /* --kb: vom Bildschirm-Keyboard verdeckte Höhe (setzt der Editor über visualViewport) */
+  transform: translate3d(0, calc(-1 * var(--kb, 0px)), 0);
+}
+.edbar[data-keyboard] {
+  padding-bottom: 0;
+}
+.edbar__row {
+  display: flex;
+  flex-direction: column-reverse;
+}
+.edbar__info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 30px;
+  padding: 0 var(--gutter);
+  color: var(--ink-3);
+  font: 500 var(--t-xs) / 1.2 var(--font-ui);
+  white-space: nowrap;
+}
+.edbar__alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px var(--gutter);
+  border-bottom: 1px solid var(--line);
+  background: var(--danger-soft);
+  color: var(--ink);
+  font: 400 var(--t-s) / 1.45 var(--font-ui);
+}
+.edbar__alert .ico {
+  flex: none;
+  margin-top: 1px;
+  color: var(--danger);
+}
+.edbar__alert p {
+  margin: 0;
+}
+
+.edstate {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.edstate__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--live);
+}
+.edstate[data-kind="saving"] .edstate__dot {
+  background: var(--ink-3);
+  animation: edstate-pulse 1s ease-in-out infinite alternate;
+}
+.edstate[data-kind="error"] {
+  color: var(--danger);
+  font-weight: 600;
+}
+.edstate[data-kind="error"] .edstate__dot {
+  background: var(--danger);
+}
+@keyframes edstate-pulse {
+  from {
+    opacity: 0.3;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.edstate__retry {
+  position: relative;
+  margin-left: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+/* kleine Schrift, große Tippfläche */
+.edstate__retry::after {
+  content: "";
+  position: absolute;
+  inset: -14px -8px;
+}
+.edstats {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.edtools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px calc(var(--gutter) - 9px);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  /* rechts läuft die Reihe aus: da geht es weiter */
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 30px), transparent);
+  mask-image: linear-gradient(to right, black calc(100% - 30px), transparent);
+}
+.edtools::-webkit-scrollbar {
+  display: none;
+}
+.edtools::after {
+  /* Luft hinter dem letzten Werkzeug, damit es aus dem Verlauf herausrollen kann */
+  content: "";
+  flex: none;
+  width: 22px;
+  height: 1px;
+}
+.edtool {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--tap);
+  height: var(--tap);
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--ink-2);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.edtool .ico {
+  width: 22px;
+  height: 22px;
+}
+.edtool .ico--s {
+  width: 17px;
+  height: 17px;
+}
+.edtool--gap {
+  margin-left: 13px;
+}
+.edtool--gap::before {
+  content: "";
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: -8px;
+  width: 1px;
+  background: var(--line-2);
+}
+.edtool[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.edtool[aria-disabled="true"] {
+  color: var(--ink-3);
+  opacity: 0.45;
+  cursor: default;
+}
+.edtool:active:not([aria-disabled="true"]) {
+  background: var(--space-2);
+}
+@media (hover: hover) {
+  .edtool:hover:not([aria-disabled="true"]):not([aria-pressed="true"]) {
+    background: var(--space-2);
+    color: var(--ink);
+  }
+}
+
+/* ---------- Zustand und Bezug ---------- */
+.edmeta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--ink-2);
+  font: 500 12.5px/1.4 var(--font-ui);
+}
+.edmeta__line {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+  color: var(--ink-3);
+  letter-spacing: 0.01em;
+}
+.edmeta__stats {
+  display: none;
+  font-variant-numeric: tabular-nums;
+}
+.edmeta__stats::before {
+  content: "·";
+  margin: 0 7px;
+}
+.edmeta__state--danger {
+  color: var(--danger);
+  font-weight: 600;
+}
+.edmeta__ctx {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+.edmeta__ctx .ico {
+  flex: none;
+  margin-top: 1px;
+  color: var(--ink-3);
+}
+.edmeta__ctx a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+  text-decoration-color: var(--line-2);
+}
+
+.ednote {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  margin-top: 14px;
+  padding: 13px 15px;
+  border-radius: var(--r-field);
+  background: var(--space-2);
+  color: var(--ink-2);
+  font: 400 var(--t-s) / 1.5 var(--font-ui);
+}
+.ednote > .ico {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--ink-3);
+}
+.ednote p {
+  margin: 0;
+}
+.ednote p + p {
+  margin-top: 6px;
+}
+.ednote strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.ednote--danger {
+  background: var(--danger-soft);
+  color: var(--ink);
+}
+.ednote--danger > .ico {
+  color: var(--danger);
+}
+.ednote__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* ---------- Titel und Untertitel ---------- */
+.edhead {
+  margin-top: 26px;
+}
+.edtitle,
+.edsub {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+  resize: none;
+  overflow: hidden;
+  field-sizing: content;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.edtitle {
+  font: 300 var(--th-3xl) / 1.08 var(--font-thought);
+  letter-spacing: -0.022em;
+}
+.edsub {
+  margin-top: 12px;
+  color: var(--ink-2);
+  font: italic 300 20px/1.3 var(--font-thought);
+}
+.edtitle::placeholder,
+.edsub::placeholder {
+  color: var(--ink-3);
+  opacity: 0.75;
+}
+.edhead__count {
+  margin: 6px 0 0;
+  color: var(--ink-3);
+  font: 400 var(--t-xs) / 1.3 var(--font-ui);
+}
+/* Fokus in den großen Feldern: die Schreibmarke – bei Titel und Untertitel dazu ein Strich am
+   Rand – statt eines Rahmens um den ganzen Text */
+.edtitle,
+.edsub,
+.edtext .ProseMirror {
+  caret-color: var(--accent);
+}
+.edtitle:focus-visible,
+.edsub:focus-visible {
+  outline: none;
+  box-shadow: -11px 0 0 -9px var(--accent);
+}
+.edtext .ProseMirror:focus-visible {
+  outline: none;
+}
+
+/* ---------- Der Text ---------- */
+.edtext {
+  margin-top: 6px;
+}
+.edtext__wait {
+  display: grid;
+  gap: 14px;
+  padding-top: 30px;
+  min-height: 44vh;
+  align-content: start;
+}
+/* Grundregeln von ProseMirror (TipTap fügt sie hier nicht selbst ein: injectCSS ist aus) */
+.edtext .ProseMirror {
+  position: relative;
+  min-height: 46vh;
+  min-height: 46dvh;
+  padding-bottom: 72px;
+  word-wrap: break-word;
+  white-space: pre-wrap;
+  white-space: break-spaces;
+  -webkit-font-variant-ligatures: none;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0;
+  /* Silbentrennung springt beim Tippen: im Editor nur auf Wunsch (weiches Trennzeichen) */
+  -webkit-hyphens: manual;
+  hyphens: manual;
+  hanging-punctuation: none;
+  caret-color: var(--accent);
+  counter-reset: fussnote;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.edtext .ProseMirror [contenteditable="false"] {
+  white-space: normal;
+}
+.edtext .ProseMirror pre {
+  white-space: pre-wrap;
+}
+.edtext img.ProseMirror-separator {
+  display: inline !important;
+  border: none !important;
+  margin: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+.edtext .ProseMirror-gapcursor {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+  margin: 0;
+}
+.edtext .ProseMirror-gapcursor::after {
+  content: "";
+  display: block;
+  position: absolute;
+  top: -2px;
+  width: 20px;
+  border-top: 2px solid var(--accent);
+  animation: ed-cursor-blink 1.1s steps(2, start) infinite;
+}
+@keyframes ed-cursor-blink {
+  to {
+    visibility: hidden;
+  }
+}
+.edtext .ProseMirror-focused .ProseMirror-gapcursor {
+  display: block;
+}
+.edtext .ProseMirror-hideselection *::selection {
+  background: transparent;
+}
+.edtext .ProseMirror-hideselection * {
+  caret-color: transparent;
+}
+.editor-dropcursor {
+  color: var(--accent);
+}
+.edtext .ProseMirror ::selection {
+  background: var(--accent-soft);
+}
+
+/* Platzhalter im leeren Text */
+.edtext .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--ink-3);
+  font-style: italic;
+  pointer-events: none;
+}
+/* Links werden im Editor nicht verfolgt */
+.edtext .ProseMirror a {
+  cursor: text;
+}
+/* ausgewählte Trennlinie */
+.edtext .ProseMirror hr.ProseMirror-selectednode {
+  outline: 2px solid var(--accent);
+  outline-offset: 6px;
+  border-radius: 2px;
+}
+
+/* Fußnote: eine kleine Ziffer im Satz; die Zahl zählt das Stylesheet */
+.fnmark {
+  /* inline, nicht inline-block: so bricht die Zeile nie zwischen Wort und Ziffer um */
+  position: relative;
+  display: inline;
+  margin: 0 1px 0 2px;
+  padding: 0.12em 0.55em;
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 600 0.62em/1.55 var(--font-ui);
+  font-variant-numeric: lining-nums tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+  vertical-align: super;
+  counter-increment: fussnote;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.fnmark::before {
+  content: counter(fussnote);
+}
+/* etwas mehr Tippfläche, ohne das Setzen der Schreibmarke daneben zu stören */
+.fnmark::after {
+  content: "";
+  position: absolute;
+  inset: -7px -5px;
+}
+.fnmark[data-footnote=""] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.fnmark.ProseMirror-selectednode {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---------- Fenster: Link, Fußnote, Rückfragen ---------- */
+.eddialog {
+  padding-top: 4px;
+}
+.eddialog .textarea {
+  min-height: 112px;
+}
+.eddialog__over {
+  color: var(--danger);
+  font-weight: 600;
+}
+.eddialog__error {
+  margin: 12px 0 0;
+  color: var(--danger);
+  font: 500 var(--t-s) / 1.45 var(--font-ui);
+}
+
+/* ---------- Blatt „Veröffentlichen“ ---------- */
+.edpub__part {
+  margin-top: 6px;
+}
+.edpub__part + .edpub__part {
+  margin-top: 26px;
+}
+.edpub__part + .notice {
+  margin-top: 16px;
+}
+.edpub__text {
+  margin: 6px 0 14px;
+  color: var(--ink-2);
+  font: 400 var(--t-m) / 1.45 var(--font-ui);
+}
+.edcheck {
+  display: grid;
+  gap: 11px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.edcheck__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  color: var(--ink);
+  font: 400 var(--t-m) / 1.45 var(--font-ui);
+}
+.edcheck__item--done {
+  color: var(--ink-2);
+}
+.edcheck__mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border: 1.5px solid var(--field-line);
+  border-radius: 50%;
+}
+.edcheck__item--done .edcheck__mark {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.edpub__state {
+  margin: 16px 0 0;
+  color: var(--ink-2);
+  font: 400 var(--t-s) / 1.5 var(--font-ui);
+}
+
+/* ---------- /schreiben: der Anfang ---------- */
+.writestart {
+  padding: 18px 0 6px;
+}
+.writestart__facts {
+  display: grid;
+  gap: 11px;
+  margin: 28px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-2);
+  font: 400 var(--t-m) / 1.45 var(--font-ui);
+}
+.writestart__facts li {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+.writestart__facts .ico {
+  flex: none;
+  margin-top: 1px;
+  color: var(--ink-3);
+}
+.startessay {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.startessay__msg {
+  max-width: 34em;
+  margin: 0;
+  color: var(--danger);
+  font: 500 var(--t-s) / 1.45 var(--font-ui);
+}
+.startessay__msg:empty {
+  display: none;
+}
+.pagehead__tools .startessay {
+  align-items: flex-end;
+}
+.empty .startessay {
+  align-items: center;
+}
+.writerecent {
+  margin-top: 38px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.writerecent__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: var(--tap);
+}
+.writerecent__none {
+  margin: 34px 0 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font: 400 var(--t-m) / 1.5 var(--font-ui);
+}
+.writerecent__none a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+/* ---------- Liste der eigenen Essays ---------- */
+.drafts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.draft {
+  padding: 22px 0 20px;
+  border-top: 1px solid var(--line);
+}
+.draft:first-child {
+  padding-top: 8px;
+  border-top: 0;
+}
+.draft__state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0 0 8px;
+  color: var(--ink-3);
+  font: 400 var(--t-xs) / 1.3 var(--font-ui);
+}
+.draft__title {
+  margin: 0;
+  font: 400 var(--th-xl) / 1.16 var(--font-thought);
+  letter-spacing: -0.015em;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+.draft__title a {
+  display: block;
+  margin: -6px 0;
+  padding: 6px 0;
+  color: inherit;
+}
+.draft__title--none {
+  color: var(--ink-3);
+  font-style: italic;
+}
+.draft__excerpt {
+  display: -webkit-box;
+  max-width: 36em;
+  margin: 8px 0 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font: 400 var(--th-s) / 1.5 var(--font-thought);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.draft__excerpt--none {
+  color: var(--ink-3);
+  font-style: italic;
+}
+.draft__meta {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 10px 0 0;
+  color: var(--ink-3);
+  font: 400 var(--t-xs) / 1.5 var(--font-ui);
+}
+.draft__meta > span + span::before {
+  content: "·";
+  margin: 0 7px;
+}
+.draft__topics {
+  margin-top: 4px;
+}
+.draft__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 12px;
+}
+.draft__delete {
+  margin-left: auto;
+}
+
+/* ---------- ab iPad-Breite ---------- */
+@media (min-width: 700px) {
+  .edtitle {
+    font-size: 46px;
+    line-height: 1.06;
+  }
+  .edsub {
+    font-size: 22px;
+  }
+  .edhead {
+    margin-top: 34px;
+  }
+  .writestart {
+    padding-top: 30px;
+  }
+  .draft__title {
+    font-size: var(--th-xl);
+  }
+}
+
+/* ---------- Maus und Tastatur: die Leiste klebt oben ---------- */
+@media (min-width: 700px) and (hover: hover) and (pointer: fine) {
+  body:has(.page--editor) {
+    --dock: 0px;
+  }
+  .edbar {
+    position: sticky;
+    top: var(--topbar-h);
+    bottom: auto;
+    left: auto;
+    right: auto;
+    z-index: calc(var(--z-bar) - 1);
+    margin: 0 -10px 22px;
+    padding: 0 10px;
+    border-top: 0;
+    border-bottom: 1px solid var(--line);
+    background: var(--space);
+    transform: none;
+  }
+  .edbar__row {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .edbar__info {
+    flex: none;
+    padding: 0;
+  }
+  .edbar .edstats {
+    display: none;
+  }
+  .edmeta__stats {
+    display: inline;
+  }
+  .edbar__alert {
+    margin: 0 -10px;
+    padding: 10px 14px;
+    border-radius: var(--r-field);
+    border-bottom: 0;
+  }
+  .edtools {
+    flex-wrap: wrap;
+    margin-left: -9px;
+    padding: 4px 0;
+    overflow: visible;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .edtools::after {
+    content: none;
+  }
+  .edtool {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+  }
+  .edtool--gap {
+    margin-left: 11px;
+  }
+  .edtool--gap::before {
+    top: 10px;
+    bottom: 10px;
+    left: -7px;
+  }
+  .edtext .ProseMirror {
+    padding-bottom: 120px;
+  }
+}
+@media (min-width: 1180px) and (hover: hover) and (pointer: fine) {
+  .edbar {
+    top: 72px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .edstate[data-kind="saving"] .edstate__dot,
+  .edtext .ProseMirror-gapcursor::after {
+    animation: none;
+  }
+}

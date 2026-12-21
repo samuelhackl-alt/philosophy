@@ -2,3 +2,518 @@
    Moderation (/admin)
    Nur Tokens aus tokens.css benutzen; heller und dunkler Modus gleichwertig.
    ========================================================================== */
+
+/* ---------- Rahmen: Reiter und Bereiche ---------- */
+.modtabs {
+  /* die Linie reicht am Telefon bis an den Rand; der Inhalt bleibt in der Spalte */
+  margin: 0 calc(var(--gutter) * -1) var(--s-6);
+}
+.modarea + .modarea {
+  margin-top: var(--s-10);
+  padding-top: var(--s-8);
+  border-top: 1px solid var(--line);
+}
+.modarea__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3) var(--s-4);
+  min-height: var(--tap);
+}
+.modarea__title {
+  font: 400 var(--th-l) / 1.2 var(--font-thought);
+  letter-spacing: -0.012em;
+}
+.modarea__lead {
+  max-width: 38em;
+  margin-top: var(--s-2);
+  color: var(--ink-2);
+  font: 400 var(--t-m) / 1.5 var(--font-ui);
+  text-wrap: pretty;
+}
+.modarea .empty {
+  margin-top: var(--s-6);
+}
+
+/* ---------- Listen ---------- */
+.modlist {
+  margin: var(--s-6) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.modlist > li + li {
+  margin-top: var(--s-8);
+}
+.modlist--rows > li {
+  padding: var(--s-4) 0;
+  border-top: 1px solid var(--line);
+}
+.modlist--rows > li + li {
+  margin-top: 0;
+}
+.modmore {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--s-3);
+  margin-top: var(--s-8);
+}
+
+/* ---------- Eine Meldung ---------- */
+.modreport > article {
+  padding: var(--s-4) var(--s-4) var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-media);
+  background: var(--surface);
+}
+.modreport__reason {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--ink);
+  font: 600 var(--t-m) / 1.3 var(--font-ui);
+}
+.modreport__reason .ico {
+  color: var(--danger-ink);
+}
+.modreport__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: var(--s-1);
+  color: var(--ink-2);
+  font: 400 var(--t-s) / 1.5 var(--font-ui);
+}
+.modperson {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  /* Tippfläche 44 px, ohne die Zeile höher zu machen */
+  min-height: var(--tap);
+  margin: -12px 0;
+  color: var(--ink);
+}
+.modperson b {
+  font-weight: 600;
+}
+.modreport__details {
+  margin: var(--s-3) 0 0;
+  padding: 2px 0 2px var(--s-3);
+  border-left: 2px solid var(--line-2);
+  color: var(--ink);
+  font: 400 var(--th-s) / 1.5 var(--font-thought);
+  overflow-wrap: anywhere;
+}
+.modreport__count {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+  color: var(--ink-2);
+  font: 500 var(--t-s) / 1.3 var(--font-ui);
+}
+.modreport__target {
+  margin-top: var(--s-3);
+  border-top: 1px solid var(--line);
+}
+.modreport__target .post {
+  border-top: 0;
+}
+.modreport__gone {
+  padding: var(--s-4) 0;
+  color: var(--ink-2);
+  font: 400 var(--t-m) / 1.5 var(--font-ui);
+}
+.modreport__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  margin-top: var(--s-3);
+  padding-top: var(--s-2);
+  border-top: 1px solid var(--line);
+}
+.modreport__actions .btn,
+.modki__actions .btn {
+  /* kleine Knöpfe, aber nie unter 44 px Tippfläche */
+  min-height: var(--tap);
+}
+.modreport__closed,
+.modki__decided {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+  color: var(--ink-2);
+  font: 400 var(--t-s) / 1.5 var(--font-ui);
+}
+.modreport__closed {
+  margin-top: var(--s-3);
+  padding: var(--s-3) 0 var(--s-1);
+  border-top: 1px solid var(--line);
+}
+.modreport__closed .ico,
+.modki__decided .ico {
+  flex: none;
+  margin-top: 1px;
+}
+.modreport__closed b,
+.modki__decided b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Gemeldetes Konto */
+.modtarget {
+  display: flex;
+  gap: var(--s-3);
+  padding: var(--s-4) 0 var(--s-2);
+}
+.modtarget__text {
+  min-width: 0;
+}
+.modtarget__name,
+.modaccount__name,
+.modtopic__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--s-2);
+  color: var(--ink);
+  font: 600 var(--t-m) / 1.3 var(--font-ui);
+}
+.modtarget__meta,
+.modaccount__handle,
+.modtopic__meta {
+  margin-top: 2px;
+  color: var(--ink-2);
+  font: 400 var(--t-s) / 1.5 var(--font-ui);
+}
+.modtarget__tagline,
+.modaccount__tagline {
+  margin-top: var(--s-2);
+  color: var(--ink);
+  font: 400 var(--th-s) / 1.45 var(--font-thought);
+}
+
+/* ---------- Empfehlung der KI-Moderation: eckig und in Mono ---------- */
+.modki {
+  margin-top: var(--s-3);
+  padding: 14px 16px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-machine);
+  background: var(--space-2);
+}
+.modki__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 22px;
+  color: var(--ink-2);
+  font: 500 11.5px/1.2 var(--font-machine);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.modki__head time {
+  margin-left: auto;
+  color: var(--ink-2);
+  font: 400 var(--t-xs) / 1 var(--font-ui);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  white-space: nowrap;
+}
+.modki__verdict {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+  color: var(--ink);
+  font: 600 var(--t-l) / 1.3 var(--font-machine);
+  letter-spacing: -0.01em;
+}
+.modki__verdict--veto {
+  color: var(--danger-ink);
+}
+.modki__verdict .ico {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.modki__text,
+.modki__pending {
+  margin-top: var(--s-3);
+  color: var(--ink);
+  font: 400 14px/1.6 var(--font-machine);
+  letter-spacing: -0.012em;
+}
+.modki__facts {
+  display: grid;
+  gap: var(--s-2);
+  margin: var(--s-3) 0 0;
+}
+.modki__facts dt {
+  color: var(--ink-2);
+  font: 500 11px/1.4 var(--font-machine);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.modki__facts dd {
+  margin: 1px 0 0;
+  color: var(--ink);
+  font: 400 14px/1.6 var(--font-machine);
+  letter-spacing: -0.012em;
+  overflow-wrap: anywhere;
+}
+.modki__note,
+.modki__decided {
+  margin-top: var(--s-3);
+  padding-top: 10px;
+  border-top: 1px dashed var(--line-2);
+}
+.modki__note {
+  color: var(--ink-2);
+  font: 400 var(--t-s) / 1.5 var(--font-ui);
+}
+.modki__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-3);
+  margin-top: var(--s-3);
+}
+.modki .btn {
+  border-radius: var(--r-machine);
+}
+.modki__pending {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+.modki__dots {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+}
+.modki__dots i {
+  width: 6px;
+  height: 6px;
+  background: var(--ink-2);
+  animation: modki-blink 1.2s steps(2, jump-none) infinite;
+}
+.modki__dots i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.modki__dots i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+@keyframes modki-blink {
+  from {
+    opacity: 0.25;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ---------- Fakten (Beiträge, Betrieb) ---------- */
+.modfacts {
+  display: grid;
+  gap: 0;
+  margin: var(--s-4) 0 0;
+}
+.modfacts > div {
+  display: grid;
+  gap: 2px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.modfacts dt,
+.modaccount__facts dt {
+  color: var(--ink-2);
+  font: 500 var(--t-s) / 1.4 var(--font-ui);
+}
+.modfacts dd,
+.modaccount__facts dd {
+  margin: 0;
+  color: var(--ink);
+  font: 400 var(--t-m) / 1.5 var(--font-ui);
+  overflow-wrap: anywhere;
+}
+.modfacts__mono {
+  font-family: var(--font-machine);
+  font-size: 14px;
+}
+
+/* ---------- Themen ---------- */
+.modtopic,
+.modaccount {
+  display: grid;
+  gap: var(--s-3);
+}
+.modtopic__name a,
+.modaccount__name a,
+.modtarget__name a {
+  display: inline-flex;
+  align-items: center;
+  /* Tippfläche 44 px; der negative Rand hält die Zeile so flach wie ihren Text */
+  min-height: var(--tap);
+  margin: -10px 0;
+  color: inherit;
+}
+.modtopic__desc {
+  max-width: 40em;
+  margin-top: var(--s-1);
+  color: var(--ink);
+  font: 400 var(--t-m) / 1.5 var(--font-ui);
+}
+.modtopic__desc--none {
+  color: var(--ink-2);
+}
+.modtopic__meta {
+  margin-top: var(--s-2);
+}
+.modtopic__actions,
+.modaccount__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+}
+.modtopic__actions .btn,
+.modaccount__actions .btn {
+  min-height: var(--tap);
+}
+
+/* Formular: Farbton mit Vorschau */
+.modhue {
+  display: grid;
+  gap: var(--s-4);
+}
+.modhue__controls {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+.modhue__range {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--tap);
+  margin: 0;
+  accent-color: var(--accent);
+  touch-action: pan-y;
+}
+.modhue__number {
+  flex: none;
+  width: 5.2em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.modhue__preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-media);
+}
+.modhue__mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  color: var(--ink);
+  font: 500 var(--t-m) / 1.3 var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Konten ---------- */
+.modsearch {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+}
+.modsearch__field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.modfilter {
+  margin-top: var(--s-4);
+}
+.modaccount {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.modaccount__actions {
+  grid-column: 2;
+}
+.modaccount__facts {
+  display: grid;
+  gap: var(--s-2);
+  margin: var(--s-3) 0 0;
+}
+.modaccount__mail {
+  font-family: var(--font-machine);
+  font-size: 13.5px;
+}
+.modaccount__hint {
+  color: var(--ink-2);
+  font: 400 var(--t-s) / 1.5 var(--font-ui);
+}
+
+/* ---------- Betrieb ---------- */
+.moddemo {
+  display: grid;
+  gap: var(--s-4);
+  margin-top: var(--s-5);
+}
+.moddemo__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+
+/* ---------- Rückfrage ---------- */
+.modconfirm {
+  display: grid;
+  gap: var(--s-4);
+}
+.modconfirm__text {
+  display: grid;
+  gap: var(--s-3);
+  color: var(--ink);
+  font: 400 var(--t-m) / 1.55 var(--font-ui);
+  text-wrap: pretty;
+}
+
+@media (min-width: 700px) {
+  .modtabs {
+    margin-left: 0;
+    margin-right: 0;
+    padding: 0;
+  }
+  .modreport > article {
+    padding: var(--s-5) var(--s-6) var(--s-4);
+  }
+  .modfacts > div,
+  .modaccount__facts > div {
+    grid-template-columns: 13em minmax(0, 1fr);
+    gap: var(--s-4);
+  }
+  .modaccount__facts {
+    gap: var(--s-1);
+  }
+  .modtopic {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+  .modtopic__actions {
+    justify-content: flex-end;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modki__dots i {
+    animation: none;
+  }
+}
