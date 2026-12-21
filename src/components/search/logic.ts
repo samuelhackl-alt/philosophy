@@ -183,3 +183,39 @@ export function isPaletteShortcut(event: KeyLike, typing: boolean): boolean {
   if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") return true;
   return event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey && !typing;
 }
+
+/* ─────────────────────────────── Fundstellen ─────────────────────────────── */
+
+/** Ein Stück Text der Suche; `hit` markiert eine Fundstelle (siehe `Segment` auf dem Server). */
+export type TextSegment = { text: string; hit: boolean };
+
+/**
+ * Der Suchindex führt Titel und Untertitel eines Essays als einen Text („Titel – Untertitel“).
+ * Teilt die markierten Abschnitte wieder: `title` deckt genau den Titel, `rest` den Untertitel
+ * ohne das Trennzeichen. Passt der Text nicht zum Titel, bleibt alles im Titel.
+ */
+export function splitTitleSegments(segments: TextSegment[], title: string): { title: TextSegment[]; rest: TextSegment[] } {
+  const whole = segments.map((segment) => segment.text).join("");
+  if (!title || whole === title || !whole.startsWith(title)) return { title: segments, rest: [] };
+  const head: TextSegment[] = [];
+  const rest: TextSegment[] = [];
+  let left = title.length;
+  for (const segment of segments) {
+    if (left >= segment.text.length) {
+      head.push(segment);
+      left -= segment.text.length;
+    } else {
+      if (left > 0) head.push({ text: segment.text.slice(0, left), hit: segment.hit });
+      rest.push({ text: segment.text.slice(left), hit: segment.hit });
+      left = 0;
+    }
+  }
+  // Das Trennzeichen zwischen Titel und Untertitel gehört zu keinem von beiden.
+  const first = rest[0];
+  if (first && !first.hit) {
+    const trimmed = first.text.replace(/^[\s–—:·|-]+/, "");
+    if (trimmed) rest[0] = { text: trimmed, hit: false };
+    else rest.shift();
+  }
+  return { title: head, rest };
+}

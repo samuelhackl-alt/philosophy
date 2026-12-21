@@ -2,3 +2,475 @@
    Bibliothek, Mitteilungen, Suche und Befehlspalette
    Nur Tokens aus tokens.css benutzen; heller und dunkler Modus gleichwertig.
    ========================================================================== */
+
+/* ---------- Suchfeld mit Kürzel (Seitenkopf am Mac) ---------- */
+.search__key {
+  display: none;
+}
+@media (min-width: 1180px) {
+  .search[data-palette] .search__key {
+    position: absolute;
+    right: 9px;
+    top: 50%;
+    display: inline-grid;
+    place-items: center;
+    height: 22px;
+    margin-top: -11px;
+    padding: 0 7px;
+    border: 1px solid var(--line-2);
+    border-radius: 7px;
+    background: var(--space);
+    color: var(--ink-3);
+    font: 500 11.5px/1 var(--font-ui);
+    letter-spacing: 0.02em;
+    pointer-events: none;
+  }
+  .search[data-palette] input {
+    padding-right: 64px;
+    cursor: pointer;
+  }
+  .search[data-palette] input:focus-visible {
+    cursor: text;
+  }
+}
+
+/* ---------- Schnellsuche (⌘K) ----------
+   Baut auf .sheet auf (overlays.css): am iPhone ein Blatt von unten, ab 700 px ein Fenster,
+   das oben verankert ist – so springt das Feld nicht, wenn die Liste wächst. */
+.palette .sheet__head {
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 4px;
+  height: 60px;
+  padding: 0 14px 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+.palette__field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.palette__field .ico {
+  position: absolute;
+  left: 12px;
+  width: 18px;
+  height: 18px;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+.palette__input {
+  width: 100%;
+  height: var(--tap);
+  padding: 0 14px 0 40px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--space);
+  color: var(--ink);
+  font: 400 var(--t-l) / 1.2 var(--font-ui);
+  -webkit-appearance: none;
+  appearance: none;
+}
+.palette__input::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+.palette__input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.palette__body {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 8px 10px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+.palette__msg {
+  margin: 0;
+  padding: 12px 12px 10px;
+  color: var(--ink-2);
+  font: 400 var(--t-m) / 1.45 var(--font-ui);
+}
+.palette__msg--error {
+  color: var(--danger);
+}
+.palette__list {
+  display: grid;
+}
+.palette__opt {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 6px 12px;
+  border-radius: var(--r-field);
+  color: var(--ink);
+  scroll-margin: 8px;
+  -webkit-tap-highlight-color: transparent;
+}
+.palette__opt[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+.palette__opt:active {
+  background: var(--press);
+}
+.palette__opt--all {
+  color: var(--accent);
+}
+.palette__sign {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--ink-3);
+}
+.palette__opt--all .palette__sign {
+  color: var(--accent);
+}
+.palette__sign .ico {
+  width: 19px;
+  height: 19px;
+}
+.palette__sign .dot {
+  width: 12px;
+  height: 12px;
+}
+.palette__label {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+.palette__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 var(--t-m) / 1.3 var(--font-ui);
+}
+.palette__detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-3);
+  font: 400 12.5px/1.3 var(--font-ui);
+}
+.palette__tag {
+  color: var(--ink-3);
+  font: 500 var(--t-xs) / 1 var(--font-ui);
+  white-space: nowrap;
+}
+.palette__foot {
+  display: none;
+}
+@media (max-width: 699px) {
+  /* Am iPhone steht das Blatt über dem Keyboard; die Liste braucht eine ruhige Mindesthöhe. */
+  .palette .palette__body {
+    min-height: 30dvh;
+  }
+}
+@media (min-width: 700px) {
+  .sheet.palette {
+    align-self: flex-start;
+    margin-top: min(12vh, 110px);
+    max-height: min(560px, calc(100% - min(12vh, 110px)));
+    border-radius: 22px;
+  }
+  .palette .sheet__head {
+    height: 64px;
+    padding: 0 14px 0 10px;
+  }
+  .palette__input {
+    background: transparent;
+    padding-left: 38px;
+  }
+  .palette__input:focus-visible {
+    outline: none; /* das Feld ist das Fenster; die gewählte Zeile zeigt, wo man ist */
+  }
+  .palette .sheet__head:focus-within {
+    border-bottom-color: var(--accent);
+  }
+  .palette__foot {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    min-height: 44px;
+    padding: 0 20px;
+    border-top: 1px solid var(--line);
+    color: var(--ink-3);
+    font: 400 12.5px/1 var(--font-ui);
+  }
+  .palette__foot kbd {
+    display: inline-grid;
+    place-items: center;
+    min-width: 22px;
+    height: 22px;
+    margin-right: 4px;
+    padding: 0 6px;
+    border: 1px solid var(--line-2);
+    border-radius: 6px;
+    color: var(--ink-2);
+    font: 500 11.5px/1 var(--font-ui);
+  }
+  .palette__foot-key {
+    margin-left: auto;
+  }
+  .palette__foot-key kbd {
+    margin-right: 0;
+  }
+}
+
+/* ---------- Suche ---------- */
+.suche__field {
+  margin: 4px 0 6px;
+}
+.suche__tabs {
+  margin-top: 10px;
+}
+.suche__results {
+  padding-top: 6px;
+}
+.suche__count {
+  margin: 14px 0 4px;
+  color: var(--ink-3);
+  font: 400 var(--t-s) / 1.3 var(--font-ui);
+}
+.suche__themen,
+.suche__koepfe {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.suche__koepfe .kopf {
+  min-height: 72px;
+  padding: 6px 0;
+}
+.suche__invite {
+  margin-top: var(--s-8);
+  border-top: 1px solid var(--line);
+}
+
+/* Ein Treffer: Kopf wie im Strom, darunter der Ausschnitt mit den Fundstellen */
+.hit {
+  padding-bottom: 14px;
+}
+.hit__body {
+  display: block;
+  padding: 2px 0 10px;
+  color: var(--ink);
+}
+.hit__title {
+  max-width: 24em;
+  font: 700 var(--th-l) / 1.2 var(--font-thought);
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+.hit__sub {
+  display: block;
+  max-width: 30em;
+  margin-top: 4px;
+  color: var(--ink-2);
+  font: 400 italic var(--th-s) / 1.4 var(--font-thought);
+  text-wrap: pretty;
+}
+.hit__meta {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink-3);
+  font: 400 var(--t-s) / 1.3 var(--font-ui);
+}
+.hit__snippet {
+  max-width: 34em;
+  margin: 0;
+  font: 400 var(--th-m) / 1.42 var(--font-thought);
+  text-wrap: pretty;
+  overflow-wrap: break-word;
+}
+.hit__snippet--essay {
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: var(--th-s);
+  line-height: 1.5;
+}
+.hit__snippet--quiet {
+  color: var(--ink-3);
+  font: 400 var(--t-m) / 1.4 var(--font-ui);
+}
+.hit--ki .hit__snippet {
+  font: 400 var(--t-m) / 1.55 var(--font-machine);
+}
+.hit .post__kind .ki__badge {
+  margin-right: 2px;
+}
+.hit mark,
+.hit__title mark {
+  padding: 0.04em 0.14em;
+  margin: 0 -0.14em;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: inherit;
+  box-shadow: inset 0 -0.12em 0 var(--accent-glow);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.hit__body:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+/* ---------- Bibliothek ---------- */
+.bibliothek__undo:empty {
+  display: none;
+}
+.undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  margin: 6px 0 8px;
+  padding: 4px 6px 4px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-field);
+  background: var(--surface);
+  color: var(--ink-2);
+  font: 400 var(--t-m) / 1.3 var(--font-ui);
+}
+.undo .btn {
+  flex: none;
+  min-height: var(--tap);
+  color: var(--accent);
+}
+
+/* ---------- Mitteilungen ---------- */
+.mitteilungen__new {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 0;
+  color: var(--ink-2);
+  font: 500 var(--t-s) / 1.3 var(--font-ui);
+}
+.mitteilungen__day {
+  padding-top: var(--s-6);
+}
+.mitteilungen__day > .sectionlabel {
+  margin-bottom: 4px;
+}
+.mitteilungen__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mitt + .mitt {
+  border-top: 1px solid var(--line);
+}
+.mitt__row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 10px;
+  gap: 14px;
+  align-items: start;
+  min-height: 68px;
+  padding: 14px 0;
+  color: var(--ink);
+  -webkit-tap-highlight-color: transparent;
+}
+a.mitt__row:active {
+  background: var(--press);
+}
+a.mitt__row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+.mitt__who {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+}
+/* Mitteilungen ohne Person: ein ruhiges Zeichen. Eckig heißt Maschine (KI). */
+.mitt__sign {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+  color: var(--ink-2);
+}
+.mitt__sign--ki {
+  border-radius: var(--r-machine);
+  color: var(--ink);
+}
+.mitt__sign .ico {
+  width: 20px;
+  height: 20px;
+}
+.mitt__main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.mitt__text {
+  font: 400 var(--t-m) / 1.4 var(--font-ui);
+  text-wrap: pretty;
+}
+.mitt__text b {
+  font-weight: 600;
+}
+.mitt__quote {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  color: var(--ink-2);
+  font: 400 var(--th-s) / 1.4 var(--font-thought);
+  overflow-wrap: break-word;
+}
+.mitt__quote--ki {
+  font: 400 var(--t-s) / 1.5 var(--font-machine);
+}
+.mitt__note {
+  color: var(--ink-3);
+  font: 400 var(--t-s) / 1.4 var(--font-ui);
+}
+.mitt__when {
+  margin-top: 1px;
+  color: var(--ink-3);
+  font: 400 var(--t-xs) / 1.3 var(--font-ui);
+}
+.mitt__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.mitteilungen__new .mitt__dot {
+  margin-top: 0;
+}
+.mitt.is-unread .mitt__text {
+  font-weight: 500;
+}
+.mitt.is-unread .mitt__text b {
+  font-weight: 700;
+}
+
+@media (hover: hover) {
+  .palette__opt:hover {
+    background: var(--accent-soft);
+  }
+  a.mitt__row:hover .mitt__quote,
+  .hit__body:hover .hit__title {
+    color: var(--ink);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.18em;
+    text-decoration-color: var(--line-2);
+  }
+}

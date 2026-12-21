@@ -1,0 +1,224 @@
+import { expect, type Page, test } from "@playwright/test";
+
+import { seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
+
+/**
+ * Bibliothek, Mitteilungen, Suche und Schnellsuche: einen Beitrag merken, wiederfinden und
+ * entfernen; Resonanz und Folgen kommen als Mitteilungen an und gelten nach dem Besuch als
+ * gelesen; die Suche findet einen Essay an einem Wort aus seinem Text, ein Thema und einen
+ * Kopf; die Schnellsuche öffnet sich mit dem Kürzel und führt zu einem Treffer.
+ */
+
+/** Ein Beispielprofil und sein Essay (aus den Beispielinhalten). */
+const KOPF = { username: "helenebrandt", name: "Helene Brandt" };
+const ESSAY = { title: "Die Maschine zweifelt nicht", word: "zweifelt" };
+
+/** Prüft am Ende, dass die Konsole sauber blieb (vorab geladene Seiten anderer Bereiche zählen nicht). */
+function expectNoProblems(problems: string[]): void {
+  expect(problems.filter((problem) => !problem.includes("_rsc=") && !problem.includes("404") && !problem.includes("429"))).toEqual([]);
+}
+
+/** Teilt eine Thinkle über die Seite /neu. */
+async function shareThinkle(page: Page, text: string): Promise<void> {
+  await page.goto("/neu");
+  await page.getByRole("textbox", { name: "Dein Gedanke" }).fill(text);
+  await page.getByRole("button", { name: "Teilen" }).click();
+  await page.waitForURL(/\/t\/[A-Za-z0-9_-]+$/);
+}
+
+test.beforeAll(() => {
+  seedDemoContent();
+});
+
+test("einen Beitrag merken, in der Bibliothek finden und wieder entfernen", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  await signInAs(context, uniqueName("leserin"));
+
+  await page.goto("/bibliothek");
+  await expect(page.getByRole("heading", { level: 1, name: "Bibliothek" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Deine Bibliothek ist noch leer." })).toBeVisible();
+
+  await page.goto("/?tab=neu&ansicht=strom");
+  const card = page.locator("article.post").first();
+  const cardId = await card.getAttribute("id");
+  expect(cardId).toMatch(/^beitrag-/);
+  await card.getByRole("button", { name: "In die Bibliothek" }).click();
+  await expect(card.getByRole("button", { name: "Aus der Bibliothek entfernen" })).toBeVisible();
+
+  // Der Server bestätigt im Hintergrund; die Bibliothek fragt neu nach, bis der Beitrag da ist.
+  const saved = page.locator(`[id="${cardId}"]`);
+  await expect(async () => {
+    await page.goto("/bibliothek");
+    await expect(saved).toBeVisible({ timeout: 2000 });
+  }).toPass();
+  await expect(page.getByRole("region", { name: "Deine Bibliothek" }).locator("article.post")).toHaveCount(1);
+
+  // entfernen: die Karte verschwindet, „Rückgängig“ holt sie zurück
+  await saved.getByRole("button", { name: "Aus der Bibliothek entfernen" }).click();
+  await expect(saved).toHaveCount(0);
+  await expect(page.getByText("Aus deiner Bibliothek entfernt.")).toBeVisible();
+  await page.getByRole("button", { name: "Rückgängig" }).click();
+  await expect(saved).toBeVisible();
+
+  // endgültig entfernen: auch nach dem Neuladen ist die Bibliothek leer
+  await saved.getByRole("button", { name: "Aus der Bibliothek entfernen" }).click();
+  await expect(saved).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Deine Bibliothek ist noch leer." })).toBeVisible();
+  await expect(async () => {
+    await page.reload();
+    await expect(page.locator("article.post")).toHaveCount(0, { timeout: 2000 });
+  }).toPass();
+  expectNoProblems(problems);
+});
+
+test("Gäste werden von Bibliothek und Mitteilungen zur Anmeldung geführt", async ({ page }) => {
+  await page.goto("/bibliothek");
+  await expect(page).toHaveURL(/\/anmelden\?weiter=%2Fbibliothek$/);
+  await page.goto("/mitteilungen");
+  await expect(page).toHaveURL(/\/anmelden\?weiter=%2Fmitteilungen$/);
+});
+
+test("Resonanz und Folgen kommen als Mitteilungen an und sind nach dem Besuch gelesen", async ({ page, browser, baseURL }) => {
+  const problems = watchForProblems(page);
+  const author = uniqueName("autorin");
+  const reader = uniqueName("leser");
+  const thought = `Ein Gedanke zum Wiederfinden ${author}`;
+
+  await signInAs(page.context(), author);
+  await page.goto("/mitteilungen");
+  await expect(page.getByRole("heading", { name: "Noch ist es still." })).toBeVisible();
+  await shareThinkle(page, thought);
+
+  // Das zweite Mitglied gibt Resonanz und folgt – über die Suche.
+  const other = await browser.newContext({ baseURL });
+  await signInAs(other, reader);
+  const otherPage = await other.newPage();
+  await otherPage.goto("/?tab=neu&ansicht=strom");
+  const post = otherPage.locator("article.post").filter({ hasText: thought });
+  await post.getByRole("button", { name: /^Resonanz geben/ }).click();
+  await expect(post.getByRole("button", { name: /^Resonanz zurücknehmen/ })).toBeVisible();
+  await otherPage.goto(`/suche?q=${author}&art=koepfe`);
+  const row = otherPage.locator(".suche__koepfe .kopf");
+  await expect(row).toHaveCount(1);
+  await row.getByRole("button", { name: /folgen$/ }).click();
+  await expect(row.getByRole("button", { name: /^Du folgst/ })).toBeVisible();
+  await otherPage.waitForTimeout(600);
+  await other.close();
+
+  // Die Autorin sieht beides, markiert als ungelesen; der Zähler in der Navigation steht auf 2.
+  const unreadBadge = page.getByRole("navigation", { name: "Hauptnavigation" }).getByText("2 ungelesen");
+  await expect(async () => {
+    await page.goto("/mitteilungen");
+    await expect(page.locator(".mitt")).toHaveCount(2, { timeout: 2000 });
+  }).toPass();
+  await expect(page.locator(".mitt.is-unread")).toHaveCount(2);
+  await expect(page.getByText("2 neue Mitteilungen")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "Heute" })).toBeVisible();
+  const follow = page.locator(".mitt").filter({ hasText: "folgt dir jetzt." });
+  await expect(follow.getByRole("link")).toHaveAttribute("href", `/koepfe/${reader}`);
+  const resonance = page.locator(".mitt").filter({ hasText: "hat deiner Thinkle Resonanz gegeben." });
+  await expect(resonance).toContainText(thought);
+  await expect(resonance.getByRole("link")).toHaveAttribute("href", /^\/t\//);
+
+  // Nach dem Besuch: der Zähler ist weg, die Markierung bleibt für diesen Besuch stehen.
+  await expect(unreadBadge).toHaveCount(0);
+  await expect(page.locator(".mitt.is-unread")).toHaveCount(2);
+  await page.reload();
+  await expect(page.locator(".mitt")).toHaveCount(2);
+  await expect(page.locator(".mitt.is-unread")).toHaveCount(0);
+  await expect(unreadBadge).toHaveCount(0);
+  expectNoProblems(problems);
+});
+
+test("die Suche findet einen Essay an einem Wort, ein Thema und einen Kopf", async ({ page }) => {
+  const problems = watchForProblems(page);
+  await page.goto("/suche");
+  await expect(page.getByRole("heading", { level: 1, name: "Suche" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Wonach suchst du?" })).toBeVisible();
+
+  // über das Formular suchen: ein Wort aus dem Essay, die Fundstelle ist markiert
+  const field = page.getByRole("main").getByRole("searchbox", { name: "Suche" });
+  await field.fill(ESSAY.word);
+  await field.press("Enter");
+  await expect(page).toHaveURL(/\/suche\?q=zweifelt$/);
+  const hit = page.locator("article.hit").filter({ hasText: ESSAY.title });
+  await expect(hit.getByRole("heading", { level: 3 })).toContainText(ESSAY.title);
+  await expect(hit.locator("mark").first()).toHaveText(/zweifel/i);
+  await expect(hit.locator("a.hit__body")).toHaveAttribute("href", /^\/essay\//);
+  await expect(page.getByRole("navigation", { name: "Art der Ergebnisse" }).getByRole("link", { name: /^Beiträge/ })).toHaveAttribute("aria-current", "page");
+
+  // ein Thema, mit „Folgen“ (Gäste bekommen die Einladung)
+  await page.goto("/suche?q=Zeit&art=themen");
+  const topic = page.locator(".suche__themen .themarow").filter({ hasText: "Zeit" }).first();
+  await expect(topic.getByRole("link", { name: "Zeit" })).toHaveAttribute("href", "/themen/zeit");
+  await topic.getByRole("button", { name: /folgen$/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("brauchst du ein Konto");
+  await page.keyboard.press("Escape");
+
+  // ein Kopf – über den Reiter
+  await page.goto(`/suche?q=${encodeURIComponent(KOPF.name)}`);
+  await page.getByRole("navigation", { name: "Art der Ergebnisse" }).getByRole("link", { name: /^Köpfe/ }).click();
+  await expect(page).toHaveURL(/art=koepfe/);
+  await expect(page.locator(".suche__koepfe .kopf").getByRole("link", { name: new RegExp(KOPF.name) })).toHaveAttribute("href", `/koepfe/${KOPF.username}`);
+
+  // klare Zustände: zu kurz, nichts gefunden
+  await page.goto("/suche?q=z");
+  await expect(page.getByRole("heading", { name: "Das ist noch zu kurz." })).toBeVisible();
+  await page.goto("/suche?q=xyzzyqqplugh");
+  await expect(page.getByRole("heading", { name: "Nichts gefunden für „xyzzyqqplugh“." })).toBeVisible();
+  expectNoProblems(problems);
+});
+
+test("die Schnellsuche öffnet sich mit dem Kürzel und führt zu einem Treffer", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "Das Kürzel gibt es nur mit Tastatur.");
+  const problems = watchForProblems(page);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1, name: "Denkraum" })).toBeVisible();
+
+  const palette = page.getByRole("dialog", { name: "Schnellsuche" });
+  const input = palette.getByRole("combobox");
+  await expect(async () => {
+    await page.keyboard.press("Control+k");
+    await expect(palette).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  await expect(input).toBeFocused();
+  await expect(palette.getByRole("option", { name: /Themen/ })).toBeVisible();
+
+  // Escape schließt; „/“ öffnet wieder
+  await page.keyboard.press("Escape");
+  await expect(palette).toBeHidden();
+  await page.keyboard.press("/");
+  await expect(input).toBeFocused();
+
+  await input.fill(KOPF.name);
+  const person = palette.locator(`[role="option"][href="/koepfe/${KOPF.username}"]`);
+  await expect(person).toBeVisible();
+  await expect(person).toContainText(KOPF.name);
+  await expect(palette.getByRole("option", { name: `Alle Ergebnisse für „${KOPF.name}“ Suche` })).toBeVisible();
+
+  // Pfeiltasten: eine Zeile weiter, dann bis zum Kopf wandern – der Fokus bleibt im Feld
+  await page.keyboard.press("ArrowDown");
+  await expect(palette.locator('[role="option"][aria-selected="true"]')).toHaveCount(1);
+  await expect(person).toHaveAttribute("aria-selected", "false");
+  for (let step = 0; step < 12 && (await person.getAttribute("aria-selected")) !== "true"; step += 1) {
+    await page.keyboard.press("ArrowDown");
+  }
+  await expect(person).toHaveAttribute("aria-selected", "true");
+  await expect(input).toBeFocused();
+  expect(await input.getAttribute("aria-activedescendant")).toBe(await person.getAttribute("id"));
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/koepfe/${KOPF.username}$`));
+  await expect(palette).toBeHidden();
+
+  // Ein Klick in das Suchfeld des Seitenkopfs öffnet die Schnellsuche; Enter ohne Auswahl führt zur Suche.
+  await page.goto("/");
+  await page.getByRole("main").getByRole("searchbox", { name: "Suche" }).click();
+  await expect(input).toBeFocused();
+  await input.fill("zeit");
+  await expect(palette.getByRole("option", { name: /Alle Ergebnisse/ })).toBeVisible();
+  await page.keyboard.press("ArrowUp");
+  await expect(palette.getByRole("option", { name: /Alle Ergebnisse/ })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/suche\?q=zeit$/);
+  expectNoProblems(problems);
+});

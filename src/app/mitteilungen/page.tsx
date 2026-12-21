@@ -17,7 +17,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { LoadMore } from "@/components/ui/load-more";
 import { site } from "@/config/site";
 import { requireViewer } from "@/server/auth/viewer";
-import { listNotifications } from "@/server/notifications";
+import { type NotificationView, listNotifications } from "@/server/notifications";
 import { getPostsByIds } from "@/server/posts/queries";
 
 export const metadata: Metadata = {
@@ -28,6 +28,19 @@ export const metadata: Metadata = {
 };
 
 type NotificationsPageProps = { searchParams: Promise<Query> };
+
+/** Aus den gespeicherten Mitteilungen werden Zeilen, nach Tagen zusammengefasst. */
+function buildGroups(rows: NotificationView[], viewer: { id: string; isAdmin: boolean }): NotificationGroup[] {
+  // Beiträge so, wie das Mitglied sie sehen darf: Gelöschtes und fremdes Ausgeblendetes fehlt einfach.
+  const postIds = [...new Set(rows.flatMap((row) => (row.postId ? [row.postId] : [])))];
+  const posts = new Map(getPostsByIds(postIds, viewer).map((post) => [post.id, post]));
+  const now = Date.now();
+  return groupByDay(rows, now).map((group) => ({
+    key: group.key,
+    label: group.label,
+    items: group.entries.map((row) => describeNotification(row, row.postId ? (posts.get(row.postId) ?? null) : null, now)),
+  }));
+}
 
 /**
  * Mitteilungen, neueste zuerst, nach Tagen. „Mehr laden“ ist ein Link (?seite=) und zeigt alles
@@ -43,16 +56,7 @@ export default async function NotificationsPage({ searchParams }: NotificationsP
   const shown = rows.slice(0, wanted);
   const hasMore = rows.length > wanted && page < NOTIFICATIONS_MAX_PAGE;
 
-  // Beiträge so, wie das Mitglied sie sehen darf: Gelöschtes und fremdes Ausgeblendetes fehlt einfach.
-  const postIds = [...new Set(shown.flatMap((row) => (row.postId ? [row.postId] : [])))];
-  const posts = new Map(getPostsByIds(postIds, { id: viewer.id, isAdmin: viewer.isAdmin }).map((post) => [post.id, post]));
-
-  const now = Date.now();
-  const groups: NotificationGroup[] = groupByDay(shown, now).map((group) => ({
-    key: group.key,
-    label: group.label,
-    items: group.entries.map((row) => describeNotification(row, row.postId ? (posts.get(row.postId) ?? null) : null, now)),
-  }));
+  const groups = buildGroups(shown, { id: viewer.id, isAdmin: viewer.isAdmin });
 
   return (
     <Page title="Mitteilungen" lead="Was rund um deine Gedanken geschehen ist." className="page--mitteilungen">

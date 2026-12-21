@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 
+import { CommandPaletteProvider } from "@/components/search/command-palette";
 import { LoginPromptProvider } from "@/components/ui/login-prompt-dialog";
 import { ToastProvider } from "@/components/ui/toast";
 import type { ThemeChoice } from "@/lib/theme";
@@ -20,15 +21,17 @@ type AppProvidersProps = {
 
 /**
  * Was jede Seite im Browser zur Verfügung hat: Darstellung (`useTheme`), Meldungen
- * (`useToast`), die Einladung für Gäste (`useLoginPrompt`) und die Anwesenheit
- * (`<OnlineCount>`, `<HereCount>`, `useUnreadCount`).
+ * (`useToast`), die Einladung für Gäste (`useLoginPrompt`), die Anwesenheit
+ * (`<OnlineCount>`, `<HereCount>`, `useUnreadCount`) und die Schnellsuche (⌘K, `useCommandPalette`).
  */
 export function AppProviders({ theme, signedIn, unread, children }: AppProvidersProps) {
   return (
     <ThemeProvider initial={theme}>
       <PresenceProvider signedIn={signedIn} initialUnread={unread}>
         <ToastProvider>
-          <LoginPromptProvider>{children}</LoginPromptProvider>
+          <LoginPromptProvider>
+            <CommandPaletteProvider signedIn={signedIn}>{children}</CommandPaletteProvider>
+          </LoginPromptProvider>
         </ToastProvider>
       </PresenceProvider>
     </ThemeProvider>
