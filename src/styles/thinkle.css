@@ -720,7 +720,7 @@ a.action {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
+  gap: 8px 6px;
   margin-top: 12px;
 }
 .ki__actions .summon__error {
@@ -1014,21 +1014,18 @@ body:has(.replybar) {
   }
   .replybar__send {
     display: grid;
-    order: 2;
   }
   .replybar__send[aria-busy="true"],
   .replybar:not(.replybar--typing) .replybar__send {
     opacity: .38;
   }
   .replybar__count {
-    order: 1;
     align-self: flex-start;
     margin-top: 15px;
   }
   .replybar__alt,
   .replybar--typing .replybar__alt {
     display: flex;
-    order: 3;
     flex: 1 1 100%;
     gap: 4px;
     margin: 2px 0 0 34px;
@@ -1058,6 +1055,11 @@ body:has(.replybar) {
   }
 }
 @media (min-width:1180px) {
+  /* Im Strom steht der Kopf einer Karte links neben dem Text: dort hängt auch das Menü. */
+  .post__more,
+  .post__kind + .post__more {
+    margin: 2px 0 0 32px;
+  }
   .grew {
     display: none;
   }

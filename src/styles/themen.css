@@ -2,3 +2,225 @@
    Themen: Übersicht (/themen) und einzelnes Thema (/themen/<slug>)
    Nur Tokens aus tokens.css benutzen; heller und dunkler Modus gleichwertig.
    ========================================================================== */
+
+/* ---------- Übersicht: Blasen ---------- */
+.themenfeld {
+  padding: 8px 0 28px;
+}
+.themenfeld .themabubbles {
+  justify-content: center;
+  gap: 12px;
+}
+
+/* ---------- Übersicht: Liste ---------- */
+.themensection {
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.themensection + .themensection {
+  margin-top: 20px;
+}
+.themensection > .sectionlabel {
+  display: block;
+  margin-bottom: 4px;
+}
+.themalist {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+/* Eine Zeile: links Name, Beschreibung, Zahlen – rechts „Folgen“ */
+.themarow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "name follow"
+    "text follow"
+    "stats follow";
+  column-gap: 16px;
+  align-items: center;
+  padding: 14px 0;
+}
+.themarow + .themarow {
+  border-top: 1px solid var(--line);
+}
+.themarow__name {
+  grid-area: name;
+  font: 400 var(--th-l) / 1.2 var(--font-thought);
+  letter-spacing: -0.01em;
+}
+.themarow__name a {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  color: var(--ink);
+}
+.themarow__name .dot {
+  width: 11px;
+  height: 11px;
+}
+.themarow__text {
+  grid-area: text;
+  max-width: 34em;
+  color: var(--ink-2);
+  font: 400 var(--t-m) / 1.45 var(--font-ui);
+  text-wrap: pretty;
+}
+.themarow > .themastats {
+  grid-area: stats;
+  margin-top: 6px;
+}
+.themarow > .btn--follow {
+  grid-area: follow;
+}
+
+/* Zahlen eines Themas: „12 Beiträge · 5 Folgende“ */
+.themastats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 0;
+  color: var(--ink-3);
+  font: 400 var(--t-s) / 1.4 var(--font-ui);
+}
+.themastats > span + span::before {
+  content: "·";
+  margin: 0 7px;
+}
+.themastats .num {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+.themenhint {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  max-width: 36em;
+  color: var(--ink-2);
+  font: 400 var(--t-m) / 1.5 var(--font-ui);
+}
+.themenhint .link,
+.profil__guest .link {
+  display: inline-block;
+  padding: 12px 0;
+  margin: -12px 0;
+}
+
+/* ---------- Ein Thema: Kopf im Farbton ---------- */
+.themahead {
+  position: relative;
+  padding: 6px 0 22px;
+  /* Platz für die Blase rechts oben */
+  min-height: 132px;
+}
+.themahead__bubble {
+  position: absolute;
+  top: 0;
+  right: -6px;
+  width: 112px;
+  height: 112px;
+  pointer-events: none;
+}
+.themahead__kind {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+  font: 600 var(--t-s) / 1.2 var(--font-ui);
+}
+.themahead__kind::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: oklch(var(--thema-dot-lc) var(--h) / 0.28);
+  box-shadow: inset 0 0 0 1.5px oklch(var(--thema-dot-lc) var(--h));
+}
+.themahead__title {
+  max-width: calc(100% - 116px);
+  margin-top: 8px;
+  font: 300 var(--th-2xl) / 1.08 var(--font-thought);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+  -webkit-hyphens: auto;
+  hyphens: auto;
+}
+.themahead__text {
+  max-width: min(32em, calc(100% - 116px));
+  margin-top: 10px;
+  color: var(--ink-2);
+  font: 400 var(--t-m) / 1.5 var(--font-ui);
+  text-wrap: pretty;
+}
+.themahead__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-top: 18px;
+}
+.themahead__compose {
+  margin-top: 16px;
+}
+.thematabs,
+.profil__tabs,
+.koepfe__tabs {
+  padding: 0;
+}
+
+/* Köpfe ohne „Folgen“ (aktivste Köpfe eines Themas): zwei Spalten statt drei */
+.kopf--plain {
+  grid-template-columns: 40px minmax(0, 1fr);
+}
+
+@supports not (color: oklch(50% 0.1 200)) {
+  .themahead__kind::before {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--ink-3);
+  }
+}
+
+@media (min-width: 700px) {
+  .themenfeld {
+    padding: 16px 0 40px;
+  }
+  .themenfeld .themabubbles {
+    gap: 18px;
+    max-width: 880px;
+    margin: 0 auto;
+  }
+  .themalist {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 48px;
+  }
+  /* in zwei Spalten trägt jede Zeile ihren Strich selbst */
+  .themarow,
+  .themarow + .themarow {
+    border-top: 0;
+    border-bottom: 1px solid var(--line);
+    align-content: start;
+  }
+  .themahead {
+    min-height: 168px;
+    padding-bottom: 28px;
+  }
+  .themahead__bubble {
+    width: 148px;
+    height: 148px;
+    right: 0;
+  }
+  .themahead__title {
+    max-width: calc(100% - 168px);
+    font-size: 44px;
+  }
+  .themahead__text {
+    max-width: min(32em, calc(100% - 168px));
+    font-size: var(--t-l);
+  }
+}
+@media (min-width: 1180px) {
+  .themalist {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

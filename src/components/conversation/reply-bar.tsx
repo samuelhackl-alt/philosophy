@@ -27,7 +27,7 @@ type ReplyBarProps = {
 };
 
 /** Sucht den neuen Beitrag im Dokument; er erscheint, sobald der Server die Seite neu geliefert hat. */
-function whenPresent(id: string, timeoutMs: number): Promise<HTMLElement | null> {
+export function whenPresent(id: string, timeoutMs: number): Promise<HTMLElement | null> {
   return new Promise((resolve) => {
     const started = Date.now();
     const look = () => {
@@ -191,6 +191,15 @@ export function ReplyBar({ postId, toName, viewer, toEssay = false }: ReplyBarPr
           autoComplete="off"
           enterKeyHint="enter"
         />
+        {remaining.show ? (
+          <span className={cx("replybar__count", "num", remaining.over && "replybar__count--over")} id={counterId}>
+            <span aria-hidden="true">{remaining.left}</span>
+            <span className="visually-hidden">{remaining.over ? `${-remaining.left} Zeichen zu viel` : `noch ${remaining.left} Zeichen`}</span>
+          </span>
+        ) : null}
+        <button type="submit" className="replybar__send" aria-label="Antwort senden" aria-busy={pending || undefined} aria-disabled={pending || undefined} title="Antwort senden (Strg oder ⌘ + Eingabe)">
+          <Icon name="pfeil" />
+        </button>
         <span className="replybar__alt">
           <Link className="replybar__way" href={`/neu?antwort=${encodeURIComponent(postId)}&art=audio`} aria-label="Mit Audio antworten" prefetch={false}>
             <Icon name="mic" />
@@ -206,15 +215,6 @@ export function ReplyBar({ postId, toName, viewer, toEssay = false }: ReplyBarPr
             <span>Replik schreiben</span>
           </button>
         </span>
-        {remaining.show ? (
-          <span className={cx("replybar__count", "num", remaining.over && "replybar__count--over")} id={counterId}>
-            <span aria-hidden="true">{remaining.left}</span>
-            <span className="visually-hidden">{remaining.over ? `${-remaining.left} Zeichen zu viel` : `noch ${remaining.left} Zeichen`}</span>
-          </span>
-        ) : null}
-        <button type="submit" className="replybar__send" aria-label="Antwort senden" aria-busy={pending || undefined} aria-disabled={pending || undefined} title="Antwort senden (Strg oder ⌘ + Eingabe)">
-          <Icon name="pfeil" />
-        </button>
       </form>
       <form id={essayFormId} action={essayAction} hidden>
         <input type="hidden" name="replyToId" value={postId} />

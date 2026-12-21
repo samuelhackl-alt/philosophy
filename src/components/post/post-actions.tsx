@@ -95,8 +95,9 @@ export function PostActions({ post, guest = false, layout = "row", className }: 
   }
 
   if (layout === "grid") {
+    // Hier hat die Blase eine feste Größe (44 px, aus dem Stylesheet): sie steht in einer Reihe mit drei Icons.
     const orbNumber = (
-      <span className="reso__orb glass glass--s" style={orb}>
+      <span className="reso__orb glass glass--s">
         <span className="num">{formatNumber(count)}</span>
       </span>
     );

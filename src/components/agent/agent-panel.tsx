@@ -12,7 +12,7 @@ import {
   regenerateAgentDraftAction,
   requestAgentDraftAction,
 } from "@/app/_actions/agents";
-import { revealPost } from "@/components/conversation/reply-bar";
+import { revealPost, whenPresent } from "@/components/conversation/reply-bar";
 import { KiBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cx } from "@/components/ui/cx";
@@ -175,7 +175,7 @@ export function AgentPanel({ postId, initialDraft, initialQuota, approverName }:
         setDraft(null);
         setStatus(`Freigegeben. Der KI-Beitrag steht im Gespräch – gekennzeichnet und mit deinem Namen: freigegeben von ${approverName}.`);
         router.refresh();
-        void waitFor(`beitrag-${result.postId}`).then((element) => (element ? revealPost(element) : undefined));
+        void whenPresent(`beitrag-${result.postId}`, 6000).then((element) => (element ? revealPost(element) : undefined));
       },
     );
   }
@@ -297,7 +297,7 @@ export function AgentPanel({ postId, initialDraft, initialQuota, approverName }:
               </p>
               {errorNote}
               <div className="ki__actions">
-                <Button variant="primary" size="s" icon="check" busy={busy === "approve"} onClick={() => approve(draft)}>
+                <Button variant="primary" size="s" busy={busy === "approve"} onClick={() => approve(draft)}>
                   Freigeben
                 </Button>
                 <Button size="s" busy={busy === "regenerate"} disabled={draft.regenerationsLeft <= 0} onClick={() => regenerate(draft)} aria-describedby={`${titleId}-left`}>
@@ -354,18 +354,4 @@ export function AgentPanel({ postId, initialDraft, initialQuota, approverName }:
       {live}
     </section>
   );
-}
-
-/** Wartet kurz, bis ein Element im Dokument steht (die Seite wird gerade neu geladen). */
-function waitFor(id: string, timeoutMs = 6000): Promise<HTMLElement | null> {
-  return new Promise((resolve) => {
-    const started = Date.now();
-    const look = () => {
-      const found = document.getElementById(id);
-      if (found) resolve(found);
-      else if (Date.now() - started > timeoutMs) resolve(null);
-      else window.setTimeout(look, 120);
-    };
-    look();
-  });
 }

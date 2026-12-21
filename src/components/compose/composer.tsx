@@ -1,0 +1,462 @@
+"use client";
+
+import { type FormEvent, type KeyboardEvent, type RefObject, useActionState, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from "react";
+
+import { suggestTopicsAction } from "@/app/_actions/compose";
+import { createThinkleAction } from "@/app/_actions/posts";
+import { TopicBubblePicker } from "@/components/bubbles/topic-bubble-picker";
+import { AudioRecorder } from "@/components/media/audio-recorder";
+import type { RecorderState } from "@/components/media/use-recorder";
+import { VideoRecorder } from "@/components/media/video-recorder";
+import { Avatar } from "@/components/ui/avatar";
+import { cx } from "@/components/ui/cx";
+import { Textarea } from "@/components/ui/field";
+import { Notice } from "@/components/ui/notice";
+import { SubmitButton } from "@/components/ui/submit-button";
+import { limits } from "@/config/site";
+import { initialThinkleFormState } from "@/lib/action-result";
+import { discardRecording } from "@/lib/media/upload";
+import type { TopicRef } from "@/server/posts/types";
+
+import { useDrafts } from "./drafts";
+import {
+  afterShareHref,
+  applySuggestion,
+  checkShare,
+  chooseByHand,
+  type ComposeMode,
+  counterAnnouncement,
+  countCaption,
+  countThought,
+  draftKey,
+  initialTopicChoice,
+  offeredIds,
+  type ReplyTarget,
+  type TopicChoice,
+  type TopicSuggestion,
+} from "./logic";
+import { ThoughtBubble } from "./thought-bubble";
+
+/** Von außen erreichbar (Blatt): Was ginge beim Schließen verloren – und alles verwerfen. */
+export type ComposerHandle = {
+  /** "recording": es gibt eine Aufnahme (läuft, lädt oder liegt bereit) · "text": nur Geschriebenes */
+  content(): "none" | "text" | "recording";
+  /** Leert alles und setzt die Rekorder zurück – eine schon hochgeladene Aufnahme wird damit entfernt. */
+  discard(): void;
+};
+
+export type SharedThinkle = { postId: string; href: string; isReply: boolean };
+
+export type ComposerProps = {
+  /** "sheet": im Blatt, feste Höhe · "page": auf der Seite /neu */
+  variant: "sheet" | "page";
+  /** gewählte Form; umgeschaltet wird außen mit <ModeSwitch> */
+  mode: ComposeMode;
+  /** alle Themen der Plattform */
+  topics: TopicRef[];
+  /** Vorschläge vom Server beim Öffnen (`matched` ist dann noch leer) */
+  suggestion: TopicSuggestion;
+  /** Beitrag, auf den geantwortet wird – dann ohne Themenwahl */
+  replyTo: ReplyTarget | null;
+  /** Die Adresse wollte antworten, aber den Beitrag gibt es nicht (mehr): ein Hinweis erklärt es. */
+  replyMissing?: boolean;
+  /** Thema aus der Adresse (`thema=`), als Kennung */
+  presetTopicId?: string | null;
+  handle?: RefObject<ComposerHandle | null>;
+  /** true, solange eine Aufnahme läuft: dann lässt sich die Form nicht wechseln */
+  onRecordingChange?: (recording: boolean) => void;
+  onShared: (shared: SharedThinkle) => void;
+  /** Beim Erscheinen gleich ins Textfeld (Blatt) */
+  autoFocus?: boolean;
+};
+
+const EMPTY: RecorderState = { mediaId: null, status: "idle", error: null, media: null };
+const DEFAULT_HUE = 215;
+const SUGGEST_DELAY_MS = 600;
+
+/** „⌘“ auf Apple-Geräten, sonst „Strg“ – erst im Browser bekannt. */
+function useShortcutKey(): string {
+  return useSyncExternalStore(
+    () => () => {},
+    () => (/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Strg"),
+    () => "⌘",
+  );
+}
+
+/**
+ * Der Composer: eine Thinkle als Text, Audio oder Video – auch als Antwort. Dieselbe Komponente
+ * steht im Blatt (von jeder Seite aus) und auf /neu.
+ *
+ * Text sitzt in einer Blase, die mit ihm wächst. Audio und Video kommen aus den Rekordern; sie
+ * brauchen einen Satz dazu („Worum geht es?“), der als Text des Beitrags erscheint. Geteilt wird
+ * über `createThinkleAction`; solange eine Aufnahme noch hochlädt, wartet „Teilen“ auf sie.
+ */
+export function Composer({ variant, mode, topics, suggestion, replyTo, replyMissing = false, presetTopicId = null, handle, onRecordingChange, onShared, autoFocus = false }: ComposerProps) {
+  const drafts = useDrafts();
+  const key = draftKey(replyTo?.id ?? null);
+  const [state, formAction, pending] = useActionState(createThinkleAction, initialThinkleFormState);
+
+  // Angefangenes aus diesem Besuch wieder aufnehmen (nur Text; Aufnahmen überdauern das Schließen nicht).
+  const [draft] = useState(() => drafts.read(key));
+  const [text, setText] = useState(draft?.text ?? "");
+  const [caption, setCaption] = useState(draft?.caption ?? "");
+  const [choice, setChoice] = useState<TopicChoice>(() => {
+    if (!draft?.topics) return initialTopicChoice(suggestion, presetTopicId);
+    return presetTopicId ? chooseByHand(draft.topics, [presetTopicId, ...draft.topics.selected]) : draft.topics;
+  });
+  const [pickedByHand, setPickedByHand] = useState(Boolean(draft?.topics));
+  const [showAllTopics, setShowAllTopics] = useState(false);
+
+  const [audio, setAudio] = useState<RecorderState>(EMPTY);
+  const [video, setVideo] = useState<RecorderState>(EMPTY);
+  const [waiting, setWaiting] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  const formRef = useRef<HTMLFormElement>(null);
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  const captionRef = useRef<HTMLTextAreaElement>(null);
+  const audioPane = useRef<HTMLElement>(null);
+  const videoPane = useRef<HTMLElement>(null);
+  const audioRecorder = useRef<{ reset(): void }>(null);
+  const videoRecorder = useRef<{ reset(): void }>(null);
+  const messageId = useId();
+  const topicsId = useId();
+  const shortcutKey = useShortcutKey();
+
+  const isReply = replyTo !== null;
+  const done = state.ok && Boolean(state.postId);
+  const current = mode === "audio" ? audio : mode === "video" ? video : EMPTY;
+  const recordingNow = audio.status === "recording" || video.status === "recording";
+  const thought = countThought(text);
+  const captionCount = countCaption(caption);
+
+  // Ein Rekorder bleibt (verborgen) bestehen, solange er eine Aufnahme hält – wer kurz zu einer
+  // anderen Form wechselt, verliert sie nicht. Ohne Aufnahme wird er abgebaut: Mikrofon und
+  // Kamera gehen dann aus.
+  const audioMounted = !done && (mode === "audio" || audio.status !== "idle");
+  const videoMounted = !done && (mode === "video" || video.status !== "idle");
+
+  /* ── nach außen melden ── */
+
+  useEffect(() => {
+    onRecordingChange?.(recordingNow);
+    return () => {
+      if (recordingNow) onRecordingChange?.(false);
+    };
+  }, [recordingNow, onRecordingChange]);
+
+  useImperativeHandle(
+    handle,
+    () => ({
+      content: () => {
+        if (audio.status !== "idle" || video.status !== "idle") return "recording";
+        return text.trim() !== "" || caption.trim() !== "" ? "text" : "none";
+      },
+      discard: () => {
+        audioRecorder.current?.reset();
+        videoRecorder.current?.reset();
+        setText("");
+        setCaption("");
+        setChoice(initialTopicChoice(suggestion, presetTopicId));
+        setPickedByHand(false);
+        setWaiting(false);
+        setLocalError(null);
+        drafts.clear(key);
+      },
+    }),
+    [audio.status, video.status, text, caption, suggestion, presetTopicId, drafts, key],
+  );
+
+  // Angefangenes merken – bis es geteilt ist.
+  useEffect(() => {
+    if (done) return;
+    drafts.write(key, { text, caption, topics: pickedByHand ? choice : null });
+  }, [drafts, key, text, caption, choice, pickedByHand, done]);
+
+  // Wer die Seite neu lädt oder schließt, während etwas Ungeteiltes da ist, wird gefragt.
+  const unsent = !done && (text.trim() !== "" || caption.trim() !== "" || audio.status !== "idle" || video.status !== "idle");
+  useEffect(() => {
+    if (!unsent) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsent]);
+
+  /* ── Themen: Vorschläge folgen dem Text, die eigene Wahl bleibt ── */
+
+  const probe = (mode === "text" ? text : caption).trim();
+  const asked = useRef("");
+  const suggestRun = useRef(0);
+  useEffect(() => {
+    if (isReply || probe === asked.current) return;
+    const timer = window.setTimeout(() => {
+      asked.current = probe;
+      const run = ++suggestRun.current;
+      suggestTopicsAction(probe)
+        .then((result) => {
+          if (result && run === suggestRun.current) setChoice((previous) => applySuggestion(previous, result));
+        })
+        .catch(() => {
+          /* ohne Netz bleiben die bisherigen Vorschläge stehen */
+        });
+    }, SUGGEST_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [probe, isReply]);
+
+  const byId = useMemo(() => new Map(topics.map((topic) => [topic.id, topic])), [topics]);
+  const offered = useMemo(() => {
+    if (showAllTopics) return topics;
+    return offeredIds(
+      choice,
+      topics.map((topic) => topic.id),
+    ).flatMap((id) => byId.get(id) ?? []);
+  }, [showAllTopics, topics, choice, byId]);
+  const firstTopic = choice.selected.map((id) => byId.get(id)).find(Boolean);
+  const hue = firstTopic?.hue ?? DEFAULT_HUE;
+
+  /* ── Formen wechseln ── */
+
+  // Was in einer verborgenen Form noch spielt, verstummt.
+  useEffect(() => {
+    for (const [pane, active] of [
+      [audioPane.current, mode === "audio"],
+      [videoPane.current, mode === "video"],
+    ] as const) {
+      if (!pane || active) continue;
+      pane.querySelectorAll<HTMLMediaElement>("audio, video").forEach((element) => element.pause());
+    }
+  }, [mode]);
+
+  useEffect(() => {
+    if (autoFocus && mode === "text") textRef.current?.focus({ preventScroll: true });
+    // nur beim Erscheinen – beim Wechsel der Form bleibt der Fokus auf dem Umschalter
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* ── Teilen ── */
+
+  function onRecorderChange(kind: "audio" | "video", next: RecorderState) {
+    if (kind === "audio") setAudio(next);
+    else setVideo(next);
+    // Wartet „Teilen“ auf diese Aufnahme und sie kommt nicht (verworfen, neu begonnen, gescheitert), endet das Warten.
+    if (waiting && (next.status === "idle" || next.status === "recording" || next.status === "failed")) {
+      setWaiting(false);
+      if (next.status === "failed") setLocalError("Die Aufnahme ist nicht auf dem Server angekommen. Versuch es erneut oder nimm sie neu auf.");
+    }
+  }
+
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    if (pending) {
+      event.preventDefault();
+      return;
+    }
+    const check = checkShare({ mode, text, caption, recording: current.status });
+    if (check.ok) {
+      setLocalError(null);
+      setWaiting(false);
+      return;
+    }
+    event.preventDefault();
+    if (check.wait) {
+      setLocalError(null);
+      setWaiting(true);
+      return;
+    }
+    setWaiting(false);
+    setLocalError(check.message);
+    if (check.focus === "text") textRef.current?.focus();
+    if (check.focus === "caption") captionRef.current?.focus();
+  }
+
+  // Die Aufnahme ist da: jetzt teilen, worauf „Teilen“ gewartet hat.
+  useEffect(() => {
+    if (waiting && current.status === "ready" && !pending) formRef.current?.requestSubmit();
+  }, [waiting, current.status, pending]);
+
+  function onShortcut(event: KeyboardEvent<HTMLTextAreaElement>) {
+    // Cmd/Strg + Eingabe teilt; die Eingabetaste allein macht im Gedanken eine neue Zeile.
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      event.currentTarget.form?.requestSubmit();
+    }
+  }
+
+  function onCaptionKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    // Die Beschreibung ist eine Zeile: die Eingabetaste teilt, wie in einem einzeiligen Feld.
+    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      event.currentTarget.form?.requestSubmit();
+    }
+  }
+
+  // Nach dem Teilen: die andere, ungeteilte Aufnahme entfernen und nach außen melden. Der
+  // Rekorder der geteilten Aufnahme wird nur abgebaut – zurücksetzen würde sie löschen.
+  const reported = useRef(false);
+  useEffect(() => {
+    if (!done || !state.postId || reported.current) return;
+    reported.current = true;
+    if (mode !== "audio" && audio.mediaId) discardRecording(audio.mediaId);
+    if (mode !== "video" && video.mediaId) discardRecording(video.mediaId);
+    drafts.clear(key);
+    onShared({ postId: state.postId, href: afterShareHref(state.postId, replyTo), isReply });
+  }, [done, state.postId, mode, audio.mediaId, video.mediaId, drafts, key, onShared, replyTo, isReply]);
+
+  if (done) {
+    return (
+      <div className={cx("composer", `composer--${variant}`, "composer--done")}>
+        <p className="composer__sent" role="status">
+          {isReply ? "Deine Antwort ist geteilt." : "Deine Thinkle ist geteilt."}
+        </p>
+      </div>
+    );
+  }
+
+  const serverError = !state.ok && state.message ? state.message : null;
+  const error = localError ?? serverError;
+  const mediaWord = mode === "video" ? "das Video" : "die Aufnahme";
+  // Ohne Inhalt ist „Teilen“ matt; fehlt nur noch etwas (Beschreibung, Upload), erklärt ein Tipp darauf, was.
+  const nothingYet = mode === "text" ? thought.empty : current.status === "idle";
+  const showCaption = mode !== "text" && current.status !== "idle" && current.status !== "recording";
+  const SectionHeading = variant === "sheet" ? "h3" : "h2";
+  const liveCount = counterAnnouncement(mode === "text" ? thought : showCaption ? captionCount : { left: 1, show: false, over: false });
+
+  return (
+    <form ref={formRef} className={cx("composer", `composer--${variant}`)} action={formAction} onSubmit={onSubmit} aria-label={isReply ? replyTo.label : "Thinkle erstellen"} noValidate>
+      <input type="hidden" name="kind" value={mode} />
+      {isReply ? <input type="hidden" name="replyToId" value={replyTo.id} /> : null}
+      {mode !== "text" && current.mediaId ? <input type="hidden" name="mediaId" value={current.mediaId} /> : null}
+
+      <div className="mode composer__body" data-compose-scroll>
+        {isReply ? (
+          <div className="re">
+            <Avatar name={replyTo.author.displayName} userId={replyTo.author.id} avatarVersion={replyTo.author.avatarVersion} size={28} />
+            <p className="re__text">
+              <span className="re__label">{replyTo.label}</span>
+              {replyTo.excerpt ? <span className="re__quote">{replyTo.excerpt}</span> : null}
+            </p>
+          </div>
+        ) : null}
+        {replyMissing ? (
+          <Notice className="composer__note">Der Beitrag, auf den du antworten wolltest, ist nicht mehr verfügbar. Was du hier teilst, steht als eigene Thinkle im Denkraum.</Notice>
+        ) : null}
+
+        <section className="composer__pane" hidden={mode !== "text"} aria-label="Text">
+          <ThoughtBubble
+            value={text}
+            onChange={(value) => {
+              setText(value);
+              if (localError) setLocalError(null);
+            }}
+            onKeyDown={onShortcut}
+            count={thought}
+            hue={hue}
+            active={mode === "text"}
+            constrained={variant === "sheet"}
+            label={isReply ? "Deine Antwort" : "Dein Gedanke"}
+            placeholder={isReply ? "Was antwortest du?" : "Was geht dir durch den Kopf?"}
+            inputRef={textRef}
+            errorId={error && mode === "text" ? messageId : undefined}
+          />
+        </section>
+
+        {audioMounted ? (
+          <section className="composer__pane" hidden={mode !== "audio"} aria-label="Audio" ref={audioPane}>
+            <AudioRecorder ref={audioRecorder} onChange={(next) => onRecorderChange("audio", next)} hue={hue} />
+          </section>
+        ) : null}
+        {videoMounted ? (
+          <section className="composer__pane" hidden={mode !== "video"} aria-label="Video" ref={videoPane}>
+            <VideoRecorder ref={videoRecorder} onChange={(next) => onRecorderChange("video", next)} hue={hue} />
+          </section>
+        ) : null}
+
+        {showCaption ? (
+          <div className="composer__caption">
+            <Textarea
+              ref={captionRef}
+              name="body"
+              label="Worum geht es?"
+              rows={2}
+              value={caption}
+              onChange={(event) => {
+                setCaption(event.target.value);
+                if (localError) setLocalError(null);
+              }}
+              onKeyDown={onCaptionKey}
+              placeholder="Ein Satz genügt."
+              help={
+                captionCount.show ? (
+                  <span className={cx("composer__left", captionCount.over && "is-over")}>
+                    <span className="num">{captionCount.used}</span>/{limits.captionChars} Zeichen
+                  </span>
+                ) : (
+                  `Der Satz steht als Text bei ${mode === "video" ? "deinem Video" : "deiner Aufnahme"} – für alle, die gerade nicht ${mode === "video" ? "zusehen" : "zuhören"} können.`
+                )
+              }
+              aria-describedby={error ? messageId : undefined}
+              aria-invalid={captionCount.over || undefined}
+              aria-required="true"
+              autoComplete="off"
+              enterKeyHint="send"
+              className="composer__captionfield"
+            />
+          </div>
+        ) : null}
+
+        {/* Bei Audio und Video erst, wenn es eine Aufnahme gibt: vorher gehört die Fläche dem Rekorder. */}
+        {isReply || (mode !== "text" && !showCaption) ? null : (
+          <div className={cx("pick", showAllTopics && "pick--all")}>
+            <div className="pick__head">
+              <SectionHeading className="sectionlabel" id={topicsId}>
+                Themen <span className="pick__hint">· bis zu {limits.topicsPerPost}</span>
+              </SectionHeading>
+              {topics.length > offered.length || showAllTopics ? (
+                <button type="button" className="pick__more" aria-expanded={showAllTopics} onClick={() => setShowAllTopics((all) => !all)}>
+                  {showAllTopics ? "Nur Vorschläge" : `Alle ${topics.length} Themen`}
+                </button>
+              ) : null}
+            </div>
+            <TopicBubblePicker
+              topics={offered}
+              value={choice.selected}
+              onChange={(ids) => {
+                setChoice((previous) => chooseByHand(previous, ids));
+                setPickedByHand(true);
+              }}
+              max={limits.topicsPerPost}
+              size="s"
+              label={`Themen wählen, höchstens ${limits.topicsPerPost}`}
+              className="pick__bubbles"
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="composer__dock">
+        <div className="composer__msg" id={messageId}>
+          {error ? (
+            <Notice tone="error">{error}</Notice>
+          ) : waiting ? (
+            <Notice>
+              {current.status === "uploading" ? `Noch wird ${mediaWord} hochgeladen.` : `Noch wird ${mediaWord} vorbereitet.`} {isReply ? "Deine Antwort" : "Deine Thinkle"} wird geteilt, sobald {mode === "video" ? "es" : "sie"} bereit
+              ist – du musst nichts weiter tun.
+            </Notice>
+          ) : null}
+        </div>
+        <p className="visually-hidden" role="status">
+          {liveCount}
+        </p>
+
+        <footer className="sheet__foot composer__foot">
+          <p className="sheet__hint" aria-hidden="true">
+            <kbd>{shortcutKey}</kbd>
+            <kbd>Enter</kbd> teilt
+          </p>
+          <SubmitButton busy={waiting} className="composer__share" {...(nothingYet && !waiting && !pending ? { "aria-disabled": true } : {})}>
+            {isReply ? "Antwort teilen" : "Teilen"}
+          </SubmitButton>
+        </footer>
+      </div>
+    </form>
+  );
+}

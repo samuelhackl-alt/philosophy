@@ -407,3 +407,251 @@
     font-size: 54px;
   }
 }
+
+/* ---------- Der Composer als Baustein (src/components/compose) ----------
+   .composer ist das Formular: oben der rollende Teil (.mode.composer__body) mit der gewählten
+   Form (.composer__pane) und den Themen (.pick), unten angedockt Meldung und „Teilen“
+   (.composer__dock). --sheet: im Blatt, feste Höhe · --page: auf /neu, im Fluss der Seite. */
+.seg--modes {
+  --n: 3;
+}
+.seg--modes .seg__opt {
+  min-height: 30px;
+  cursor: pointer;
+}
+.seg--modes .seg__opt[aria-disabled="true"] {
+  opacity: 0.42;
+  cursor: default;
+}
+.seg--modes .seg__opt:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* Die Tippfläche des Umschalters reicht über seine 36 px hinaus. */
+.seg--modes .seg__opt::after {
+  content: "";
+  position: absolute;
+  inset: -7px 0;
+}
+.composer {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.composer__pane {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+.composer__pane[hidden] {
+  display: none;
+}
+.composer__dock {
+  flex: none;
+}
+.composer__msg {
+  padding: 0 var(--sheet-pad, var(--gutter));
+}
+.composer__msg:empty {
+  display: none;
+}
+.composer__msg .notice {
+  margin: 10px 0 0;
+}
+.composer__note {
+  flex: none;
+  margin: 4px var(--sheet-pad, var(--gutter)) 0;
+}
+.composer__share {
+  min-width: 132px;
+}
+.composer--loading .blow {
+  justify-content: center;
+}
+.composer--failed {
+  align-items: flex-start;
+  gap: 14px;
+  padding: 12px var(--sheet-pad, var(--gutter)) 24px;
+}
+.composer--done {
+  align-items: center;
+  justify-content: center;
+  min-height: 200px;
+  padding: 24px var(--sheet-pad, var(--gutter));
+}
+.composer__sent {
+  color: var(--ink-2);
+  font: italic 400 18px/1.3 var(--font-thought);
+  text-align: center;
+}
+
+/* Die Blase um den Gedanken */
+.blow__bubble.is-unmeasured {
+  transition: none;
+}
+.blow__dial .dial__value.is-over {
+  stroke: var(--danger);
+}
+.blow__count {
+  min-height: 13px;
+  margin: 0;
+}
+
+/* Antwort: wem und worauf */
+.re {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 2px var(--sheet-pad, var(--gutter)) 0;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.re .avatar {
+  flex: none;
+  margin-top: 1px;
+}
+.re__text {
+  min-width: 0;
+  margin: 0;
+  display: grid;
+  gap: 3px;
+}
+.re__label {
+  color: var(--ink-2);
+  font: 500 13px/1.3 var(--font-ui);
+}
+.re__quote {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--ink);
+  font: 400 16px/1.36 var(--font-thought);
+  overflow-wrap: anywhere;
+}
+
+/* „Worum geht es?“ – der Satz zur Aufnahme */
+.composer__caption {
+  flex: none;
+  width: 100%;
+  max-width: calc(420px + 2 * var(--sheet-pad, var(--gutter)));
+  margin: 0 auto;
+  padding: 4px var(--sheet-pad, var(--gutter)) 0;
+}
+.composer__captionfield {
+  min-height: 72px;
+  resize: none;
+}
+.composer__left.is-over {
+  color: var(--danger);
+}
+
+/* Themen: am iPhone eine Reihe zum Wischen, aufgeklappt („Alle Themen“) und ab 700 px umbrochen */
+.pick__more {
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  text-decoration-color: var(--line-2);
+}
+.pick__more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.pick .themabubbles {
+  justify-content: flex-start;
+}
+.pick .themapick__count {
+  margin-top: 8px;
+}
+@media (max-width: 699.98px) {
+  .pick:not(.pick--all) .themabubbles {
+    flex-wrap: nowrap;
+    align-items: center;
+    margin: 0 calc(-1 * var(--sheet-pad, var(--gutter)));
+    padding: 8px var(--sheet-pad, var(--gutter));
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    scroll-padding-inline: var(--sheet-pad, var(--gutter));
+  }
+  .pick:not(.pick--all) .themabubbles::-webkit-scrollbar {
+    display: none;
+  }
+  .pick:not(.pick--all) .themabubble {
+    flex: none;
+  }
+}
+
+/* ---------- Der Composer als Seite (/neu) ---------- */
+.composepage {
+  --kb: 0px;
+  display: flex;
+  flex-direction: column;
+}
+.composepage__modes {
+  display: flex;
+  justify-content: center;
+  padding: 6px var(--gutter) 10px;
+}
+.composer--page {
+  --sheet-pad: var(--gutter);
+  flex: none;
+  /* Platz für die angedockte Leiste mit „Teilen“ */
+  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+.composer--page .mode {
+  flex: none;
+  overflow: visible;
+}
+.composer--page .blow {
+  min-height: clamp(280px, 44dvh, 400px);
+}
+.composer--page .rec__stage {
+  flex: none;
+}
+.composer--page .composer__dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: var(--kb);
+  z-index: var(--z-tabbar);
+  padding: 0 max(0px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(0px, env(safe-area-inset-left, 0px));
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+.composer--page .composer__msg .notice {
+  margin: 10px 0 0;
+}
+.composer--page .composer__foot {
+  padding: 10px var(--gutter);
+}
+
+@media (min-width: 700px) {
+  .composepage {
+    max-width: 620px;
+    margin: 0 auto;
+    width: 100%;
+  }
+  .composepage__modes {
+    padding: 14px var(--gutter) 6px;
+  }
+  .composer--page {
+    padding-bottom: 0;
+  }
+  .composer--page .composer__dock {
+    position: static;
+    padding: 0;
+    border-top: 0;
+    background: none;
+  }
+  .composer--page .composer__foot {
+    padding: 22px var(--gutter) 28px;
+  }
+  .composer--page .pick {
+    padding-top: 22px;
+  }
+}

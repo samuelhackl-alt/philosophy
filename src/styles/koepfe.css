@@ -2,3 +2,183 @@
    Köpfe: Übersicht (/koepfe) und Profil (/koepfe/<benutzername>)
    Nur Tokens aus tokens.css benutzen; heller und dunkler Modus gleichwertig.
    ========================================================================== */
+
+/* ---------- Übersicht ---------- */
+.koepfe__suggest {
+  margin-bottom: 20px;
+  padding: 16px 0 6px;
+  border-top: 1px solid var(--line);
+}
+.koepfe__suggest > .sectionlabel {
+  display: block;
+  margin-bottom: 6px;
+}
+.koepfe__hint {
+  padding: 12px 0 4px;
+  color: var(--ink-3);
+  font: 400 var(--t-s) / 1.4 var(--font-ui);
+}
+.koepfe__hint--end {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.koepfe__list .kopf,
+.koepfe__suggest .kopf {
+  min-height: 68px;
+  padding: 4px 0;
+}
+.koepfe__invite {
+  margin-top: 24px;
+  border-top: 1px solid var(--line);
+}
+
+/* ---------- Profil ---------- */
+.profil {
+  padding: 4px 0 20px;
+}
+.profil__top {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.profil__avatar {
+  --as: 84px;
+}
+.profil__id {
+  min-width: 0;
+}
+.profil__name {
+  font: 300 var(--th-xl) / 1.1 var(--font-thought);
+  letter-spacing: -0.018em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.profil__handle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 6px;
+  color: var(--ink-2);
+  font: 400 var(--t-m) / 1.3 var(--font-ui);
+}
+.profil__handle > span:first-child {
+  overflow-wrap: anywhere;
+}
+.profil__tagline {
+  max-width: 30em;
+  margin-top: 18px;
+  font: 400 var(--th-m) / 1.38 var(--font-thought);
+  color: var(--ink);
+  text-wrap: pretty;
+}
+.profil__bio {
+  max-width: 36em;
+  margin-top: 10px;
+  color: var(--ink-2);
+  font: 400 var(--t-m) / 1.55 var(--font-ui);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.profil__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 20px;
+  margin-top: 12px;
+  color: var(--ink-2);
+  font: 400 var(--t-s) / 1.3 var(--font-ui);
+}
+.profil__meta li {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  min-width: 0;
+}
+.profil__meta .ico {
+  flex: none;
+  color: var(--ink-3);
+}
+.profil__meta .link {
+  /* Tippfläche 44 px, ohne die Zeile höher zu machen */
+  display: inline-block;
+  padding: 13px 0;
+  margin: -13px 0;
+  overflow-wrap: anywhere;
+}
+
+/* Zahlen und „Folgen“ in einer Zeile; wird es eng, rutscht der Knopf darunter */
+.profil__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.profil__stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+}
+.profil__stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: var(--tap);
+  color: var(--ink-2);
+  font: 400 var(--t-m) / 1 var(--font-ui);
+  white-space: nowrap;
+}
+.profil__stat .num {
+  color: var(--ink);
+  font-weight: 600;
+}
+a.profil__stat:hover {
+  color: var(--ink);
+}
+.profil__action {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+.profil__back {
+  color: var(--ink-3);
+  font: 400 var(--t-s) / 1 var(--font-ui);
+  white-space: nowrap;
+}
+.profil__themen {
+  margin-top: 18px;
+}
+.profil__themen > .sectionlabel {
+  display: block;
+  margin-bottom: 12px;
+}
+.profil__guest {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font: 400 var(--t-m) / 1.5 var(--font-ui);
+}
+
+@media (min-width: 700px) {
+  .profil__top {
+    gap: 22px;
+  }
+  .profil__avatar {
+    --as: 104px;
+  }
+  .profil__name {
+    font-size: var(--th-2xl);
+  }
+}
+/* Ab hier stehen die Themen in der Seitenspalte */
+@media (min-width: 1180px) {
+  .profil__themen {
+    display: none;
+  }
+}

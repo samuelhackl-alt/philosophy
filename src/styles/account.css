@@ -80,13 +80,15 @@
   padding-left: 36px;
 }
 .userfield__status {
-  min-height: 1.45em;
   color: var(--ink-2);
   font: 500 var(--t-s) / 1.45 var(--font-ui);
 }
 /* Signalgrün, für kleinen Text zur Schriftfarbe hin gemischt (Kontrast in beiden Modi) */
 .userfield__status--free {
   color: color-mix(in oklab, var(--live) 62%, var(--ink));
+}
+.userfield__status:empty {
+  display: none;
 }
 .userfield__status--taken {
   color: var(--danger);

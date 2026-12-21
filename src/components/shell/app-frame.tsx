@@ -2,10 +2,12 @@ import "server-only";
 
 import type { ReactNode } from "react";
 
+import { ComposeProvider } from "@/components/compose/compose-provider";
 import { Avatar } from "@/components/ui/avatar";
 import { IconLink, LinkButton } from "@/components/ui/button";
 import { Icon, type IconName } from "@/components/ui/icon";
 import type { Viewer } from "@/server/auth/viewer";
+import { listTopicRefs, suggestTopicIds } from "@/server/topics";
 
 import { AccountMenu, GuestMenu } from "./account-menu";
 import { Brand, claim } from "./brand";
@@ -183,10 +185,15 @@ function SiteFooter() {
 /**
  * Der Rahmen der App um jede Seite: Navigation (links am Mac, oben und unten am iPhone),
  * <main id="main"> und die Fußzeile. Die Seite selbst kommt als <Page> hinein (page.tsx).
+ * <ComposeProvider> hält den Composer bereit: Links auf /neu öffnen ihn bei Mitgliedern als Blatt.
  */
 export function AppFrame({ viewer, children }: { viewer: Viewer | null; children: ReactNode }) {
   return (
-    <>
+    <ComposeProvider
+      viewer={viewer ? { id: viewer.id, displayName: viewer.displayName, avatarVersion: viewer.avatarVersion } : null}
+      topics={viewer ? listTopicRefs() : []}
+      ownTopicIds={viewer ? suggestTopicIds(viewer.id, "", 6) : []}
+    >
       <div className="shell">
         <Rail viewer={viewer} />
         <div className="frame">
@@ -198,6 +205,6 @@ export function AppFrame({ viewer, children }: { viewer: Viewer | null; children
         </div>
       </div>
       <TabBar viewer={viewer} />
-    </>
+    </ComposeProvider>
   );
 }

@@ -30,17 +30,50 @@ type ReportDialogProps = {
 
 /**
  * Der Dialog „Melden“: Grund wählen, bei Bedarf erläutern, absenden. Die Bestätigung erscheint
- * im selben Fenster. Der Inhalt lebt nur, solange der Dialog offen ist – beim nächsten Öffnen
- * ist das Formular wieder leer.
+ * im selben Fenster. Nach dem Schließen beginnt das Formular wieder leer: der Inhalt wird beim
+ * Schließen ausgetauscht (nicht beim Öffnen – das Fenster soll nie schon geöffnet entstehen).
  */
-export function ReportDialog({ open, onClose, targetType, targetId, subject }: ReportDialogProps) {
+export function ReportDialog(props: ReportDialogProps) {
+  const [round, setRound] = useState(0);
+  const [seenOpen, setSeenOpen] = useState(props.open);
+  if (seenOpen !== props.open) {
+    setSeenOpen(props.open);
+    if (!props.open) setRound((value) => value + 1);
+  }
+  return <ReportSheet key={round} {...props} />;
+}
+
+function ReportSheet({ open, onClose, targetType, targetId, subject }: ReportDialogProps) {
+  const [state, formAction, pending] = useActionState(reportAction, INITIAL);
+  const [reason, setReason] = useState("");
+  const [details, setDetails] = useState("");
+  const [reasonMissing, setReasonMissing] = useState<string | null>(null);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
   const formId = useId();
-  // Das Formular meldet seinen Stand nach oben, weil die Knöpfe im Fuß des Blatts stehen.
-  const [status, setStatus] = useState<{ pending: boolean; done: boolean }>({ pending: false, done: false });
-  const [seenOpen, setSeenOpen] = useState(open);
-  if (seenOpen !== open) {
-    setSeenOpen(open);
-    if (open) setStatus({ pending: false, done: false });
+  const groupId = useId();
+  const detailsId = useId();
+
+  const needsDetails = reason === "sonstiges";
+  const used = countChars(details);
+  const reasonError = reasonMissing ?? state.errors?.reason ?? null;
+  const what = targetType === "user" ? "das Profil" : "der Beitrag";
+
+  function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    if (pending) {
+      event.preventDefault();
+      return;
+    }
+    if (!reason) {
+      event.preventDefault();
+      setReasonMissing("Wähle einen Grund für die Meldung.");
+      document.getElementById(`${groupId}-0`)?.focus();
+      return;
+    }
+    if (needsDetails && details.trim() === "") {
+      event.preventDefault();
+      setDetailsError("Beschreib kurz, worum es geht – bei „Etwas anderes“ braucht die Moderation deine Erläuterung.");
+      document.getElementById(detailsId)?.focus();
+    }
   }
 
   return (
@@ -51,126 +84,86 @@ export function ReportDialog({ open, onClose, targetType, targetId, subject }: R
       size="s"
       className="report"
       footer={
-        status.done ? (
-          <Button variant="primary" onClick={onClose}>
-            Schließen
+        state.ok ? (
+          // bekommt den Fokus, sobald die Bestätigung erscheint
+          <Button variant="primary" onClick={onClose} autoFocus>
+            Fertig
           </Button>
         ) : (
           <>
             <Button variant="quiet" onClick={onClose}>
               Abbrechen
             </Button>
-            <Button type="submit" form={formId} variant="primary" busy={status.pending}>
+            <Button type="submit" form={formId} variant="primary" busy={pending}>
               Meldung absenden
             </Button>
           </>
         )
       }
     >
-      <ReportForm formId={formId} targetType={targetType} targetId={targetId} subject={subject} onStatus={setStatus} />
-    </Sheet>
-  );
-}
-
-type ReportFormProps = Pick<ReportDialogProps, "targetType" | "targetId" | "subject"> & {
-  formId: string;
-  onStatus: (status: { pending: boolean; done: boolean }) => void;
-};
-
-function ReportForm({ formId, targetType, targetId, subject, onStatus }: ReportFormProps) {
-  const [state, formAction, pending] = useActionState(reportAction, INITIAL);
-  const [reason, setReason] = useState("");
-  const [details, setDetails] = useState("");
-  const [localError, setLocalError] = useState<string | null>(null);
-  const groupId = useId();
-
-  // Stand an den Dialog melden (Knöpfe im Fuß).
-  const [reported, setReported] = useState({ pending: false, done: false });
-  if (reported.pending !== pending || reported.done !== state.ok) {
-    const next = { pending, done: state.ok };
-    setReported(next);
-    onStatus(next);
-  }
-
-  if (state.ok) {
-    return (
-      <div className="report__done" tabIndex={-1}>
-        <Notice tone="success">{state.message}</Notice>
-        <p className="sheet__text">
-          Ein Mensch aus der Moderation sieht sich die Meldung an. Bis dahin bleibt {targetType === "user" ? "das Profil" : "der Beitrag"} sichtbar – eine Meldung allein blendet nichts aus.
-        </p>
-      </div>
-    );
-  }
-
-  const needsDetails = reason === "sonstiges";
-  const used = countChars(details);
-  const reasonError = localError ?? state.errors?.reason ?? null;
-
-  function onSubmit(event: React.FormEvent<HTMLFormElement>) {
-    if (pending) {
-      event.preventDefault();
-      return;
-    }
-    if (!reason) {
-      event.preventDefault();
-      setLocalError("Wähle einen Grund für die Meldung.");
-      document.getElementById(`${groupId}-0`)?.focus();
-    }
-  }
-
-  return (
-    <form id={formId} className="form report__form" action={formAction} onSubmit={onSubmit} noValidate={false}>
-      <input type="hidden" name="targetType" value={targetType} />
-      <input type="hidden" name="targetId" value={targetId} />
-      <p className="sheet__text">
-        {subject ? <b className="report__subject">{subject}. </b> : null}
-        Sag der Moderation, was nicht stimmt. Die gemeldete Person erfährt nicht, von wem die Meldung kommt.
-      </p>
-      <FormMessage state={state} />
-      <fieldset className="report__reasons" aria-describedby={reasonError ? `${groupId}-error` : undefined}>
-        <legend className="field__label">Grund</legend>
-        {REPORT_REASONS.map((value, index) => (
-          <Checkbox
-            key={value}
-            type="radio"
-            id={`${groupId}-${index}`}
-            name="reason"
-            value={value}
-            label={reportReasonLabels[value]}
-            checked={reason === value}
-            onChange={() => {
-              setReason(value);
-              setLocalError(null);
-            }}
-            required
-          />
-        ))}
-        {reasonError ? (
-          <p className="field__error" id={`${groupId}-error`} role="alert">
-            <Icon name="warnung" />
-            <span>{reasonError}</span>
+      {state.ok ? (
+        <div className="report__done">
+          <Notice tone="success">{state.message}</Notice>
+          <p className="sheet__text">Ein Mensch aus der Moderation sieht sich die Meldung an. Bis dahin bleibt {what} sichtbar – eine Meldung allein blendet nichts aus.</p>
+        </div>
+      ) : (
+        <form id={formId} className="form report__form" action={formAction} onSubmit={onSubmit} noValidate>
+          <input type="hidden" name="targetType" value={targetType} />
+          <input type="hidden" name="targetId" value={targetId} />
+          <p className="sheet__text">
+            {subject ? <b className="report__subject">{subject}. </b> : null}
+            Sag der Moderation, was nicht stimmt. Die gemeldete Person erfährt nicht, von wem die Meldung kommt.
           </p>
-        ) : null}
-      </fieldset>
-      <Textarea
-        label="Erläuterung"
-        name="details"
-        rows={3}
-        value={details}
-        onChange={(event) => setDetails(event.target.value)}
-        maxLength={limits.reportDetailsChars}
-        optional={!needsDetails}
-        required={needsDetails}
-        error={state.errors?.details ?? null}
-        help={
-          <>
-            {needsDetails ? "Beschreib in ein, zwei Sätzen, worum es geht." : "Hilft der Moderation, den Fall schneller einzuordnen."}
-            {used > limits.reportDetailsChars - 200 ? <span className="num"> Noch {limits.reportDetailsChars - used} Zeichen.</span> : null}
-          </>
-        }
-      />
-    </form>
+          <FormMessage state={state} />
+          <fieldset className="report__reasons" aria-describedby={reasonError ? `${groupId}-error` : undefined}>
+            <legend className="field__label">Grund</legend>
+            {REPORT_REASONS.map((value, index) => (
+              <Checkbox
+                key={value}
+                type="radio"
+                id={`${groupId}-${index}`}
+                name="reason"
+                value={value}
+                label={reportReasonLabels[value]}
+                checked={reason === value}
+                onChange={() => {
+                  setReason(value);
+                  setReasonMissing(null);
+                  setDetailsError(null);
+                }}
+              />
+            ))}
+            {reasonError ? (
+              <p className="field__error" id={`${groupId}-error`} role="alert">
+                <Icon name="warnung" />
+                <span>{reasonError}</span>
+              </p>
+            ) : null}
+          </fieldset>
+          <Textarea
+            id={detailsId}
+            label="Erläuterung"
+            name="details"
+            rows={3}
+            value={details}
+            onChange={(event) => {
+              setDetails(event.target.value);
+              setDetailsError(null);
+            }}
+            maxLength={limits.reportDetailsChars}
+            optional={!needsDetails}
+            aria-required={needsDetails || undefined}
+            error={detailsError ?? state.errors?.details ?? null}
+            help={
+              <>
+                {needsDetails ? "Beschreib in ein, zwei Sätzen, worum es geht." : "Hilft der Moderation, den Fall schneller einzuordnen."}
+                {used > limits.reportDetailsChars - 200 ? <span className="num"> Noch {limits.reportDetailsChars - used} Zeichen.</span> : null}
+              </>
+            }
+          />
+        </form>
+      )}
+    </Sheet>
   );
 }
 

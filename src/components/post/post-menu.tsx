@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useActionState, useState, useTransition } from "react";
+import { useActionState, useRef, useState, useTransition } from "react";
 
 import { startEssayAction } from "@/app/_actions/essays";
 import { deletePostAction } from "@/app/_actions/posts";
@@ -45,6 +45,25 @@ export function PostMenu({ post, guest = false, className }: PostMenuProps) {
 
   const noun = postNoun(post);
   const own = post.viewer.isAuthor;
+
+  // Der Auslöser eines Dialogs ist ein Eintrag des (dann geschlossenen) Menüs. Nach dem
+  // Schließen geht der Fokus deshalb zurück zum Knopf „Mehr“.
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  function refocusMenu() {
+    window.requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && active instanceof HTMLElement && active.offsetParent !== null) return;
+      anchorRef.current?.previousElementSibling?.querySelector("summary")?.focus();
+    });
+  }
+  function closeDelete() {
+    setDeleteOpen(false);
+    refocusMenu();
+  }
+  function closeReport() {
+    setReportOpen(false);
+    refocusMenu();
+  }
 
   async function copyLink() {
     const url = new URL(post.href, window.location.origin).toString();
@@ -125,15 +144,16 @@ export function PostMenu({ post, guest = false, className }: PostMenuProps) {
           </MenuButton>
         )}
       </Menu>
+      <span ref={anchorRef} hidden />
 
       {own ? (
         <Dialog
           open={deleteOpen}
-          onClose={() => (deleting ? undefined : setDeleteOpen(false))}
+          onClose={() => (deleting ? undefined : closeDelete())}
           title={`${noun.capital} löschen?`}
           footer={
             <>
-              <Button variant="quiet" onClick={() => setDeleteOpen(false)} disabled={deleting}>
+              <Button variant="quiet" onClick={closeDelete} disabled={deleting}>
                 Abbrechen
               </Button>
               <Button variant="danger" busy={deleting} onClick={confirmDelete}>
@@ -149,7 +169,7 @@ export function PostMenu({ post, guest = false, className }: PostMenuProps) {
           {deleteError ? <Notice tone="error">{deleteError}</Notice> : null}
         </Dialog>
       ) : (
-        <ReportDialog open={reportOpen} onClose={() => setReportOpen(false)} targetType="post" targetId={post.id} subject={`${noun.label} von ${post.author.displayName}`} />
+        <ReportDialog open={reportOpen} onClose={closeReport} targetType="post" targetId={post.id} subject={`${noun.label} von ${post.author.displayName}`} />
       )}
     </>
   );

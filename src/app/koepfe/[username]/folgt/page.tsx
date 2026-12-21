@@ -1,0 +1,51 @@
+import type { Metadata } from "next";
+
+import { FollowList } from "@/components/profile/follow-list";
+import { loadProfile, requireProfile } from "@/components/profile/profile-data";
+import { Page } from "@/components/shell/page";
+import { site } from "@/config/site";
+import { listFollowing } from "@/server/people";
+
+type FollowingPageProps = { params: Promise<{ username: string }> };
+
+export async function generateMetadata({ params }: FollowingPageProps): Promise<Metadata> {
+  const { username } = await params;
+  const { profile } = await loadProfile(username);
+  if (!profile) return { title: "Nicht gefunden", robots: { index: false, follow: false } };
+  return {
+    title: `Wem ${profile.displayName} folgt`,
+    description: `Die Köpfe, denen ${profile.displayName} (@${profile.username}) auf ${site.name} folgt.`,
+    alternates: { canonical: `/koepfe/${profile.username}/folgt` },
+    openGraph: { type: "profile", username: profile.username, url: `/koepfe/${profile.username}/folgt` },
+  };
+}
+
+const LIMIT = 100;
+
+/** Wem dieser Kopf folgt – die Neuesten zuerst. */
+export default async function FollowingPage({ params }: FollowingPageProps) {
+  const { username } = await params;
+  const { viewer, profile } = await requireProfile(username);
+  const people = listFollowing(profile.id, viewer?.id ?? null, LIMIT);
+  const self = profile.viewer.isSelf;
+
+  return (
+    <Page
+      title="Folgt"
+      lead={self ? "Die Köpfe, denen du folgst." : `Die Köpfe, denen ${profile.displayName} folgt.`}
+      back={{ href: `/koepfe/${profile.username}`, label: profile.displayName }}
+      className="page--kopfliste"
+    >
+      <FollowList
+        people={people}
+        total={profile.followingCount}
+        guest={!viewer}
+        label={`Köpfe, denen ${profile.displayName} folgt`}
+        emptyTitle={self ? "Du folgst noch niemandem." : "Folgt noch niemandem."}
+        emptyText={self ? "Folge Köpfen, deren Gedanken dich weiterbringen – ihre Beiträge sammeln sich dann in deinem Denkraum." : `${profile.displayName} folgt bisher keinem Kopf.`}
+        profileHref={`/koepfe/${profile.username}`}
+        self={self}
+      />
+    </Page>
+  );
+}
