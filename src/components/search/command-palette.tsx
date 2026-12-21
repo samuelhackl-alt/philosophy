@@ -9,6 +9,7 @@ import { cx } from "@/components/ui/cx";
 import { Sheet } from "@/components/ui/dialog";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { TopicDot } from "@/components/ui/topic";
+import { discardBody } from "@/lib/fetch";
 
 import { type PaletteOption, type PaletteSuggestion, buildOptions, cleanQuery, isPaletteShortcut, moveActive, parseSuggestions, queryState, resultAnnouncement, searchHref } from "./logic";
 import { useShortcutPlatform } from "./shortcut-hint";
@@ -145,8 +146,10 @@ export function CommandPaletteProvider({ signedIn, children }: { signedIn: boole
       try {
         const response = await fetch(`/api/search?q=${encodeURIComponent(clean)}`, { signal: controller.signal, credentials: "same-origin", cache: "no-store", headers: { accept: "application/json" } });
         if (response.status === 429) {
+          discardBody(response);
           next = { query: clean, items: [], error: TOO_MANY };
         } else {
+          if (!response.ok) discardBody(response);
           const parsed = response.ok ? parseSuggestions(await response.json()) : null;
           next = parsed ? { query: clean, items: parsed.items, error: null } : { query: clean, items: [], error: UNREACHABLE };
         }

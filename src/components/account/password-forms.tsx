@@ -61,9 +61,9 @@ export function ForgotPasswordForm() {
 
 /** Neues Passwort festlegen. Ist der Link ungültig oder abgelaufen, führt der Weg zu einem neuen. */
 export function ResetPasswordForm({ token }: { token: string }) {
-  const [state, action] = useActionState<FormState<"password">, FormData>(resetPasswordAction, initialFormState);
-  // Eine Meldung zum ganzen Formular heißt hier: mit diesem Link geht es nicht weiter.
-  const linkFailed = !state.ok && Boolean(state.message) && !state.message?.startsWith("Zu viele");
+  const [state, action] = useActionState<FormState<"password" | "token">, FormData>(resetPasswordAction, initialFormState);
+  // Mit diesem Link geht es nicht weiter (ungültig, abgelaufen, schon benutzt): die Action meldet das am Feld `token`.
+  const linkFailed = !state.ok && Boolean(state.errors?.token);
   if (linkFailed) {
     return (
       <div className="form">

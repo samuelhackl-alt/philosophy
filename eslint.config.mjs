@@ -12,6 +12,14 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Eigene Ergänzungen: Zwischenspeicher weiterer Entwicklungsserver (NEXT_DIST_DIR=.next-<name>),
+    // Testausgaben und der Datenordner der laufenden Plattform.
+    ".next-*/**",
+    ".e2e-data/**",
+    "test-results/**",
+    "playwright-report/**",
+    "coverage/**",
+    "data/**",
   ]),
 ]);
 

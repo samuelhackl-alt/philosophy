@@ -62,6 +62,13 @@ function dayKey(timestamp: number): string {
   return dayKeyFormat.format(timestamp);
 }
 
+/** Wie viele Kalendertage (in der Zeitzone der Plattform) liegen zwischen zwei Zeitpunkten? */
+function calendarDaysBetween(earlier: number, later: number): number {
+  const from = Date.parse(`${dayKey(earlier)}T00:00:00Z`);
+  const to = Date.parse(`${dayKey(later)}T00:00:00Z`);
+  return Math.round((to - from) / (24 * 60 * 60 * 1000));
+}
+
 /** „gerade eben“, „vor 12 Min.“, „vor 3 Std.“, „gestern“, „vor 4 Tagen“, danach das Datum. */
 export function relativeTime(timestamp: number, now: number = Date.now()): string {
   const seconds = Math.max(0, Math.round((now - timestamp) / 1000));
@@ -72,7 +79,9 @@ export function relativeTime(timestamp: number, now: number = Date.now()): strin
   if (hours < 24 && dayKey(timestamp) === dayKey(now)) return `vor ${hours}${NBSP}Std.`;
   if (dayKey(timestamp) === dayKey(now - 24 * 60 * 60 * 1000)) return "gestern";
   if (hours < 24) return `vor ${hours}${NBSP}Std.`;
-  const days = Math.round(hours / 24);
+  // Nach Kalendertagen zählen, nicht nach Stunden: „gestern“ ist vergeben, also geht es hier bei
+  // zwei Tagen los – und „vor 1 Tagen“ kann nicht entstehen.
+  const days = Math.max(2, calendarDaysBetween(timestamp, now));
   if (days < 7) return `vor ${days}${NBSP}Tagen`;
   if (dayKey(timestamp).slice(0, 4) === dayKey(now).slice(0, 4)) return shortDateFormat.format(timestamp);
   return dateFormat.format(timestamp);

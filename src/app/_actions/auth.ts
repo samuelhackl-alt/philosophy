@@ -182,19 +182,29 @@ export async function requestPasswordResetAction(_previous: MailFormState<"email
   };
 }
 
-/** Felder: `token` (aus dem Link), `password`. Danach ist man angemeldet. */
-export async function resetPasswordAction(_previous: FormState<"password">, formData: FormData): Promise<FormState<"password">> {
+/**
+ * Felder: `token` (aus dem Link), `password`. Danach ist man angemeldet.
+ * Geht es mit diesem Link nicht weiter (ungültig, abgelaufen, schon benutzt), steht die Meldung
+ * zusätzlich unter `errors.token` – daran erkennt die Oberfläche, dass ein neuer Link nötig ist.
+ */
+export async function resetPasswordAction(_previous: FormState<"password" | "token">, formData: FormData): Promise<FormState<"password" | "token">> {
   const parsed = resetPasswordSchema.safeParse({ token: formText(formData, "token"), password: formText(formData, "password") });
   if (!parsed.success) {
     const errors = fieldErrors<"password" | "token">(parsed.error);
-    if (errors.token) return { ok: false, message: "Dieser Link ist ungültig. Fordere bitte einen neuen an." };
+    if (errors.token) {
+      const message = "Dieser Link ist ungültig. Fordere bitte einen neuen an.";
+      return { ok: false, message, errors: { token: message } };
+    }
     return { ok: false, errors: { password: errors.password } };
   }
   const limit = rateLimit(`zuruecksetzen:geraet:${await clientKey()}`, RATE.passwordResetPerClient.limit, RATE.passwordResetPerClient.windowMs);
   if (!limit.ok) return { ok: false, message: tooMany(limit.retryAfterSeconds) };
 
   const result = await resetPassword(parsed.data.token, parsed.data.password);
-  if (!result.ok) return { ok: false, message: "Dieser Link ist abgelaufen oder wurde schon benutzt. Fordere bitte einen neuen an." };
+  if (!result.ok) {
+    const message = "Dieser Link ist abgelaufen oder wurde schon benutzt. Fordere bitte einen neuen an.";
+    return { ok: false, message, errors: { token: message } };
+  }
 
   await startSession(result.userId, await userAgent());
   redirect("/");

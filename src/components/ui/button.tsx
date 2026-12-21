@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "react";
+import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from "react";
 
 import { cx } from "./cx";
 import { Icon, type IconName } from "./icon";
@@ -45,12 +45,15 @@ type ButtonProps = ButtonLook &
      * Fokus. In Formularen übernimmt das <SubmitButton> von selbst.
      */
     busy?: boolean;
+    /** Zugriff auf das Element, z. B. damit ein Dialog diesen Knopf beim Öffnen fokussiert (`initialFocus`) */
+    ref?: Ref<HTMLButtonElement>;
   };
 
 /** Ein Knopf, der etwas tut. `type` ist "button", solange nichts anderes angegeben ist. */
-export function Button({ variant, size, wide, icon, iconEnd, busy = false, className, children, type = "button", ...rest }: ButtonProps) {
+export function Button({ variant, size, wide, icon, iconEnd, busy = false, className, children, type = "button", ref, ...rest }: ButtonProps) {
   return (
     <button
+      ref={ref}
       type={type}
       className={buttonClass({ variant, size, wide }, className)}
       aria-busy={busy || undefined}
@@ -90,12 +93,14 @@ type IconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "aria-label
   label: string;
   /** Für Umschalter: true/false setzt aria-pressed (gedrückt = Akzentfarbe, gefülltes Icon) */
   pressed?: boolean;
+  /** Zugriff auf das Element, z. B. um den Fokus dorthin zurückzugeben */
+  ref?: Ref<HTMLButtonElement>;
 };
 
 /** Runder Knopf, der nur ein Icon zeigt. 44 × 44 px Tippfläche. */
-export function IconButton({ icon, label, pressed, className, type = "button", ...rest }: IconButtonProps) {
+export function IconButton({ icon, label, pressed, className, type = "button", ref, ...rest }: IconButtonProps) {
   return (
-    <button type={type} className={cx("iconbtn", className)} aria-label={label} aria-pressed={pressed} {...rest}>
+    <button ref={ref} type={type} className={cx("iconbtn", className)} aria-label={label} aria-pressed={pressed} {...rest}>
       <Icon name={icon} />
     </button>
   );

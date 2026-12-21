@@ -26,6 +26,7 @@ import { TopicList, topicHue } from "@/components/ui/topic";
 import { site } from "@/config/site";
 import { formatDate, formatNumber, formatReadingTime, isoDate, plural } from "@/lib/format";
 import { countChars, excerpt, splitLinks } from "@/lib/text";
+import { openGraphBase } from "@/lib/share";
 import { getViewer } from "@/server/auth/viewer";
 import { getEssayBySlug, listRelatedEssays, listRepliken } from "@/server/essays";
 import { isFollowing } from "@/server/people";
@@ -68,6 +69,7 @@ export async function generateMetadata({ params }: EssayPageProps): Promise<Meta
     robots: isPublic ? undefined : { index: false, follow: false },
     openGraph: isPublic
       ? {
+          ...openGraphBase,
           type: "article",
           title: heading,
           description,

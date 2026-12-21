@@ -4,6 +4,7 @@ import { FollowList } from "@/components/profile/follow-list";
 import { loadProfile, requireProfile } from "@/components/profile/profile-data";
 import { Page } from "@/components/shell/page";
 import { site } from "@/config/site";
+import { openGraphBase } from "@/lib/share";
 import { listFollowing } from "@/server/people";
 
 type FollowingPageProps = { params: Promise<{ username: string }> };
@@ -16,7 +17,7 @@ export async function generateMetadata({ params }: FollowingPageProps): Promise<
     title: `Wem ${profile.displayName} folgt`,
     description: `Die Köpfe, denen ${profile.displayName} (@${profile.username}) auf ${site.name} folgt.`,
     alternates: { canonical: `/koepfe/${profile.username}/folgt` },
-    openGraph: { type: "profile", username: profile.username, url: `/koepfe/${profile.username}/folgt` },
+    openGraph: { ...openGraphBase, type: "profile", username: profile.username, url: `/koepfe/${profile.username}/folgt` },
   };
 }
 

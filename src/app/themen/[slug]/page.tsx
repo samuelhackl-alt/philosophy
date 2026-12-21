@@ -15,6 +15,7 @@ import { Tabs } from "@/components/ui/tabs";
 import { topicHue } from "@/components/ui/topic";
 import { site } from "@/config/site";
 import { plural } from "@/lib/format";
+import { openGraphBase } from "@/lib/share";
 import { getViewer } from "@/server/auth/viewer";
 import { listByTopic } from "@/server/posts/queries";
 import { getTopicBySlug, mostActiveInTopic, relatedTopics } from "@/server/topics";
@@ -30,7 +31,7 @@ export async function generateMetadata({ params }: TopicPageProps): Promise<Meta
     title: `Thema ${topic.name}`,
     description,
     alternates: { canonical: `/themen/${topic.slug}` },
-    openGraph: { type: "website", title: `Thema ${topic.name}`, description, url: `/themen/${topic.slug}` },
+    openGraph: { ...openGraphBase, type: "website", title: `Thema ${topic.name}`, description, url: `/themen/${topic.slug}` },
   };
 }
 

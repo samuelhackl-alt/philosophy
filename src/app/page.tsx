@@ -18,6 +18,7 @@ import { LinkButton } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Icon } from "@/components/ui/icon";
 import { loginHref } from "@/components/ui/login-prompt";
+import { Notice } from "@/components/ui/notice";
 import { Tabs } from "@/components/ui/tabs";
 import { TopicList } from "@/components/ui/topic";
 import { site } from "@/config/site";
@@ -61,6 +62,8 @@ function homeHref(options: { tab?: StreamTab | null; view?: DenkraumView | null;
 export default async function HomePage({ searchParams }: HomeProps) {
   const [viewer, params, cookieStore] = await Promise.all([getViewer(), searchParams, cookies()]);
   const guest = !viewer;
+  // Nach „Konto löschen“ landet man hier (deleteAccountAction) und bekommt eine ruhige Bestätigung.
+  const accountDeleted = guest && first(params.konto) === "geloescht";
 
   // Reiter: Mitglieder beginnen bei „Für dich“; Gäste sehen das Neueste (oder ?tab=resonanz).
   const wantedTab = TABS.find((tab) => tab === first(params.tab)) ?? null;
@@ -182,13 +185,13 @@ export default async function HomePage({ searchParams }: HomeProps) {
               <Avatar name={viewer.displayName} userId={viewer.id} avatarVersion={viewer.avatarVersion} size={40} />
               <span className="prompt__text">Was geht dir durch den Kopf?</span>
               <span className="prompt__modes" aria-hidden="true">
-                <span className="iconbtn">
+                <span className="iconbtn" data-compose-art="text">
                   <Icon name="text" />
                 </span>
-                <span className="iconbtn">
+                <span className="iconbtn" data-compose-art="audio">
                   <Icon name="mic" />
                 </span>
-                <span className="iconbtn">
+                <span className="iconbtn" data-compose-art="video">
                   <Icon name="video" />
                 </span>
               </span>
@@ -196,7 +199,10 @@ export default async function HomePage({ searchParams }: HomeProps) {
             <div className="hometabs hometabs--main">{tabs}</div>
           </>
         ) : (
-          <div className="intro intro--main">{intro}</div>
+          <>
+            {accountDeleted ? <Notice tone="success">Dein Konto und alles, was du erstellt hast, sind gelöscht.</Notice> : null}
+            <div className="intro intro--main">{intro}</div>
+          </>
         )}
 
         <div className="viewbar">

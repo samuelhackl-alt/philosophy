@@ -26,6 +26,7 @@ import { TopicList, topicHue } from "@/components/ui/topic";
 import { agentRoleLabels, site } from "@/config/site";
 import { formatDateTime, formatReadingTime, isoDate, relativeTime } from "@/lib/format";
 import { countChars, excerpt, splitLinks } from "@/lib/text";
+import { openGraphBase } from "@/lib/share";
 import { getViewer } from "@/server/auth/viewer";
 import { getEssayExpandedFrom } from "@/server/essays";
 import { isFollowing, suggestPeople } from "@/server/people";
@@ -67,7 +68,7 @@ export async function generateMetadata({ params }: ThinklePageProps): Promise<Me
     description,
     alternates: { canonical: `/t/${post.id}` },
     robots: isPublic ? undefined : { index: false, follow: false },
-    openGraph: isPublic ? { type: "article", title, description, url: `/t/${post.id}`, publishedTime: isoDate(post.publishedAt), authors: [post.author.displayName] } : undefined,
+    openGraph: isPublic ? { ...openGraphBase, type: "article", title, description, url: `/t/${post.id}`, publishedTime: isoDate(post.publishedAt), authors: [post.author.displayName] } : undefined,
   };
 }
 

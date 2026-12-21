@@ -7,6 +7,7 @@ import { AppFrame } from "@/components/shell/app-frame";
 import { AppProviders } from "@/components/shell/providers";
 import { IconSprite } from "@/components/ui/icon";
 import { site } from "@/config/site";
+import { openGraphBase, shareImage } from "@/lib/share";
 import { parseThemeChoice, THEME_COLORS, THEME_COOKIE } from "@/lib/theme";
 import { getViewer } from "@/server/auth/viewer";
 import { unreadNotificationCount } from "@/server/notifications";
@@ -37,8 +38,11 @@ export async function generateMetadata(): Promise<Metadata> {
     },
     appleWebApp: { title: site.name, statusBarStyle: "default" },
     // Titel und Beschreibung einer geteilten Seite nimmt die Vorschau aus <title> und description.
-    openGraph: { type: "website", siteName: site.name, locale: site.locale.replace("-", "_") },
-    twitter: { card: "summary" },
+    // Das Vorschaubild (public/og/thinkle.png, 1200 × 630) gilt für jede Seite, die kein eigenes setzt.
+    // Eine Seite mit eigenem `openGraph` ersetzt dieses Objekt als Ganzes und nimmt deshalb
+    // `openGraphBase` aus src/lib/share.ts mit.
+    openGraph: { ...openGraphBase, type: "website" },
+    twitter: { card: "summary_large_image", images: [{ url: shareImage.url, alt: shareImage.alt }] },
   };
 }
 

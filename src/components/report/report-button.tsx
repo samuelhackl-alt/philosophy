@@ -1,6 +1,7 @@
 "use client";
 
-import { useActionState, useId, useState } from "react";
+import { useActionState, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { reportAction, type ReportField } from "@/app/_actions/reports";
 import { Button, buttonClass, type ButtonSize, type ButtonVariant } from "@/components/ui/button";
@@ -192,29 +193,58 @@ type ReportButtonProps = {
  *
  *   <ReportButton targetType="user" targetId={profile.id} subject={`Profil von ${profile.displayName}`} guest={!viewer} />
  *   <Menu …><ReportButton as="menu" targetType="post" targetId={post.id} /></Menu>
+ *
+ * Als Menüeintrag hängt der Dialog außerhalb des Menüs am Dokument: ein geschlossenes <details>
+ * zeigt seinen Inhalt nicht, also auch kein Fenster darin. Nach dem Schließen geht der Fokus
+ * zurück zum Auslöser des Menüs.
  */
 export function ReportButton({ targetType, targetId, guest = false, subject, as = "button", variant = "quiet", size = "m", children = "Melden", className }: ReportButtonProps) {
   const [open, setOpen] = useState(false);
+  // Erst nach dem ersten Klick einhängen: vorher gibt es (auf dem Server) kein Dokument für das Portal.
+  const [used, setUsed] = useState(false);
+  const menuTrigger = useRef<HTMLElement | null>(null);
   const askLogin = useLoginPrompt();
 
-  function start() {
-    if (guest) askLogin(LOGIN_REASON);
-    else setOpen(true);
+  function start(event: React.MouseEvent<HTMLElement>) {
+    if (as === "menu") menuTrigger.current = event.currentTarget.closest("details")?.querySelector("summary") ?? null;
+    if (guest) {
+      askLogin(LOGIN_REASON);
+      return;
+    }
+    setUsed(true);
+    setOpen(true);
+  }
+
+  function close() {
+    setOpen(false);
+    if (as !== "menu") return;
+    window.requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== document.body && active.offsetParent !== null) return;
+      menuTrigger.current?.focus();
+    });
+  }
+
+  const dialog = <ReportDialog open={open} onClose={close} targetType={targetType} targetId={targetId} subject={subject} />;
+
+  if (as === "menu") {
+    return (
+      <>
+        <MenuButton icon="melden" onClick={start}>
+          {children}
+        </MenuButton>
+        {used ? createPortal(dialog, document.body) : null}
+      </>
+    );
   }
 
   return (
     <>
-      {as === "menu" ? (
-        <MenuButton icon="melden" onClick={start}>
-          {children}
-        </MenuButton>
-      ) : (
-        <button type="button" className={buttonClass({ variant, size }, className)} onClick={start}>
-          <Icon name="melden" />
-          {children}
-        </button>
-      )}
-      <ReportDialog open={open} onClose={() => setOpen(false)} targetType={targetType} targetId={targetId} subject={subject} />
+      <button type="button" className={buttonClass({ variant, size }, className)} onClick={start}>
+        <Icon name="melden" />
+        {children}
+      </button>
+      {dialog}
     </>
   );
 }

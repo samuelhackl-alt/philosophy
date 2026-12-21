@@ -1,3 +1,5 @@
+import { discardBody } from "@/lib/fetch";
+
 import { isMediaStatusResponse, type MediaErrorCode, type MediaStatusResponse } from "./api";
 import { maxBytes, maxBytesText, type MediaKind } from "./rules";
 import { mediaStatusUrl, uploadUrl } from "./urls";
@@ -219,6 +221,8 @@ export async function waitUntilProcessed(mediaId: string, options: WaitOptions =
       continue;
     }
 
+    // Zählt nur der Status, wird die Antwort verworfen – sonst bliebe ihre Verbindung offen.
+    if (!response.ok) discardBody(response);
     if (response.status === 404) throw new UploadError("rejected", "Die Aufnahme ist nicht mehr vorhanden. Nimm sie bitte noch einmal auf.", 404);
     if (response.status === 401) throw new UploadError("unauthorized", MESSAGES.unauthorized, 401);
     if (!response.ok) {
@@ -245,7 +249,7 @@ export async function waitUntilProcessed(mediaId: string, options: WaitOptions =
 /** Verwirft eine hochgeladene, noch nicht geteilte Aufnahme. Fehler sind hier ohne Belang – der Server räumt ohnehin auf. */
 export function discardRecording(mediaId: string): void {
   try {
-    void fetch(mediaStatusUrl(mediaId), { method: "DELETE", credentials: "same-origin", keepalive: true }).catch(() => {});
+    void fetch(mediaStatusUrl(mediaId), { method: "DELETE", credentials: "same-origin", keepalive: true }).then(discardBody, () => {});
   } catch {
     /* fetch nicht verfügbar */
   }

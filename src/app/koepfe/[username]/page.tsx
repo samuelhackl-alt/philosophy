@@ -18,6 +18,7 @@ import { Icon } from "@/components/ui/icon";
 import { Tabs } from "@/components/ui/tabs";
 import { site } from "@/config/site";
 import { formatMonthYear, isoDate } from "@/lib/format";
+import { openGraphBase } from "@/lib/share";
 import { listByAuthor } from "@/server/posts/queries";
 
 type ProfilePageProps = { params: Promise<{ username: string }>; searchParams: Promise<Query> };
@@ -34,12 +35,14 @@ export async function generateMetadata({ params }: ProfilePageProps): Promise<Me
     description,
     alternates: { canonical: url },
     openGraph: {
+      ...openGraphBase,
       type: "profile",
       title,
       description,
       url,
       username: profile.username,
-      images: profile.avatarVersion === null ? undefined : [{ url: `/api/avatar/${profile.id}?v=${profile.avatarVersion}`, width: 256, height: 256, alt: `Profilbild von ${profile.displayName}` }],
+      // Mit eigenem Profilbild zeigt die Vorschau das Gesicht, sonst das Bild der Plattform.
+      images: profile.avatarVersion === null ? openGraphBase.images : [{ url: `/api/avatar/${profile.id}?v=${profile.avatarVersion}`, width: 256, height: 256, alt: `Profilbild von ${profile.displayName}` }],
     },
   };
 }

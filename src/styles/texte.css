@@ -2,3 +2,180 @@
    Textseiten: Über, KI, Richtlinien, Impressum, Datenschutz
    Nur Tokens aus tokens.css benutzen; heller und dunkler Modus gleichwertig.
    ========================================================================== */
+
+/* Der Fließtext selbst ist .prose (content.css); hier steht nur, was Textseiten zusätzlich brauchen. */
+.textpage {
+  padding-top: var(--s-4);
+  padding-bottom: var(--s-8);
+}
+.textpage--serif {
+  max-width: none;
+  padding-top: var(--s-2);
+}
+/* Sprungziele landen unter der oberen Leiste, nicht dahinter. */
+.textsection {
+  scroll-margin-top: calc(var(--s-16) + env(safe-area-inset-top, 0px));
+}
+.textsection + .textsection,
+.textpage > * + .textsection {
+  margin-top: 2.4em;
+}
+.textsection > h2 {
+  margin-top: 0;
+}
+.textsection > :last-child {
+  margin-bottom: 0;
+}
+
+/* „Stand: …“ */
+.prose .textupdated {
+  margin: 0 0 var(--s-5);
+  color: var(--ink-3);
+  font: 400 var(--t-s) / 1.4 var(--font-ui);
+}
+
+/* Inhaltsverzeichnis: ruhige Liste mit großen Tippflächen. */
+.texttoc {
+  margin: 0 0 var(--s-8);
+  padding: var(--s-4) var(--s-5) var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-field);
+  background: var(--surface);
+}
+.prose .texttoc__label {
+  margin: 0 0 var(--s-1);
+  color: var(--ink-3);
+  font: 600 var(--t-s) / 1.3 var(--font-ui);
+}
+.prose .texttoc__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: toc;
+}
+.prose .texttoc__list li {
+  margin: 0;
+  padding: 0;
+  counter-increment: toc;
+}
+.prose .texttoc__list li + li {
+  border-top: 1px solid var(--line);
+}
+.prose .texttoc__link {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: var(--tap);
+  padding: var(--s-2) 0;
+  color: var(--ink);
+  font: 400 var(--t-m) / 1.35 var(--font-ui);
+  text-decoration: none;
+}
+.texttoc__link::before {
+  content: counter(toc);
+  flex: none;
+  width: 1.5em;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+@media (hover: hover) {
+  .prose .texttoc__link:hover {
+    color: var(--accent);
+  }
+}
+
+/* Begriff und Erklärung. */
+.textfacts {
+  margin: 0 0 1.05em;
+  border-top: 1px solid var(--line);
+}
+.textfacts__row {
+  display: grid;
+  gap: var(--s-1) var(--s-5);
+  padding: var(--s-3) 0;
+  border-bottom: 1px solid var(--line);
+}
+.textfacts dt {
+  font: 600 var(--t-l) / 1.4 var(--font-ui);
+}
+.textfacts dd {
+  margin: 0;
+  color: var(--ink-2);
+}
+.textfacts--machine dt {
+  font: 400 var(--t-m) / 1.6 var(--font-machine);
+  letter-spacing: -0.01em;
+}
+@media (min-width: 700px) {
+  .textfacts__row {
+    grid-template-columns: 11em 1fr;
+    align-items: baseline;
+  }
+}
+
+/* Die Regeln der Richtlinien: jede mit eigener Überschrift, leicht abgesetzt. */
+.textrules {
+  margin: 1.4em 0;
+  border-top: 1px solid var(--line);
+}
+.textrules__rule {
+  padding: var(--s-4) 0;
+  border-bottom: 1px solid var(--line);
+  scroll-margin-top: calc(var(--s-16) + env(safe-area-inset-top, 0px));
+}
+.prose .textrules__rule h3 {
+  margin: 0 0 var(--s-1);
+}
+.prose .textrules__rule p {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+/* Zustand der KI auf dieser Installation – eckig, weil es um die Maschine geht. */
+.textstate {
+  padding: var(--s-4) var(--s-5);
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--ink-3);
+  border-radius: var(--r-machine);
+  background: var(--space-2);
+}
+.textstate--on {
+  border-left-color: var(--live);
+}
+.prose .textstate__title {
+  margin: 0 0 var(--s-2);
+  font: 400 var(--t-m) / 1.5 var(--font-machine);
+  letter-spacing: -0.01em;
+}
+.prose .textstate p:last-child {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--t-m);
+}
+
+/* Anschrift des Betreibers. */
+.textaddress {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 1.05em;
+  font-style: normal;
+}
+.textaddress__name {
+  font-weight: 600;
+}
+
+.prose .textnote {
+  margin: 0 0 var(--s-6);
+}
+.prose .textnote code {
+  background: var(--surface);
+}
+
+/* Einladung am Ende von „Über“. */
+.textactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  margin: 0;
+  padding-bottom: var(--s-8);
+}

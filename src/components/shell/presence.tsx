@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { cx } from "@/components/ui/cx";
+import { discardBody } from "@/lib/fetch";
 import { formatNumber } from "@/lib/format";
 
 /**
@@ -95,7 +96,10 @@ export function PresenceProvider({ signedIn, initialUnread, children }: Presence
           credentials: "same-origin",
           cache: "no-store",
         });
-        if (!response.ok) return false;
+        if (!response.ok) {
+          discardBody(response);
+          return false;
+        }
         const data: unknown = await response.json();
         if (stopped || typeof data !== "object" || data === null) return false;
         const answer = data as { online?: unknown; here?: unknown; unread?: unknown };

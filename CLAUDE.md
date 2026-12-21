@@ -119,12 +119,47 @@ Rund = Mensch, eckig = Maschine (KI). `/stilprobe` (nur Entwicklung) zeigt alle 
 `Avatar`, `TopicDot`, `TopicMark`, `TopicList`, `TopicChip`, `Tabs`, `Sheet` (Telefon: Blatt von
 unten, ab 700 px Dialog), `Dialog`, `Menu` mit `MenuLink` / `MenuButton`, `useToast()`,
 `useLoginPrompt()`, `EmptyState`, `Badge`, `KiBadge`, `DemoBadge`, `Skeleton`, `RelativeTime`,
-`LoadMore`, `LoginPrompt`, `Waveform`, `cx()`, `vars()`.
+`LoadMore`, `LoginPrompt`, `Waveform`, `cx()`, `vars()`. `Button` und `IconButton` nehmen `ref`
+(z. B. für `initialFocus` eines Dialogs). Ein Fenster darf gleich offen eingehängt werden.
 
-**Beiträge.** `@/components/post/*`: `PostCard({ post, guest })`, `PostActions`, `PostList({ initial,
-loadMore, pageHref, guest, empty })`, `EssayMini`, `Rings`. `@/components/social/*`: `FollowButton`,
+**Beiträge.** `@/components/post/*`: `PostCard({ post, guest })` (mit Menü „Mehr“), `PostMenu({ post,
+guest })`, `PostActions` (`layout="row" | "grid"`), `PostList({ initial, loadMore, pageHref, guest,
+empty })`, `EssayMini`, `Rings`, `StatusNote`, `PostTime`. `@/components/social/*`: `FollowButton`,
 `TopicFollowButton`, `PersonRow`, `useToggle`. `@/components/bubbles/*`: `BubbleField`,
 `TopicBubbles`, `TopicBubblePicker` (legt `<input type="hidden" name="topic">` ins Formular).
+
+**Gespräch.** `@/components/conversation/*`: `Conversation({ post, viewer, replies? })` (Server
+Component: Antworten, KI-Agent, Antwortleiste bzw. Einladung für Gäste; die Seite braucht
+`chrome="sub"` oder `"bare"`), `ReplyBar`, `ThoughtLens`. `@/components/report/*`: `ReportButton({
+targetType: "post" | "user", targetId, subject, guest, as: "button" | "menu" })`, `ReportDialog`.
+`@/components/agent/*`: `AgentPanel` (Rolle wählen, Entwurf, Freigeben / Neu erzeugen / Verwerfen).
+
+**Thinkle erstellen.** Jeder Link auf `/neu?art=text|audio|video&antwort=<id>&thema=<slug>` öffnet
+für Mitglieder den Composer als Blatt (der `ComposeProvider` steht einmal in `AppFrame`); Gäste und
+Browser ohne Skript landen auf der Seite `/neu` bzw. bei der Anmeldung. `@/components/compose/*`:
+`composeHref({ mode, replyToId, topicSlug })`, `useComposer()`, `data-compose-art="audio"` an einem
+Teil des Links legt die Form fest.
+
+**Essays.** Schreiben `@/components/editor/*`: `EssayEditor`, `StartEssayForm` („Neuen Essay
+beginnen“ – legt erst beim Absenden etwas an), `EssayRow`, `DeleteEssayButton`. Lesen
+`@/components/essay/*`: `ReadingProgress`, `EssayToc`, `EssayMenu`, `ReplikForm`.
+
+**Themen und Köpfe.** `@/components/topic/*`: `TopicRow`, `TopicFollowStats`.
+`@/components/profile/*`: `ProfileStats`, `ProfileMenu`, `FollowList`, `loadProfile()` /
+`requireProfile()` (server-only).
+
+**Suche und Mitteilungen.** `@/components/search/*`: Befehlspalette (`CommandPaletteProvider`
+steht einmal in `AppProviders`; `useCommandPalette()` öffnet sie; Cmd/Strg+K und „/“), `SearchHit`,
+`Marked`; `SearchForm` mit `palette={false}`, wo das Feld selbst die Suche ist.
+`@/components/notifications/*`: `NotificationList`.
+
+**Moderation.** `/admin?bereich=meldungen|beitraege|themen|konten|betrieb`. Actions in
+`src/app/admin/actions.ts` (jede ruft `requireAdmin`). `@/components/admin/*`: `ConfirmButton`
+(Knopf + Rückfrage), `ActionButton`, `TopicEditor`. Beispielinhalte: `@/server/demo`.
+
+**Texte.** `@/components/text/text-page`: `TextBody`, `TextToc`, `TextSection`, `TextFacts`,
+`TextUpdated`, `LegalTemplateNote`, `OperatorBlock`; Betreiberangaben: `getOperator()` aus
+`@/components/text/operator` (liest `LEGAL_NAME`, `LEGAL_ADDRESS`, `LEGAL_EMAIL`).
 
 **Medien (`@/components/media/*`).** `AudioRecorder`, `VideoRecorder` (melden über `onChange` einen
 `RecorderState`; teilen erst bei `status === "ready"`, dann `mediaId` mitgeben), `AudioPlayer`,
@@ -133,16 +168,33 @@ loadMore, pageHref, guest, empty })`, `EssayMini`, `Rings`. `@/components/social
 **Server Actions (`src/app/_actions/*`).** `auth`, `posts` (createThinkle, setResonance,
 setBookmark, deletePost), `social` (setFollow, setTopicFollow), `settings`, `notifications`,
 `essays`, `reports` (reportAction), `agents` (KI-Agenten anfordern, abfragen, freigeben, neu
-erzeugen, verwerfen), `stream` (Mehr laden), `theme`.
+erzeugen, verwerfen), `compose` (Themenvorschläge, Antwortziel), `stream` (Mehr laden), `theme`.
 
 **Server (`src/server/*`).** `posts/queries` und `posts/mutations`, `essays`, `topics`, `people`,
 `notifications`, `search/query`, `presence`, `moderation`, `ai` (`aiEnabled()`; ohne Schlüssel
-blendet die Oberfläche alles zu KI aus), `media/*`, `feeds`. Richtlinien als Daten:
+blendet die Oberfläche alles zu KI aus), `media/*`, `feeds`, `demo`. Richtlinien als Daten:
 `@/lib/guidelines`. Essay-Dokument und Renderer: `@/lib/essay`.
+
+**Kleine Hilfen (`src/lib/*`).** `format.ts` (Zahlen, Daten, „vor 12 Min.“), `share.ts`
+(`openGraphBase`: eine Seite mit eigenem `openGraph` nimmt es mit, sonst fehlt das Vorschaubild),
+`fetch.ts` (`discardBody(response)`: jede Antwort verwerfen, deren Inhalt nicht gelesen wird –
+sonst bleibt die Verbindung im Browser offen).
+
+**Seiten.** `/` Denkraum · `/t/<id>` (Anker `#beitrag-<id>`, `#antworten`, `#ki`,
+`#antworten-feld`) · `/neu` · `/essay/<slug>` · `/schreiben`, `/schreiben/<id>`, `/entwuerfe` ·
+`/themen`, `/themen/<slug>` · `/koepfe`, `/koepfe/<name>` (+ `/folgende`, `/folgt`) ·
+`/suche?q=&art=` · `/bibliothek` · `/mitteilungen` · `/anmelden`, `/registrieren`,
+`/passwort-vergessen`, `/passwort-zuruecksetzen/<token>`, `/email-bestaetigen/<token>`,
+`/willkommen`, `/einstellungen` · `/admin` · `/ueber`, `/ki`, `/richtlinien`, `/impressum`,
+`/datenschutz`. Gäste auf Mitgliederseiten: `requireViewer(path)` leitet zu `/anmelden?weiter=`.
 
 **Routen.** `POST /api/pulse`, `GET /api/search?q=`, `GET /api/avatar/<id>?v=`,
 `POST /api/media?kind=`, `GET | DELETE /api/media/<id>`, `GET /media/<id>` (+ `/poster`),
-`GET /api/health`.
+`GET /api/health`, `/feed.xml`, `/sitemap.xml`, `/robots.txt`.
+
+**Tests.** Je Bereich eine Datei in `tests/unit` und `tests/e2e`; gemeinsame Hilfen der
+Browser-Tests in `tests/e2e/support.ts` (`signInAs`, `seedDemoContent`, `uniqueName`,
+`watchForProblems`). `npm run test:e2e` startet selbst einen Server mit leerer Datenbank.
 
 **Ausprobieren beim Bauen.** Eigener Server mit eigener Datenbank:
 `NEXT_DIST_DIR=.next-<name> DATA_DIR=<ordner> AI_PROVIDER=mock npx next dev -p <port>`;
