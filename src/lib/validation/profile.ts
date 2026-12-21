@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import "@/lib/zod-config";
+
 import { limits } from "@/config/site";
 import { cleanLine, cleanText, countChars } from "@/lib/text";
 import { displayNameSchema } from "@/lib/validation/auth";

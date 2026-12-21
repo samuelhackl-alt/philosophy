@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import "@/lib/zod-config";
+
 import { limits } from "@/config/site";
 
 /** Namen, die als Benutzername nicht vergeben werden (Routen, Rollen, Verwechslungsgefahr). */

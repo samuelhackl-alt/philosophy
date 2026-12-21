@@ -178,7 +178,9 @@ blendet die Oberfläche alles zu KI aus), `media/*`, `feeds`, `demo`. Richtlinie
 **Kleine Hilfen (`src/lib/*`).** `format.ts` (Zahlen, Daten, „vor 12 Min.“), `share.ts`
 (`openGraphBase`: eine Seite mit eigenem `openGraph` nimmt es mit, sonst fehlt das Vorschaubild),
 `fetch.ts` (`discardBody(response)`: jede Antwort verwerfen, deren Inhalt nicht gelesen wird –
-sonst bleibt die Verbindung im Browser offen).
+sonst bleibt die Verbindung im Browser offen). `zod-config.ts`: jedes Modul unter `src/lib`, das zod-Schemas
+anlegt und auch im Browser läuft, importiert `@/lib/zod-config` (sonst meldet die strenge
+Content-Security-Policy im Betrieb einen `eval`-Versuch).
 
 **Seiten.** `/` Denkraum · `/t/<id>` (Anker `#beitrag-<id>`, `#antworten`, `#ki`,
 `#antworten-feld`) · `/neu` · `/essay/<slug>` · `/schreiben`, `/schreiben/<id>`, `/entwuerfe` ·
@@ -194,7 +196,9 @@ sonst bleibt die Verbindung im Browser offen).
 
 **Tests.** Je Bereich eine Datei in `tests/unit` und `tests/e2e`; gemeinsame Hilfen der
 Browser-Tests in `tests/e2e/support.ts` (`signInAs`, `seedDemoContent`, `uniqueName`,
-`watchForProblems`). `npm run test:e2e` startet selbst einen Server mit leerer Datenbank.
+`watchForProblems`). `npm run test:e2e` startet selbst einen Server mit leerer Datenbank. Gegen ein fertiges Paket:
+`E2E_BASE_URL=… E2E_DATA_DIR=… E2E_SERVER_LOG=<Ausgabe des Servers> npx playwright test --trace off`
+(der Server braucht dafür `SESSION_COOKIE_INSECURE=1`; `mailLink()` liest Links aus E-Mails dann aus dem Protokoll).
 
 **Ausprobieren beim Bauen.** Eigener Server mit eigener Datenbank:
 `NEXT_DIST_DIR=.next-<name> DATA_DIR=<ordner> AI_PROVIDER=mock npx next dev -p <port>`;

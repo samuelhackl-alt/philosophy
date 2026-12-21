@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { signInAs, uniqueName, watchForProblems } from "./support";
+import { mailLink, signInAs, uniqueName, watchForProblems } from "./support";
 
 /**
  * Die Kontoseiten von Anfang bis Ende: Konto erstellen, Themen wählen, abmelden, anmelden,
@@ -107,9 +107,8 @@ test("Konto erstellen, Themen wählen, anmelden, Passwort zurücksetzen, Profil 
   await page.getByLabel("E-Mail-Adresse").fill(email);
   await page.getByRole("button", { name: "Link schicken" }).click();
   await expect(page.getByText("Wenn es zu dieser Adresse ein Konto gibt, ist eine E-Mail mit einem Link unterwegs.")).toBeVisible();
-  const resetLink = await page.getByTestId("dev-link").getAttribute("href");
-  expect(resetLink).toContain("/passwort-zuruecksetzen/");
-  await page.goto(new URL(resetLink ?? "", page.url()).pathname);
+  const resetLink = await mailLink(page, { to: email, contains: "/passwort-zuruecksetzen/" });
+  await page.goto(resetLink);
   await page.getByLabel("Neues Passwort", { exact: true }).fill(secondPassword);
   await page.getByRole("button", { name: "Passwort speichern und anmelden" }).click();
   await expect(page).toHaveURL(/\/$/);
@@ -117,7 +116,7 @@ test("Konto erstellen, Themen wählen, anmelden, Passwort zurücksetzen, Profil 
 
   // Der Link gilt nur einmal: beim zweiten Versuch führt der Weg zu einem neuen.
   await signOut(page);
-  await page.goto(new URL(resetLink ?? "", page.url()).pathname);
+  await page.goto(resetLink);
   await page.getByLabel("Neues Passwort", { exact: true }).fill("noch-ein-anderes-wort-31");
   await page.getByRole("button", { name: "Passwort speichern und anmelden" }).click();
   await expect(page.getByText("Dieser Link ist abgelaufen oder wurde schon benutzt.")).toBeVisible();
@@ -272,15 +271,15 @@ test("E-Mail-Adresse bestätigen braucht einen Klick; ein falscher Link sagt, wi
   // „Erneut senden“ zeigt ohne Mailversand den Link als Entwicklungshilfe.
   await page.getByRole("button", { name: "Erneut senden" }).click();
   await expect(page.getByText("Die E-Mail mit dem Bestätigungslink ist unterwegs.")).toBeVisible();
-  const link = await page.getByTestId("dev-link").getAttribute("href");
-  expect(link).toContain("/email-bestaetigen/");
+  // (Die erste Nachricht kam beim Erstellen des Kontos, diese ist die zweite.)
+  const link = await mailLink(page, { to: `${username}@example.org`, contains: "/email-bestaetigen/", count: 2 });
 
   // Das Öffnen des Links allein bestätigt nichts.
-  await page.goto(new URL(link ?? "", page.url()).pathname);
+  await page.goto(link);
   await page.goto("/einstellungen");
   await expect(page.getByText("Noch nicht bestätigt")).toBeVisible();
 
-  await page.goto(new URL(link ?? "", page.url()).pathname);
+  await page.goto(link);
   await page.getByRole("button", { name: "E-Mail-Adresse bestätigen" }).click();
   await expect(page.getByText("Deine E-Mail-Adresse ist bestätigt.")).toBeVisible();
   await page.goto("/einstellungen");
@@ -288,7 +287,7 @@ test("E-Mail-Adresse bestätigen braucht einen Klick; ein falscher Link sagt, wi
   await expect(page.getByRole("button", { name: "Erneut senden" })).toHaveCount(0);
 
   // Ein verbrauchter Link.
-  await page.goto(new URL(link ?? "", page.url()).pathname);
+  await page.goto(link);
   await page.getByRole("button", { name: "E-Mail-Adresse bestätigen" }).click();
   await expect(page.getByText("Dieser Link ist abgelaufen oder wurde schon benutzt.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Zu den Einstellungen" })).toBeVisible();

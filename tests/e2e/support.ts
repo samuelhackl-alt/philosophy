@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 import type { BrowserContext, Page } from "@playwright/test";
 
@@ -43,6 +44,35 @@ export async function signInAs(context: BrowserContext, username: string, option
 /** Spielt die Beispielinhalte ein (fiktive Köpfe, Thinkles, Essays). Mehrfaches Aufrufen schadet nicht. */
 export function seedDemoContent(): void {
   runScript("scripts/seed.ts", []);
+}
+
+/**
+ * Der Pfad des Links aus einer E-Mail der Plattform. Beim Entwickeln zeigt die Seite den Link als
+ * Hilfe an (`data-testid="dev-link"`). Im Betrieb erscheint er dort nie; ohne Mailversand steht die
+ * Nachricht dann nur im Protokoll des Servers. Läuft der Test gegen ein fertiges Paket, liest er
+ * sie dort: `E2E_SERVER_LOG=<Datei mit der Ausgabe des Servers>`.
+ *
+ * `count`: die wievielte Nachricht mit einem solchen Link an diese Adresse gemeint ist (Standard 1).
+ */
+export async function mailLink(page: Page, options: { to: string; contains: string; count?: number }): Promise<string> {
+  const logFile = process.env.E2E_SERVER_LOG;
+  if (!logFile) {
+    const href = await page.getByTestId("dev-link").getAttribute("href");
+    if (!href?.includes(options.contains)) throw new Error(`Unerwarteter Link aus der E-Mail: ${href}`);
+    return new URL(href, page.url()).pathname;
+  }
+  const wanted = options.count ?? 1;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const links = readFileSync(logFile, "utf8")
+      .split("[E-Mail nicht versendet")
+      .filter((mail) => mail.includes(`An: ${options.to}\n`))
+      .flatMap((mail) => mail.match(/https?:\/\/\S+/g) ?? [])
+      .filter((url) => url.includes(options.contains));
+    const link = links[wanted - 1];
+    if (link) return new URL(link).pathname;
+    await page.waitForTimeout(250);
+  }
+  throw new Error(`Keine E-Mail an ${options.to} mit einem Link auf ${options.contains} im Protokoll gefunden.`);
 }
 
 /** Sammelt Fehler aus der Browser-Konsole und Verstöße gegen die Content-Security-Policy. */

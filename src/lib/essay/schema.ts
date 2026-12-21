@@ -11,6 +11,8 @@
  */
 import { z } from "zod";
 
+import "@/lib/zod-config";
+
 import type {
   EssayBlock,
   EssayBlockquote,
