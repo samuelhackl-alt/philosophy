@@ -493,9 +493,29 @@
 .blow__dial .dial__value.is-over {
   stroke: var(--danger);
 }
+/* Fokus im Gedanken: der feine Ring um die Blase wird kräftiger; die Kapsel hat keinen Ring
+   und bekommt darum einen Umriss. */
+.blow__bubble:focus-within .dial__track {
+  stroke: var(--ink-3);
+  stroke-width: 1.5;
+}
+.blow__bubble--capsule:focus-within {
+  outline: 1.5px solid var(--ink-3);
+  outline-offset: 7px;
+}
+/* Der Zähler bleibt am unteren Rand der Fläche stehen, auch wenn die Blase zur langen Kapsel
+   geworden ist und ihr Ende außerhalb des sichtbaren Teils liegt. */
 .blow__count {
-  min-height: 13px;
-  margin: 0;
+  position: sticky;
+  bottom: 6px;
+  z-index: 1;
+  min-height: 25px;
+  margin: 0 0 -6px;
+  padding: 6px 12px;
+  border-radius: var(--r-pill);
+}
+.blow__count:not(:empty) {
+  background: var(--surface);
 }
 
 /* Antwort: wem und worauf */
@@ -550,6 +570,8 @@
 
 /* Themen: am iPhone eine Reihe zum Wischen, aufgeklappt („Alle Themen“) und ab 700 px umbrochen */
 .pick__more {
+  padding: 16px 0;
+  margin: -16px 0;
   cursor: pointer;
   text-decoration: underline;
   text-decoration-thickness: 1px;
@@ -610,6 +632,13 @@
 .composer--page .blow {
   min-height: clamp(280px, 44dvh, 400px);
 }
+/* über der angedockten Leiste mit „Teilen“ */
+.composer--page .blow__count {
+  bottom: calc(var(--kb) + 82px + env(safe-area-inset-bottom, 0px));
+}
+.composer--page .blow__count:not(:empty) {
+  background: var(--space);
+}
 .composer--page .rec__stage {
   flex: none;
 }
@@ -641,6 +670,9 @@
   }
   .composer--page {
     padding-bottom: 0;
+  }
+  .composer--page .blow__count {
+    bottom: 8px;
   }
   .composer--page .composer__dock {
     position: static;

@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 
 import { Page } from "@/components/shell/page";
-import { SearchForm } from "@/components/shell/search-form";
 import { PEOPLE_MAX_PAGE, PEOPLE_PAGE_SIZE, PEOPLE_SORTS, PEOPLE_SORT_LABELS, type PeopleSort, parsePeoplePage, parsePeopleSort, peopleHref } from "@/components/profile/logic";
 import { PersonRow } from "@/components/social/person-row";
 import { first, type Query } from "@/components/topic/logic";
@@ -56,7 +55,7 @@ export default async function PeoplePage({ searchParams }: PeoplePageProps) {
   const suggestions = viewer && page === 1 ? suggestPeople(viewer.id, 3) : [];
 
   return (
-    <Page title="Köpfe" lead="Menschen, die hier denken. Folge denen, deren Gedanken dich weiterbringen." tools={<SearchForm />} className="page--koepfe">
+    <Page title="Köpfe" lead="Menschen, die hier denken. Folge denen, deren Gedanken dich weiterbringen." className="page--koepfe">
       {suggestions.length > 0 ? (
         <section className="koepfe__suggest" aria-labelledby="koepfe-aehnlich">
           <h2 className="sectionlabel" id="koepfe-aehnlich">

@@ -99,7 +99,7 @@ test.describe("Thinkle erstellen", () => {
     await page.goto("/neu?art=audio");
     await expect(page.getByRole("button", { name: "Audio", exact: true })).toHaveAttribute("aria-pressed", "true");
     await page.getByRole("button", { name: "Aufnahme starten" }).click();
-    await expect(page.getByText("Aufnahme läuft")).toBeVisible();
+    await expect(page.getByText("Aufnahme läuft", { exact: true })).toBeVisible();
     await page.waitForTimeout(2000);
     await page.getByRole("button", { name: "Aufnahme stoppen" }).click();
 
@@ -113,7 +113,7 @@ test.describe("Thinkle erstellen", () => {
     expectNoProblems(problems);
   });
 
-  test("Video auf /neu aufnehmen und teilen – „Teilen“ wartet auf die Aufnahme", async ({ page, context }) => {
+  test("Video auf /neu aufnehmen und teilen – nicht ohne Beschreibung", async ({ page, context }) => {
     const problems = watchForProblems(page);
     await signInAs(context, uniqueName("filmerin"));
     const caption = `Ein Blick auf den Schreibtisch ${uniqueName("v")}`;
@@ -121,7 +121,7 @@ test.describe("Thinkle erstellen", () => {
     await page.goto("/neu?art=video");
     await page.getByRole("button", { name: "Kamera einschalten" }).click();
     await page.getByRole("button", { name: "Aufnahme starten" }).click();
-    await expect(page.getByText("Aufnahme läuft")).toBeVisible();
+    await expect(page.getByText("Aufnahme läuft", { exact: true })).toBeVisible();
     await page.waitForTimeout(2000);
     await page.getByRole("button", { name: "Aufnahme stoppen" }).click();
 

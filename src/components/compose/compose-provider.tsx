@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { loadReplyTargetAction } from "@/app/_actions/compose";
 import { Avatar } from "@/components/ui/avatar";
@@ -17,7 +18,7 @@ import type { TopicRef } from "@/server/posts/types";
 
 import type { ComposerHandle, SharedThinkle } from "./composer";
 import { createDraftStore, DraftContext } from "./drafts";
-import { COMPOSE_PATH, type ComposeMode, type ComposeQuery, composeLinkQuery, isPlainClick, type ReplyTarget, type TopicSuggestion } from "./logic";
+import { COMPOSE_MODES, COMPOSE_PATH, type ComposeMode, type ComposeQuery, composeLinkQuery, isPlainClick, modeFromHint, type ReplyTarget, type TopicSuggestion } from "./logic";
 import { ModeSwitch } from "./mode-switch";
 
 /** Wer hier teilt – so viel, wie der Kopf des Blatts zeigt. */
@@ -58,6 +59,18 @@ function ComposerPlaceholder() {
 // gebraucht wird (und kurz nach dem Laden der Seite schon einmal vorgewärmt).
 const loadComposer = () => import("./composer").then((module) => module.Composer);
 const LazyComposer = dynamic(loadComposer, { ssr: false, loading: ComposerPlaceholder });
+
+/**
+ * Welche Form ein Klick innerhalb eines Links meint: das Element mit `data-compose-art` – oder,
+ * in der Einladung des Denkraums (.prompt__modes), die Stelle des Zeichens: Text, Mikrofon, Kamera.
+ */
+function hintedMode(target: Element, anchor: HTMLAnchorElement): ComposeMode | null {
+  const hinted = target.closest("[data-compose-art]");
+  if (hinted && anchor.contains(hinted)) return modeFromHint(hinted.getAttribute("data-compose-art"));
+  const icon = target.closest(".prompt__modes > *");
+  if (!icon || !anchor.contains(icon) || !icon.parentElement) return null;
+  return COMPOSE_MODES[Array.from(icon.parentElement.children).indexOf(icon)] ?? null;
+}
 
 type ReplyState = { state: "none" } | { state: "loading" } | { state: "ready"; target: ReplyTarget } | { state: "missing" } | { state: "failed" };
 type Opening = { id: number; query: ComposeQuery; reply: ReplyState };
@@ -146,7 +159,7 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
       // Auf /neu selbst ist der Composer schon die Seite: dort wechselt der Link nur ihre Form.
       if (!query || window.location.pathname === COMPOSE_PATH) return;
       event.preventDefault();
-      open(query, anchor);
+      open({ ...query, mode: hintedMode(event.target, anchor) ?? query.mode }, anchor);
     };
     document.addEventListener("click", onClick, true);
     return () => document.removeEventListener("click", onClick, true);
@@ -165,10 +178,18 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
     else setQuestion(content);
   }, [close]);
 
-  const discard = useCallback(() => {
-    handle.current?.discard();
+  // Aus der Rückfrage heraus schließen: erst sie, dann das Blatt. Gingen beide im selben Zug zu,
+  // läge die Rückfrage noch über der Seite, wenn das Blatt den Fokus zurückgeben will – und er
+  // ginge verloren.
+  const closeFromQuestion = useCallback(() => {
+    flushSync(() => setQuestion(null));
     close();
   }, [close]);
+
+  const discard = useCallback(() => {
+    handle.current?.discard();
+    closeFromQuestion();
+  }, [closeFromQuestion]);
 
   const onShared = useCallback(
     (shared: SharedThinkle) => {
@@ -258,7 +279,7 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
                       Zurück zur Aufnahme
                     </Button>
                   ) : (
-                    <Button variant="primary" onClick={close}>
+                    <Button variant="primary" onClick={closeFromQuestion}>
                       Später weiterschreiben
                     </Button>
                   )}

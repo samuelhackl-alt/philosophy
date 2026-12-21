@@ -1,0 +1,219 @@
+import { execFileSync } from "node:child_process";
+
+import { expect, test } from "@playwright/test";
+
+import { dataDir, seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
+
+/**
+ * Themen und Köpfe: einem Thema folgen und es zuerst finden, Beiträge nach Resonanz ordnen,
+ * einem Kopf folgen, die Reiter eines Profils, ein Profil melden, „Mehr laden“ bei den Köpfen.
+ */
+
+/** Ein Beispielprofil mit Thinkles, einem Essay und Antworten (aus den Beispielinhalten). */
+const KOPF = { username: "helenebrandt", name: "Helene Brandt" };
+
+/** Liest einen Wert aus der Datenbank des getesteten Servers. */
+function readFromDb(sql: string): string {
+  const script = `
+    const Database = require("better-sqlite3");
+    const db = new Database(process.argv[1] + "/thinkle.db", { readonly: true });
+    const row = db.prepare(process.argv[2]).get();
+    process.stdout.write(row ? String(Object.values(row)[0]) : "");
+  `;
+  return execFileSync("node", ["-e", script, dataDir, sql], { encoding: "utf8" }).trim();
+}
+
+/** Prüft am Ende, dass die Konsole sauber blieb (vorab geladene Seiten anderer Bereiche zählen nicht). */
+function expectNoProblems(problems: string[]): void {
+  expect(problems.filter((problem) => !problem.includes("_rsc=") && !problem.includes("404"))).toEqual([]);
+}
+
+test.beforeAll(() => {
+  seedDemoContent();
+});
+
+test("Gäste sehen Themen und Köpfe und werden beim Folgen eingeladen", async ({ page }) => {
+  const problems = watchForProblems(page);
+  await page.goto("/themen");
+  await expect(page.getByRole("heading", { level: 1, name: "Themen" })).toBeVisible();
+  await expect(page.getByRole("list", { name: /Themen als Blasen/ }).getByRole("link").first()).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "Alle Themen" })).toBeVisible();
+
+  await page.locator(".themarow").first().getByRole("button", { name: /folgen$/ }).click();
+  const invite = page.getByRole("dialog");
+  await expect(invite).toContainText("Um Themen zu folgen, brauchst du ein Konto.");
+  await page.keyboard.press("Escape");
+  await expect(invite).toBeHidden();
+
+  await page.goto("/koepfe");
+  await expect(page.getByRole("heading", { level: 1, name: "Köpfe" })).toBeVisible();
+  await expect(page.locator(".koepfe__list .kopf").first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Konto erstellen" }).last()).toBeVisible();
+
+  const missing = await page.goto("/koepfe/diesen_kopf_gibt_es_nicht");
+  expect(missing?.status()).toBe(404);
+  const unknownTopic = await page.goto("/themen/dieses-thema-gibt-es-nicht");
+  expect(unknownTopic?.status()).toBe(404);
+  expectNoProblems(problems);
+});
+
+test("einem Thema folgen und es auf /themen zuerst finden", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  await signInAs(context, uniqueName("themen"));
+  await page.goto("/themen");
+
+  // Das letzte Thema der Liste: steht ohne Folgen sicher nicht vorn.
+  const row = page.locator(".themarow").last();
+  const name = (await row.getByRole("heading").innerText()).trim();
+  const followers = row.locator('[data-stat="folgende"] .num');
+  const before = Number(await followers.innerText());
+  await row.getByRole("button", { name: `Thema ${name} folgen` }).click();
+  await expect(row.getByRole("button", { name: `Du folgst dem Thema ${name}. Nicht mehr folgen` })).toHaveAttribute("aria-pressed", "true");
+  await expect(followers).toHaveText(String(before + 1));
+
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 2, name: "Deine Themen" })).toBeVisible();
+  await expect(page.locator(".themarow").first().getByRole("heading")).toHaveText(name);
+  await expect(page.getByRole("heading", { level: 2, name: "Weitere Themen" })).toBeVisible();
+  expectNoProblems(problems);
+});
+
+test("ein Thema nach Resonanz ordnen", async ({ page }) => {
+  const problems = watchForProblems(page);
+  const slug = readFromDb(
+    "select t.slug from topics t join post_topics pt on pt.topic_id = t.id join posts p on p.id = pt.post_id where p.status = 'published' and p.reply_to_id is null group by t.id order by count(*) desc limit 1",
+  );
+  expect(slug).not.toBe("");
+  await page.goto(`/themen/${slug}`);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Thinkle zu diesem Thema" })).toHaveAttribute("href", `/neu?thema=${slug}`);
+
+  const tabs = page.getByRole("navigation", { name: "Reihenfolge der Beiträge" });
+  await expect(tabs.getByRole("link", { name: "Neu" })).toHaveAttribute("aria-current", "page");
+  await expect(page.locator("article.post").first()).toBeVisible();
+
+  await tabs.getByRole("link", { name: "Resonanz" }).click();
+  await expect(page).toHaveURL(new RegExp(`/themen/${slug}\\?sort=resonanz$`));
+  await expect(tabs.getByRole("link", { name: "Resonanz" })).toHaveAttribute("aria-current", "page");
+  await expect(page.locator("article.post").first()).toBeVisible();
+
+  // Nach Resonanz geordnet: die Zahlen in den Resonanz-Knöpfen fallen nicht wieder an.
+  const counts = await page.locator("article.post").evaluateAll((articles) =>
+    articles.map((article) => {
+      const button = Array.from(article.querySelectorAll("button")).find((item) => /Resonanz/.test(item.getAttribute("aria-label") ?? item.textContent ?? ""));
+      const digits = (button?.textContent ?? "").replace(/\D/g, "");
+      return digits ? Number(digits) : 0;
+    }),
+  );
+  expect(counts.length).toBeGreaterThan(0);
+  expect(counts[0]).toBe(Math.max(...counts));
+
+  await expect(page.getByRole("complementary").getByRole("heading", { name: "Verwandte Themen" })).toBeVisible();
+  expectNoProblems(problems);
+});
+
+test("einem Kopf auf dem Profil folgen: die Zahl der Folgenden geht mit", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  const me = uniqueName("folgt");
+  await signInAs(context, me);
+  await page.goto(`/koepfe/${KOPF.username}`);
+  await expect(page.getByRole("heading", { level: 1, name: KOPF.name })).toBeVisible();
+  await expect(page.locator(".profil").getByText("Beispielprofil")).toBeVisible();
+  await expect(page.locator(".profil").getByText(/^Dabei seit /)).toBeVisible();
+
+  const followers = page.locator('.profil [data-stat="folgende"] .num');
+  const before = Number(await followers.innerText());
+  await page.locator(".profil").getByRole("button", { name: `${KOPF.name} folgen` }).click();
+  await expect(followers).toHaveText(String(before + 1));
+  await expect(page.locator(".profil").getByRole("button", { name: `Du folgst ${KOPF.name}. Nicht mehr folgen` })).toHaveAttribute("aria-pressed", "true");
+
+  // Die Liste „Folgende“ nennt das eigene Konto; „Folgt“ zeigt, wem der Kopf folgt.
+  await page.locator('.profil a[data-stat="folgende"]').click();
+  await expect(page).toHaveURL(new RegExp(`/koepfe/${KOPF.username}/folgende$`));
+  await expect(page.getByRole("heading", { level: 1, name: "Folgende" })).toBeVisible();
+  await expect(page.locator(`.kopf a[href="/koepfe/${me}"]`)).toBeVisible();
+  await page.goto(`/koepfe/${KOPF.username}/folgt`);
+  await expect(page.getByRole("heading", { level: 1, name: "Folgt" })).toBeVisible();
+
+  // Das eigene Profil: „Profil bearbeiten“ statt „Folgen“, kein „Melden“.
+  await page.goto(`/koepfe/${me}`);
+  await expect(page.getByRole("link", { name: "Profil bearbeiten" })).toHaveAttribute("href", "/einstellungen");
+  await expect(page.locator(".profil").getByRole("button", { name: /folgen/i })).toHaveCount(0);
+  expectNoProblems(problems);
+});
+
+test("die Reiter eines Profils zeigen Thinkles, Essays und Antworten", async ({ page }) => {
+  const problems = watchForProblems(page);
+  await page.goto(`/koepfe/${KOPF.username}`);
+  const tabs = page.getByRole("navigation", { name: `Beiträge von ${KOPF.name}` });
+  const posts = page.locator("article.post");
+
+  await expect(tabs.getByRole("link", { name: /^Thinkles/ })).toHaveAttribute("aria-current", "page");
+  await expect(posts.first()).toBeVisible();
+  for (const label of await posts.evaluateAll((items) => items.map((item) => item.getAttribute("aria-label") ?? ""))) {
+    expect(label).toMatch(/^(Thinkle|Audio|Video) von /);
+  }
+
+  await tabs.getByRole("link", { name: /^Essays/ }).click();
+  await expect(page).toHaveURL(/\?tab=essays$/);
+  await expect(tabs.getByRole("link", { name: /^Essays/ })).toHaveAttribute("aria-current", "page");
+  await expect(posts.first()).toHaveAttribute("aria-label", `Essay von ${KOPF.name}`);
+  for (const label of await posts.evaluateAll((items) => items.map((item) => item.getAttribute("aria-label") ?? ""))) {
+    expect(label).toMatch(/^Essay von /);
+  }
+
+  await tabs.getByRole("link", { name: /^Antworten/ }).click();
+  await expect(page).toHaveURL(/\?tab=antworten$/);
+  await expect(posts.first()).toHaveAttribute("aria-label", /^(Antwort|Replik) von /);
+  for (const label of await posts.evaluateAll((items) => items.map((item) => item.getAttribute("aria-label") ?? ""))) {
+    expect(label).toMatch(/^(Antwort|Replik) von /);
+  }
+  expectNoProblems(problems);
+});
+
+test("ein Profil melden", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  await signInAs(context, uniqueName("melder"));
+  await page.goto(`/koepfe/${KOPF.username}`);
+
+  const menu = page.locator("summary", { has: page.locator(".iconbtn") }).and(page.getByLabel(`Mehr zum Profil von ${KOPF.name}`));
+  await menu.click();
+  await expect(page.getByRole("button", { name: "Link kopieren" })).toBeVisible();
+  await page.getByRole("button", { name: "Melden" }).click();
+
+  const report = page.getByRole("dialog", { name: /melden/i });
+  await expect(report).toBeVisible();
+  await report.getByRole("radio").first().check();
+  const details = report.getByRole("textbox");
+  if (await details.count()) await details.first().fill("Nur ein Test der Meldung.");
+  await report.getByRole("button", { name: "Meldung absenden" }).click();
+  await expect(report.getByText("Deine Meldung ist bei der Moderation angekommen.")).toBeVisible();
+  await report.getByRole("button", { name: "Fertig" }).click();
+  await expect(report).toBeHidden();
+  expectNoProblems(problems);
+});
+
+test("„Mehr laden“ bei den Köpfen", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  // Eine Seite fasst 20 Köpfe: es braucht mindestens 21 aktive Konten.
+  const have = Number(readFromDb("select count(*) from users where status = 'active'"));
+  for (let index = have; index < 22; index += 1) await signInAs(context, uniqueName("kopf"));
+  await context.clearCookies();
+
+  await page.goto("/koepfe?sort=neu");
+  const tabs = page.getByRole("navigation", { name: "Reihenfolge der Köpfe" });
+  await expect(tabs.getByRole("link", { name: "Neu" })).toHaveAttribute("aria-current", "page");
+  const rows = page.locator(".koepfe__list .kopf");
+  await expect(rows).toHaveCount(20);
+
+  const more = page.getByRole("link", { name: "Mehr laden" });
+  await expect(more).toHaveAttribute("href", "/koepfe?sort=neu&seite=2");
+  await more.click();
+  await expect(page).toHaveURL(/\/koepfe\?sort=neu&seite=2$/);
+  await expect.poll(() => rows.count()).toBeGreaterThan(20);
+
+  await tabs.getByRole("link", { name: "Folgende" }).click();
+  await expect(page).toHaveURL(/\/koepfe\?sort=folgende$/);
+  await expect(rows).toHaveCount(20);
+  expectNoProblems(problems);
+});

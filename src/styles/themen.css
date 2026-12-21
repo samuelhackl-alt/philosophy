@@ -9,7 +9,20 @@
 }
 .themenfeld .themabubbles {
   justify-content: center;
-  gap: 12px;
+  gap: 8px;
+}
+/* Am Telefon dieselben Blasen kleiner: drei bis vier in einer Reihe */
+.themenfeld .themabubble {
+  width: calc(var(--d) * 0.72);
+  height: calc(var(--d) * 0.72);
+  gap: 3px;
+}
+.themenfeld .themabubble b {
+  max-width: 90%;
+  font-size: 12px;
+}
+.themenfeld .themabubble span {
+  font-size: 10.5px;
 }
 
 /* ---------- Übersicht: Liste ---------- */
@@ -189,6 +202,18 @@
     gap: 18px;
     max-width: 880px;
     margin: 0 auto;
+  }
+  .themenfeld .themabubble {
+    width: var(--d);
+    height: var(--d);
+    gap: 4px;
+  }
+  .themenfeld .themabubble b {
+    max-width: 78%;
+    font-size: 15px;
+  }
+  .themenfeld .themabubble span {
+    font-size: 11.5px;
   }
   .themalist {
     grid-template-columns: repeat(2, minmax(0, 1fr));

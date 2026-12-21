@@ -1,33 +1,83 @@
 /* ---------- 12 · Essay: die Leseansicht ----------
    Ohne Navigation (.page--bare), nur „zurück“. Umschlagmotiv: Newtonsche Ringe (.essay__rings).
-   Fließtext ist .prose (content.css); hier stehen Kopf, Zitat, Fußnoten, Fuß und Herkunft.
-   Ab 1000 px: Verfasserzeile links, Text in der Mitte, Fußnoten als Randnotizen. */
-.page--essay .topbar {
-  background: transparent;
-  position: relative;
+
+   Aufbau:  .reading > .readbar + .essay__rings
+                     + article.essay( .essay__head + .essay__rail( .byline + .toc ) + .essay__body )
+                     + .essay__more( .origin, .author, Repliken, Gespräch, Weiterlesen )
+
+   Der Text (.essay__text.prose) ist das HTML unseres Renderers (src/lib/essay/render.ts):
+   p, h2, h3, blockquote, ul, ol, hr, pre, code, a, strong, em, sup.essay-fn-ref und am Ende
+   section.essay-footnotes mit .essay-fn-text und .essay-fn-back.
+
+   Bis 999 px eine Spalte. Ab 1000 px steht links neben dem Text eine Schiene mit Verfasserzeile
+   und Inhaltsverzeichnis; ab 1280 px rückt der Text in die Mitte. */
+
+.page--essay {
+  /* Höhe der Leiste über dem Text: so weit ragen die Ringe nach oben */
+  --bar: calc(var(--topbar-h) + env(safe-area-inset-top, 0px));
+  /* Seitenrand der Lesespalte */
+  --read-gutter: 20px;
 }
+/* Die Leiste rollt mit dem Text weg: beim Lesen bleibt nur die Fortschrittslinie. */
+.page--essay > .topbar {
+  position: relative;
+  background: transparent;
+}
+.page--essay .topbar__tools {
+  gap: 2px;
+}
+/* Die Antwortleiste dockt hier nicht an: sie steht am Ende des Gesprächs, der Text bleibt frei. */
+body:has(.page--essay) {
+  --dock: env(safe-area-inset-bottom, 0px);
+}
+.page--essay .replybar {
+  position: static;
+  z-index: auto;
+  margin-top: 8px;
+  padding: 12px 0 4px;
+  background: none;
+}
+
 .reading {
   position: relative;
 }
-.essay {
-  position: relative;
-  padding: 0 20px 56px;
-}
-.essay__rings {
-  position: absolute;
+
+/* Lesefortschritt: eine feine Linie am oberen Rand des Fensters */
+.readbar {
+  position: fixed;
   top: 0;
+  left: 0;
   right: 0;
+  z-index: calc(var(--z-bar) + 1);
+  height: 3px;
+  pointer-events: none;
+}
+.readbar__fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+}
+
+.essay__rings.rings {
+  inset: calc(-1 * var(--bar)) 0 auto auto;
   width: min(96vw, 400px);
   height: min(96vw, 400px);
-  pointer-events: none;
-  color: oklch(var(--cover-ring-lc) var(--h));
   -webkit-mask: radial-gradient(circle at 100% 0, #000 18%, transparent 70%);
   mask: radial-gradient(circle at 100% 0, #000 18%, transparent 70%);
 }
-.essay__rings svg {
-  width: 100%;
-  height: 100%;
+
+.essay,
+.essay__more {
+  position: relative;
+  padding: 0 max(var(--read-gutter), env(safe-area-inset-right, 0px)) 0 max(var(--read-gutter), env(safe-area-inset-left, 0px));
 }
+.essay {
+  scroll-margin-top: 12px;
+}
+
+/* ---------- Kopf ---------- */
 .essay__head {
   position: relative;
   padding-top: 18px;
@@ -35,8 +85,9 @@
 .essay__kicker {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 7px;
-  margin-bottom: 14px;
+  margin: 0 0 14px;
   color: var(--ink-2);
   font: 500 12.5px/1 var(--font-ui);
 }
@@ -44,351 +95,882 @@
   width: 17px;
   height: 17px;
 }
-.essay__head .themen {
-  margin-top: 12px;
+.essay__kicker .badge {
+  margin-left: 6px;
 }
 .essay__title {
-  max-width: 9.5em;
-  font: 300 var(--th-3xl)/1.05 var(--font-thought);
-  letter-spacing: -.022em;
+  max-width: 11em;
+  margin: 0;
+  font: 300 var(--th-3xl) / 1.05 var(--font-thought);
+  letter-spacing: -0.022em;
   text-wrap: balance;
   overflow-wrap: break-word;
+  -webkit-hyphens: auto;
+  hyphens: auto;
 }
 .essay__sub {
-  margin-top: 12px;
-  max-width: 20em;
+  max-width: 22em;
+  margin: 12px 0 0;
   color: var(--ink-2);
   font: italic 300 20px/1.3 var(--font-thought);
   text-wrap: balance;
+}
+.essay__head .themen {
+  margin-top: 12px;
+}
+/* „Replik auf …“ und „Ausgebaut aus einer Thinkle“ */
+.essay__context {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  margin-top: 14px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font: 400 14px/1.4 var(--font-ui);
+}
+.essay__context + .essay__context {
+  margin-top: 0;
+}
+.essay__context > span {
+  flex: 1;
+  min-width: 0;
+  text-wrap: pretty;
+}
+.essay__context b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.essay__context .ico {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.essay__context .ico:last-child {
+  width: 18px;
+  height: 18px;
+  color: var(--ink-3);
+}
+.essay__context--gone {
+  color: var(--ink-3);
+}
+.essay__context:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* ---------- Verfasserzeile und Inhaltsverzeichnis ---------- */
+.essay__rail {
+  position: relative;
 }
 .byline {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-top: 22px;
-  padding-bottom: 22px;
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
+}
+.essay__head:has(.essay__context) + .essay__rail .byline {
+  margin-top: 0;
+}
+.essay__head:not(:has(.essay__context)) + .essay__rail .byline {
+  margin-top: 20px;
+  border-top: 0;
+  padding-top: 2px;
+}
+.byline .avatar {
+  flex: none;
 }
 .byline__text {
   margin: 0;
   min-width: 0;
 }
 .byline__name {
-  display: block;
+  position: relative;
+  display: inline-block;
+  color: var(--ink);
   font: 600 14.5px/1.25 var(--font-ui);
+}
+/* Tippfläche des Namens: 44 px hoch, ohne die Zeile zu strecken */
+.byline__name::after {
+  content: "";
+  position: absolute;
+  inset: -13px -8px;
+}
+.byline__name:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 4px;
 }
 .byline__meta {
   display: block;
   color: var(--ink-3);
-  font: 400 13px/1.3 var(--font-ui);
+  font: 400 13px/1.4 var(--font-ui);
 }
-.prose .fnref {
-  font: 600 .64em/1 var(--font-ui);
-  vertical-align: super;
-  line-height: 0;
-  color: var(--accent);
+.toc {
+  display: none;
 }
-.prose .fnref a {
+
+/* ---------- Text ---------- */
+.essay__body {
   position: relative;
-  padding: 14px 10px;
-  margin: -14px -8px -14px -9px;
-  color: inherit;
-  text-decoration: none;
 }
-.quote {
+.essay__body > .veto,
+.essay__body > .post__note,
+.essay__pending {
+  margin-top: 20px;
+}
+.essay__text {
+  /* Lesemaß: rund 66 Zeichen je Zeile */
+  max-width: 34em;
+  padding-top: 26px;
+  -webkit-hyphens: auto;
+  hyphens: auto;
+  -webkit-hyphenate-limit-before: 4;
+  -webkit-hyphenate-limit-after: 4;
+  -webkit-hyphenate-limit-lines: 2;
+  hyphenate-limit-chars: 9 4 4;
+  hanging-punctuation: first;
+  font-variant-numeric: oldstyle-nums proportional-nums;
+  font-kerning: normal;
+  scroll-margin-top: 12px;
+}
+.essay__text h2,
+.essay__text h3 {
+  -webkit-hyphens: manual;
+  hyphens: manual;
+  /* Sprünge aus dem Inhaltsverzeichnis landen mit Luft nach oben */
+  scroll-margin-top: 28px;
+}
+.essay__text h2 {
+  margin-top: 2em;
+}
+.essay__text h3 {
+  font-style: italic;
+  font-weight: 400;
+  font-size: 1.08em;
+}
+.essay__text h2 + h3 {
+  margin-top: 0.9em;
+}
+.essay__text em {
+  font-style: italic;
+}
+.essay__text a {
+  overflow-wrap: anywhere;
+}
+.essay__text a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+/* Zitat: der Satz eines anderen, groß und kursiv, ohne Strich am Rand */
+.essay__text > blockquote {
   margin: 1.7em 0 1.8em;
-  padding-left: .2em;
-}
-.quote blockquote {
-  margin: 0;
-  padding: 0;
+  padding: 0 0 0 0.2em;
   border: 0;
   color: var(--ink);
   font: italic 300 25px/1.32 var(--font-thought);
-  letter-spacing: -.012em;
-  text-indent: -.44em;
+  letter-spacing: -0.012em;
+  -webkit-hyphens: manual;
+  hyphens: manual;
   text-wrap: balance;
 }
-.quote blockquote p {
-  margin: 0;
+.essay__text > blockquote p {
+  margin: 0 0 0.6em;
+  text-wrap: balance;
 }
-.quote figcaption {
-  margin-top: 12px;
+.essay__text > blockquote > :last-child {
+  margin-bottom: 0;
+}
+/* Zitate in Listen und in Zitaten bleiben ruhig */
+.essay__text blockquote blockquote,
+.essay__text li blockquote {
+  margin: 0.8em 0;
+  padding-left: 1em;
+  border-left: 2px solid var(--line-2);
+  font: inherit;
+  font-style: italic;
   color: var(--ink-2);
-  font: 500 13px/1.3 var(--font-ui);
 }
-.quote figcaption::before {
+.essay__text li > p {
+  margin-bottom: 0.5em;
+}
+.essay__text li > ul,
+.essay__text li > ol {
+  margin: 0.3em 0 0.4em;
+}
+.essay__text hr {
+  margin: 2.4em auto;
+}
+/* Code bricht um, statt seitlich zu rollen: so bleibt jede Zeile ohne Wischen und per Tastatur lesbar. */
+.essay__text pre {
+  -webkit-hyphens: none;
+  hyphens: none;
+  font-variant-numeric: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+.essay__text code {
+  -webkit-hyphens: none;
+  hyphens: none;
+  font-variant-numeric: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Verweis auf eine Fußnote: kleine Ziffer, große Tippfläche */
+.essay-fn-ref {
+  font: 600 0.64em/1 var(--font-ui);
+  font-variant-numeric: lining-nums tabular-nums;
+  line-height: 0;
+  vertical-align: super;
+  -webkit-hyphens: none;
+  hyphens: none;
+}
+.prose .essay-fn-ref a {
+  position: relative;
+  padding: 0 1px;
+  color: var(--accent);
+  text-decoration: none;
+  /* Rücksprung aus der Fußnote: über der Zeile mit der Ziffer bleibt etwas Text zu sehen */
+  scroll-margin-top: 64px;
+}
+.essay-fn-ref a::after {
   content: "";
-  display: inline-block;
-  width: 18px;
-  height: 1px;
-  margin-right: 10px;
-  vertical-align: middle;
-  background: var(--ink-3);
+  position: absolute;
+  inset: -17px -17px;
 }
-.footnotes {
-  max-width: 34em;
-  margin-top: 2.2em;
-  padding-top: 14px;
+.prose .essay-fn-ref a:focus-visible {
+  outline-offset: 3px;
+}
+.prose .essay-fn-ref a:target {
+  border-radius: 3px;
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* Fußnoten am Ende des Textes */
+.essay-footnotes {
+  margin-top: 2.6em;
   color: var(--ink-2);
-  font: 400 15px/1.55 var(--font-thought);
+  font: 400 15.5px/1.55 var(--font-thought);
+  font-variant-numeric: normal;
 }
-.footnotes::before {
+.essay-footnotes::before {
   content: "";
   display: block;
   width: 64px;
   height: 1px;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
   background: var(--ink-3);
 }
-.footnotes li {
-  position: relative;
-  padding-left: 1.5em;
+.prose .essay-footnotes h2 {
+  margin: 0 0 10px;
+  color: var(--ink-2);
+  font: 600 var(--t-s) / 1.2 var(--font-ui);
+  letter-spacing: 0.005em;
 }
-.footnotes li + li {
-  margin-top: .6em;
+.prose .essay-footnotes ol {
+  margin: 0;
+  padding-left: 1.6em;
 }
-.footnotes .fn__n {
-  position: absolute;
-  left: 0;
-  top: .22em;
-  font: 600 11.5px/1.4 var(--font-ui);
+.prose .essay-footnotes li {
+  margin: 0;
+  padding: 5px 0 5px 0.2em;
+  border-radius: 4px;
+  scroll-margin-top: 48px;
+}
+.prose .essay-footnotes li::marker {
   color: var(--accent);
+  font: 600 11.5px/1 var(--font-ui);
 }
-.footnotes .fn__back {
+.essay-footnotes li:target {
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 6px var(--accent-soft);
+}
+.prose .essay-fn-back {
   position: relative;
-  display: inline-grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  margin-left: 4px;
-  vertical-align: -5px;
+  display: inline-block;
+  min-width: 24px;
+  margin-left: 2px;
   color: var(--ink-3);
+  font: 400 15px/1 var(--font-ui);
+  text-align: center;
+  text-decoration: none;
 }
-.footnotes .fn__back::after {
+.essay-fn-back::after {
   content: "";
   position: absolute;
-  inset: -11px;
+  inset: -15px -10px;
 }
-.footnotes .fn__back .ico {
-  width: 16px;
-  height: 16px;
-  transform: rotate(90deg) scaleX(-1);
-}
+
+/* ---------- Fuß des Textes: Resonanz, Antworten, Bibliothek, Teilen, Replik ---------- */
 .essay__foot {
   max-width: 34em;
-  margin-top: 36px;
-  padding-top: 8px;
+  margin-top: 40px;
   border-top: 1px solid var(--line);
 }
-.essay__actions {
+.essay__foot .actions {
+  margin-top: 0;
+  padding-top: 12px;
+}
+.essay__replik {
   display: flex;
-  align-items: center;
-  gap: 16px;
-  min-height: 76px;
   flex-wrap: wrap;
-}
-.essay__actions .reso__orb {
-  --d: 46px;
-}
-.essay__actions .reso__orb .num {
-  font-size: 12.5px;
-}
-.essay__actions .btn {
-  margin-left: auto;
-}
-.essay__repliken {
-  width: 100%;
-  display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  margin-top: -10px;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
+}
+.essay__replik-text {
+  flex: 1 1 14em;
+  margin: 0;
   color: var(--ink-2);
-  font: 500 13.5px/1 var(--font-ui);
+  font: 400 14px/1.45 var(--font-ui);
 }
-.essay__repliken .ico {
-  width: 18px;
-  height: 18px;
+.essay__replik-text b {
+  display: block;
+  color: var(--ink);
+  font-weight: 600;
 }
+.replik {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+}
+.replik__msg {
+  margin: 0;
+  color: var(--danger);
+  font: 400 13.5px/1.45 var(--font-ui);
+}
+.replik__msg:empty {
+  display: none;
+}
+
+/* ---------- unter dem Text ---------- */
+.essay__more {
+  padding-bottom: 40px;
+}
+.essay__more > * {
+  max-width: 34em;
+}
+.essay__more > .conv {
+  margin-top: 20px;
+  /* 19 px Serife · 34em: dieselbe Breite wie der Text */
+  max-width: calc(34 * var(--th-m));
+}
+.essay__more > .origin,
+.essay__more > .author,
+.essay__more > .essay__section {
+  max-width: calc(34 * var(--th-m));
+}
+
 /* Herkunft: die Thinkle, aus der der Essay gewachsen ist */
 .origin {
-  margin-top: 22px;
-  padding-top: 26px;
-  border-top: 1px solid var(--line);
   display: grid;
   justify-items: center;
-  gap: 16px;
+  gap: 18px;
+  padding: 28px 0 22px;
+  border-bottom: 1px solid var(--line);
   text-align: center;
 }
-.origin__label {
-  color: var(--ink-2);
-  font: 400 13.5px/1.4 var(--font-ui);
+.origin .root__bubble {
+  --d: min(calc(100vw - 2 * var(--read-gutter) - 40px), 280px);
+  margin: 0;
 }
-.origin__label b {
-  display: block;
+.origin .root__bubble .thought {
+  font-size: 17px;
+  line-height: 1.34;
+}
+.origin__text {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.origin__title {
+  margin: 0;
   color: var(--ink);
   font: 600 15px/1.3 var(--font-ui);
 }
-.origin__bubble {
-  --d: 236px;
-  width: var(--d);
-  height: var(--d);
-  display: grid;
-  place-items: center;
-  color: var(--ink);
-}
-.origin__bubble .thought {
-  max-width: none;
+.origin__label {
   margin: 0;
-  padding: 0 16%;
-  font-size: 15.5px;
-  line-height: 1.32;
-  text-align: center;
-  -webkit-hyphens: none;
-  hyphens: none;
+  color: var(--ink-2);
+  font: 400 13.5px/1.4 var(--font-ui);
 }
-.origin__bubble[data-fit] .thought {
+.origin__quote {
+  margin: 12px 0 4px;
   padding: 0;
+  border: 0;
+  font-size: 18px;
+  font-style: italic;
+  text-wrap: balance;
 }
 .origin__link {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 44px;
+  min-height: var(--tap);
   color: var(--accent);
-  font: 600 14px/1 var(--font-ui);
+  font: 600 14px/1.2 var(--font-ui);
 }
 .origin__link .ico {
+  flex: none;
   width: 18px;
   height: 18px;
 }
+.origin__link:focus-visible,
+.author__more:focus-visible,
+.author__name a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
 
-@media (min-width:700px) and (max-width:999.98px) {
-  .essay {
-    max-width: 680px;
-    margin: 0 auto;
+/* Wer geschrieben hat */
+.author {
+  padding: 24px 0;
+  border-bottom: 1px solid var(--line);
+}
+.author__card {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin-top: 14px;
+}
+.author__card > .avatar {
+  flex: none;
+}
+.author__text {
+  flex: 1;
+  min-width: 0;
+}
+.author__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0;
+  font: 400 23px/1.2 var(--font-thought);
+  letter-spacing: -0.012em;
+}
+.author__name a {
+  color: var(--ink);
+}
+.author__bio {
+  margin: 4px 0 0;
+  color: var(--ink-2);
+  font: 400 14.5px/1.45 var(--font-ui);
+  text-wrap: pretty;
+}
+.author__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 18px;
+  margin-top: 10px;
+}
+.author__more {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: var(--tap);
+  color: var(--ink-2);
+  font: 500 13.5px/1 var(--font-ui);
+}
+.author__more .ico {
+  width: 16px;
+  height: 16px;
+}
+
+/* Repliken und „Weiterlesen“: Essays als kleine Bücher */
+.essay__section {
+  padding: 22px 0 24px;
+  border-bottom: 1px solid var(--line);
+  scroll-margin-top: 12px;
+}
+.essay__section--next {
+  margin-top: 28px;
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+.essay__h {
+  margin: 0;
+  font: 600 15px/1.2 var(--font-ui);
+}
+.essay__h .num {
+  margin-left: 4px;
+  color: var(--ink-3);
+  font-weight: 500;
+}
+.essay__list {
+  display: grid;
+  gap: 20px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.essay__list .essaymini:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 8px;
+}
+.page--essay .conv {
+  scroll-margin-top: 12px;
+}
+
+@media (hover: hover) {
+  .essay__context:is(a):hover b,
+  .byline__name:hover,
+  .author__name a:hover {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.18em;
+  }
+  .origin__link:hover,
+  .author__more:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+  .toc__link:hover {
+    color: var(--ink);
+  }
+  .prose .essay-fn-back:hover {
+    color: var(--accent);
   }
 }
-/* breite Bildschirme: Textspalte links der Mitte, Fußnoten am Rand */
-@media (min-width:1000px) {
-  .page--essay .topbar {
-    max-width: 1180px;
-    margin: 0 auto;
-    padding: 0 40px;
-    height: 72px;
+
+/* ---------- iPad und schmale Fenster: eine Spalte, mittig ---------- */
+@media (min-width: 700px) and (max-width: 999.98px) {
+  .page--essay {
+    --read-gutter: 32px;
   }
-  .essay {
+  .page--essay > .topbar,
+  .essay,
+  .essay__more {
+    max-width: 744px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .page--essay > .topbar {
+    padding-left: 20px;
+    padding-right: 22px;
+  }
+  .essay__title {
+    font-size: 48px;
+    max-width: 12em;
+  }
+  .essay__sub {
+    font-size: 23px;
+  }
+  .essay__text {
+    font-size: 20px;
+  }
+  .essay__text,
+  .essay__foot,
+  .essay__more > * {
+    max-width: none;
+  }
+}
+
+/* ---------- breite Bildschirme: Schiene links, Text daneben ---------- */
+@media (min-width: 1000px) {
+  .page--essay {
+    --bar: 72px;
+    --read-gutter: 40px;
+  }
+  .page--essay > .topbar {
+    max-width: 1180px;
+    height: 72px;
+    margin: 0 auto;
+    padding: 0 30px 0 28px;
+  }
+  .page--essay > .page__grid {
+    max-width: none;
+  }
+  .essay,
+  .essay__more {
     display: grid;
-    grid-template-columns: 190px minmax(0,660px) 250px;
-    column-gap: 44px;
+    grid-template-columns: 200px minmax(0, 660px);
+    column-gap: 48px;
     justify-content: center;
     max-width: 1280px;
     margin: 0 auto;
-    padding: 0 40px 96px;
   }
-  .essay__rings {
-    width: 760px;
-    height: 760px;
+  .essay__rings.rings {
+    width: 420px;
+    height: 420px;
   }
   .essay__head {
-    grid-column: 2 / span 2;
+    grid-column: 2;
     padding-top: 36px;
-  }
-  .essay__title {
-    font-size: var(--th-4xl);
-    line-height: 1.0;
-    letter-spacing: -.03em;
-    max-width: 10em;
-  }
-  .essay__sub {
-    font-size: 27px;
-    margin-top: 20px;
-    max-width: none;
-  }
-  .essay__head .themen {
-    margin-top: 20px;
   }
   .essay__kicker {
     margin-bottom: 20px;
   }
-  .byline {
+  .essay__title {
+    max-width: none;
+    font-size: var(--th-4xl);
+    line-height: 1;
+    letter-spacing: -0.03em;
+  }
+  .essay__sub {
+    max-width: none;
+    margin-top: 20px;
+    font-size: 27px;
+  }
+  .essay__head .themen {
+    margin-top: 20px;
+  }
+  .essay__context {
+    margin-top: 22px;
+  }
+
+  /* Die Schiene läuft neben dem Text mit: Verfasserzeile, darunter das Inhaltsverzeichnis. */
+  .essay__rail {
     grid-column: 1;
     grid-row: 2;
     align-self: start;
     position: sticky;
     top: 28px;
+    max-height: calc(100vh - 56px);
+    max-height: calc(100dvh - 56px);
+    margin-top: 44px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  .essay__rail .byline,
+  .essay__head:not(:has(.essay__context)) + .essay__rail .byline {
     flex-direction: column;
     align-items: flex-start;
     gap: 12px;
-    margin-top: 38px;
+    margin: 0;
     padding: 0;
     border: 0;
   }
-  .byline .avatar {
-    --as: 44px;
+  .toc {
+    display: block;
+    margin-top: 28px;
+    padding-top: 20px;
+    border-top: 1px solid var(--line);
   }
-  .essay__body {
-    grid-column: 2 / span 2;
-    grid-row: 2;
+  .toc__title {
+    margin: 0 0 8px;
+    color: var(--ink-3);
+  }
+  .toc__list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .toc__link {
     position: relative;
-    display: grid;
-    grid-template-columns: minmax(0,660px) 250px;
-    column-gap: 44px;
+    display: block;
+    padding: 7px 4px 7px 14px;
+    border-left: 1px solid var(--line);
+    color: var(--ink-3);
+    font: 400 13.5px/1.35 var(--font-ui);
+    text-wrap: pretty;
+  }
+  .toc__item--sub .toc__link {
+    padding-left: 26px;
+    font-size: 13px;
+  }
+  /* der Abschnitt, der gerade gelesen wird */
+  .toc__link[aria-current] {
+    border-left-color: var(--accent);
+    box-shadow: inset 1px 0 0 var(--accent);
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .toc__link:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    border-radius: 4px;
+  }
+
+  .essay__body {
+    grid-column: 2;
+    grid-row: 2;
     margin-top: 8px;
+    min-width: 0;
   }
-  .essay .prose,
-  .footnotes,
-  .essay__foot {
-    grid-column: 1;
+  .essay__text {
     max-width: none;
-  }
-  .essay .prose {
     padding-top: 34px;
     font-size: 21px;
     line-height: 1.62;
   }
-  .essay .prose h2 {
+  .essay__text h2 {
     font-size: 25px;
   }
-  .quote blockquote {
+  .essay__text > blockquote {
     font-size: 33px;
     line-height: 1.24;
   }
-  .has-sidenotes .footnotes {
-    position: absolute;
-    left: calc(100% - 250px);
-    width: 250px;
-    margin: 0;
-    padding: 0;
-    font-size: 14.5px;
-    line-height: 1.5;
-  }
-  .has-sidenotes .footnotes::before {
-    width: 32px;
-    margin-bottom: 10px;
-  }
-  .has-sidenotes .fn__back {
-    display: none;
+  .essay-footnotes {
+    font-size: 16px;
   }
   .essay__foot {
+    max-width: none;
     margin-top: 48px;
   }
+  .essay__more {
+    padding-bottom: 72px;
+  }
+  .essay__more > *,
+  .essay__more > .conv,
+  .essay__more > .origin,
+  .essay__more > .author,
+  .essay__more > .essay__section {
+    grid-column: 2;
+    max-width: none;
+    min-width: 0;
+  }
   .origin {
-    grid-template-columns: auto 1fr;
+    grid-template-columns: auto minmax(0, 1fr);
     justify-items: start;
     align-items: center;
-    gap: 28px;
+    gap: 32px;
     text-align: left;
   }
-  .origin__bubble {
-    grid-row: 1 / span 2;
+  .origin:not(:has(.root__bubble)) {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .origin__label {
-    align-self: end;
+  .origin__text {
+    justify-items: start;
   }
-  .origin__link {
-    align-self: start;
-    margin-top: -8px;
+  .origin .root__bubble {
+    --d: 260px;
+  }
+  .essay__list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px 32px;
+  }
+}
+
+/* sehr breite Bildschirme: eine leere dritte Spalte rückt den Text in die Mitte */
+@media (min-width: 1280px) {
+  .essay,
+  .essay__more {
+    grid-template-columns: 200px minmax(0, 660px) 200px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .toc__link {
+    transition:
+      color 0.18s ease,
+      border-color 0.18s ease;
+  }
+}
+
+/* ---------- Druck: nur der Essay ---------- */
+@media print {
+  body:has(.page--essay) {
+    background: #fff;
+  }
+  body:has(.page--essay) .skip,
+  body:has(.page--essay) .rail,
+  body:has(.page--essay) .tabbar,
+  body:has(.page--essay) .topbar,
+  body:has(.page--essay) .sitefoot,
+  body:has(.page--essay) .toasts,
+  .page--essay .readbar,
+  .page--essay .essay__rings,
+  .page--essay .toc,
+  .page--essay .essay__foot,
+  .page--essay .essay__more,
+  .page--essay .essay__pending,
+  .page--essay .essay-fn-back {
+    display: none !important;
+  }
+  body:has(.page--essay) .frame,
+  body:has(.page--essay) .main {
+    min-height: 0;
+    padding: 0;
+  }
+  .essay {
+    display: block;
+    max-width: none;
+    padding: 0;
+    color: #000;
+  }
+  .essay__head {
+    padding-top: 0;
+  }
+  .essay__title {
+    max-width: none;
+    font-size: 30pt;
+    color: #000;
+  }
+  .essay__sub {
+    font-size: 15pt;
+    color: #222;
+  }
+  .essay__context,
+  .byline,
+  .essay__rail .byline {
+    position: static;
+    flex-direction: row;
+    align-items: center;
+    margin: 12pt 0 0;
+    padding: 8pt 0;
+    border-color: #999;
+    color: #222;
+  }
+  .essay__rail {
+    position: static;
+    max-height: none;
+    margin: 0;
+    overflow: visible;
+  }
+  .essay__text {
+    max-width: none;
+    padding-top: 14pt;
+    font-size: 11.5pt;
+    line-height: 1.5;
+    color: #000;
+    orphans: 3;
+    widows: 3;
+  }
+  .essay__text h2,
+  .essay__text h3 {
+    break-after: avoid;
+    color: #000;
+  }
+  .essay__text > blockquote {
+    font-size: 15pt;
+    color: #000;
+    break-inside: avoid;
+  }
+  .essay__text pre,
+  .essay-footnotes li {
+    break-inside: avoid;
+  }
+  .essay__text a,
+  .prose .essay-fn-ref a {
+    color: #000;
+  }
+  /* gedruckt steht die Adresse hinter dem Link */
+  .essay__text a[href^="http"]:not(.essay-fn-back)::after {
+    content: " (" attr(href) ")";
+    font-size: 0.85em;
+    overflow-wrap: anywhere;
+  }
+  .essay-footnotes a[href^="http"]::after {
+    content: none;
+  }
+  .essay-footnotes {
+    font-size: 9.5pt;
+    color: #222;
   }
 }

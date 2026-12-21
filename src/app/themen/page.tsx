@@ -3,7 +3,6 @@ import Link from "next/link";
 
 import { TopicBubbles } from "@/components/bubbles/topic-bubbles";
 import { Page } from "@/components/shell/page";
-import { SearchForm } from "@/components/shell/search-form";
 import { splitByFollow } from "@/components/topic/logic";
 import { TopicRow } from "@/components/topic/topic-row";
 import { LinkButton } from "@/components/ui/button";
@@ -30,7 +29,7 @@ export default async function TopicsPage() {
   const { followed, others } = splitByFollow(topics);
 
   return (
-    <Page title="Themen" lead="Jedes Thema ist eine Blase in ihrem Farbton. Je reger das Gespräch der letzten Tage, desto größer." tools={<SearchForm />} width="wide" className="page--themen">
+    <Page title="Themen" lead="Jedes Thema ist eine Blase in ihrem Farbton. Je reger das Gespräch der letzten Tage, desto größer." width="wide" className="page--themen">
       {topics.length === 0 ? (
         <EmptyState as="h2" title="Noch gibt es keine Themen." text="Sobald Themen eingerichtet sind, erscheinen sie hier als Blasen.">
           <LinkButton href="/">Zum Denkraum</LinkButton>

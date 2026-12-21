@@ -92,6 +92,15 @@ export function isPlainClick(event: ClickShape, anchor: AnchorShape = {}): boole
   return !anchor.target || anchor.target === "_self";
 }
 
+/**
+ * Ein Link auf /neu darf Teile haben, die eine Form meinen: `data-compose-art="audio"` an einem
+ * Element im Link (z. B. das Mikrofon in der Einladung „Was geht dir durch den Kopf?“). `null`,
+ * wenn dort nichts Gültiges steht.
+ */
+export function modeFromHint(hint: string | null | undefined): ComposeMode | null {
+  return COMPOSE_MODES.find((mode) => mode === hint) ?? null;
+}
+
 /** Unter diesem Namen merkt sich der Besuch Angefangenes: je Gespräch eines, sonst „neu“. */
 export function draftKey(replyToId: string | null): string {
   return replyToId ? `antwort:${replyToId}` : "neu";
@@ -286,7 +295,7 @@ export function fitThought(measure: (width: number) => number, maxDiameter: numb
   }
   const width = Math.round(max * 0.78);
   const height = measure(width);
-  return { diameter: max, width, height, round: false, capsuleHeight: Math.max(max, height + Math.round(max * 0.36)) };
+  return { diameter: max, width, height, round: false, capsuleHeight: Math.max(max, height + Math.round(max * 0.44)) };
 }
 
 /**

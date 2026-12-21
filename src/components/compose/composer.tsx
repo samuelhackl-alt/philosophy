@@ -313,9 +313,8 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
 
   const serverError = !state.ok && state.message ? state.message : null;
   const error = localError ?? serverError;
-  const mediaWord = mode === "video" ? "das Video" : "die Aufnahme";
   // Ohne Inhalt ist „Teilen“ matt; fehlt nur noch etwas (Beschreibung, Upload), erklärt ein Tipp darauf, was.
-  const nothingYet = mode === "text" ? thought.empty : current.status === "idle";
+  const nothingYet = mode === "text" ? thought.empty : current.status === "idle" || current.status === "recording";
   const showCaption = mode !== "text" && current.status !== "idle" && current.status !== "recording";
   const SectionHeading = variant === "sheet" ? "h3" : "h2";
   const liveCount = counterAnnouncement(mode === "text" ? thought : showCaption ? captionCount : { left: 1, show: false, over: false });
@@ -326,7 +325,7 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
       {isReply ? <input type="hidden" name="replyToId" value={replyTo.id} /> : null}
       {mode !== "text" && current.mediaId ? <input type="hidden" name="mediaId" value={current.mediaId} /> : null}
 
-      <div className="mode composer__body" data-compose-scroll>
+      <div className="mode composer__body">
         {isReply ? (
           <div className="re">
             <Avatar name={replyTo.author.displayName} userId={replyTo.author.id} avatarVersion={replyTo.author.avatarVersion} size={28} />
@@ -351,7 +350,6 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
             count={thought}
             hue={hue}
             active={mode === "text"}
-            constrained={variant === "sheet"}
             label={isReply ? "Deine Antwort" : "Dein Gedanke"}
             placeholder={isReply ? "Was antwortest du?" : "Was geht dir durch den Kopf?"}
             inputRef={textRef}
@@ -438,8 +436,7 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
             <Notice tone="error">{error}</Notice>
           ) : waiting ? (
             <Notice>
-              {current.status === "uploading" ? `Noch wird ${mediaWord} hochgeladen.` : `Noch wird ${mediaWord} vorbereitet.`} {isReply ? "Deine Antwort" : "Deine Thinkle"} wird geteilt, sobald {mode === "video" ? "es" : "sie"} bereit
-              ist – du musst nichts weiter tun.
+              {mode === "video" ? "Das Video" : "Die Aufnahme"} wird noch {current.status === "uploading" ? "hochgeladen" : "vorbereitet"}. Sobald {mode === "video" ? "es" : "sie"} bereit ist, wird {isReply ? "deine Antwort" : "deine Thinkle"} geteilt.
             </Notice>
           ) : null}
         </div>
