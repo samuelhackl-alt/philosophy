@@ -4,7 +4,7 @@ import { EssayRow } from "@/components/editor/essay-row";
 import { StartEssayForm } from "@/components/editor/start-essay-form";
 import { Page } from "@/components/shell/page";
 import { EmptyState } from "@/components/ui/empty-state";
-import { formatNumber } from "@/lib/format";
+import { formatNumber, plural } from "@/lib/format";
 import { requireViewer } from "@/server/auth/viewer";
 import { listOwnEssays } from "@/server/essays";
 
@@ -19,16 +19,18 @@ export const metadata: Metadata = {
 export default async function DraftsPage() {
   const viewer = await requireViewer("/entwuerfe");
   const essays = listOwnEssays(viewer.id);
-  const drafts = essays.filter((item) => item.status === "draft").length;
-  const published = essays.filter((item) => item.status === "published").length;
+  const count = (status: "draft" | "published" | "hidden") => essays.filter((item) => item.status === status).length;
+  const parts = [
+    count("draft") > 0 ? plural(count("draft"), "Entwurf", "Entwürfe") : null,
+    count("published") > 0 ? `${formatNumber(count("published"))} veröffentlicht` : null,
+    count("hidden") > 0 ? `${formatNumber(count("hidden"))} ausgeblendet` : null,
+  ].filter((part) => part !== null);
 
   return (
     <Page
       title="Entwürfe"
       lead={
-        essays.length > 0
-          ? `${formatNumber(drafts)} ${drafts === 1 ? "Entwurf" : "Entwürfe"}, ${formatNumber(published)} ${published === 1 ? "veröffentlichter Essay" : "veröffentlichte Essays"} – zuletzt Bearbeitetes zuerst.`
-          : "Hier liegen deine Essays, solange du an ihnen schreibst – und danach."
+        essays.length > 0 ? `${parts.join(", ")} – zuletzt Bearbeitetes zuerst.` : "Hier liegen deine Essays, solange du an ihnen schreibst – und danach."
       }
       tools={essays.length > 0 ? <StartEssayForm size="s" /> : undefined}
       width="text"

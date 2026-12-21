@@ -84,7 +84,7 @@ export function PublishSheet({ open, onClose, mode, topics, topicIds, onTopicIds
           Themen
         </h3>
         <p className="edpub__text">
-          Wähle ein bis {limits.topicsPerPost} Themen, unter denen dein Essay zu finden ist.
+          Wähle 1 bis {limits.topicsPerPost} Themen, unter denen dein Essay zu finden ist.
         </p>
         <TopicBubblePicker topics={topics} value={topicIds} onChange={onTopicIds} max={limits.topicsPerPost} size="s" label="Themen des Essays" />
       </section>

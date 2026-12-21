@@ -75,7 +75,7 @@
   font: 600 var(--t-m) / 1.3 var(--font-ui);
 }
 .modreport__reason .ico {
-  color: var(--danger-ink);
+  color: var(--danger);
 }
 .modreport__meta {
   display: flex;
@@ -233,7 +233,7 @@
   letter-spacing: -0.01em;
 }
 .modki__verdict--veto {
-  color: var(--danger-ink);
+  color: var(--danger);
 }
 .modki__verdict .ico {
   width: 18px;
@@ -452,6 +452,10 @@
   gap: var(--s-2);
   margin: var(--s-3) 0 0;
 }
+.modaccount__facts > div {
+  display: grid;
+  gap: 0;
+}
 .modaccount__mail {
   font-family: var(--font-machine);
   font-size: 13.5px;
@@ -516,4 +520,9 @@
   .modki__dots i {
     animation: none;
   }
+}
+
+/* Umschalter (Offen | Erledigt, Alle | Aktiv | Gesperrt): hier mit voller Tippfläche */
+.page--admin .seg {
+  height: var(--tap);
 }

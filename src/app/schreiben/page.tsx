@@ -45,7 +45,7 @@ export default async function WritePage() {
           <li>
             <Icon name="essay" size="s" />
             <span>
-              Ein Essay hat mindestens {formatNumber(limits.essayMinWords)} Wörter und ein bis {limits.topicsPerPost} Themen.
+              Ein Essay hat mindestens {formatNumber(limits.essayMinWords)} Wörter und 1 bis {limits.topicsPerPost} Themen.
             </span>
           </li>
         </ul>

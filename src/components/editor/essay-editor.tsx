@@ -25,7 +25,7 @@ import type { PostView, TopicRef } from "@/server/posts/types";
 
 import { FootnoteDialog, LinkDialog } from "./dialogs";
 import { essayExtensions } from "./extensions";
-import { hasUnsavedWork, mapPastedHeadings, publishChecklist, saveLabel, serializeEditorDoc, statsLine } from "./logic";
+import { hasUnsavedWork, publishChecklist, saveLabel, serializeEditorDoc, statsLine, tidyPastedHtml } from "./logic";
 import { PublishSheet } from "./publish-sheet";
 import { Toolbar } from "./toolbar";
 import { type DraftSource, type SavedInfo, useAutosave } from "./use-autosave";
@@ -195,7 +195,7 @@ export function EssayEditor({ initial, topics, publicSince, slotId }: EssayEdito
         spellcheck: "true",
       },
       // Eingefügtes behält nur, was das Dokument kennt; fremde Überschriften werden auf zwei Ebenen abgebildet.
-      transformPastedHTML: mapPastedHeadings,
+      transformPastedHTML: tidyPastedHtml,
       scrollMargin: { top: 96, bottom: 132, left: 0, right: 0 },
       scrollThreshold: { top: 96, bottom: 132, left: 0, right: 0 },
       handleClickOn: (_view, _pos, node, nodePos) => {
@@ -283,8 +283,15 @@ export function EssayEditor({ initial, topics, publicSince, slotId }: EssayEdito
   function onHeadKey(event: KeyboardEvent<HTMLTextAreaElement>, next: "subtitle" | "text") {
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    if (next === "subtitle") subtitleRef.current?.focus();
-    else editorRef.current?.commands.focus("start");
+    if (next === "subtitle") {
+      subtitleRef.current?.focus();
+      return;
+    }
+    const instance = editorRef.current;
+    if (!instance || instance.isDestroyed) return;
+    // Sofort in den Text (der Befehl von TipTap wartet ein Bild ab – wer schnell tippt, schriebe sonst im Untertitel weiter).
+    instance.view.focus();
+    instance.commands.focus("start");
   }
 
   /* ───────────── Werkzeugleiste über dem Bildschirm-Keyboard ───────────── */
@@ -673,7 +680,7 @@ export function EssayEditor({ initial, topics, publicSince, slotId }: EssayEdito
               <strong>Die Moderation hat diesen Essay ausgeblendet.</strong> Er ist nicht öffentlich sichtbar.
               {initial.hiddenReason ? ` Begründung: ${initial.hiddenReason}` : ""}
             </p>
-            <p>Du kannst den Text weiter bearbeiten; veröffentlichen lässt er sich erst wieder, wenn die Moderation ihn freigibt.</p>
+            <p>Du kannst den Text weiter bearbeiten und löschen. Veröffentlichen lässt er sich nicht, solange die Ausblendung gilt.</p>
           </div>
         </div>
       ) : isPublished ? (

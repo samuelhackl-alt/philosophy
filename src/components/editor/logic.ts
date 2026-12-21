@@ -33,11 +33,22 @@ export function normalizeLinkInput(input: string): string | null {
 
 /**
  * Überschriften aus eingefügtem HTML auf die zwei Ebenen des Essays abbilden: h1 und h2 werden
- * zur Überschrift (h2), h3 bis h6 zur Zwischenüberschrift (h3). Alles Übrige sortiert der
- * Editor selbst aus, weil sein Schema nur das Vokabular des Essays kennt.
+ * zur Überschrift (h2), h3 bis h6 zur Zwischenüberschrift (h3).
  */
 export function mapPastedHeadings(html: string): string {
   return html.replace(/<(\/?)h([1-6])(?=[\s>/])/gi, (_match, slash: string, level: string) => `<${slash}h${Number(level) <= 2 ? 2 : 3}`);
+}
+
+/**
+ * Eingefügtes HTML vorbereiten, bevor der Editor es liest: Skripte und Stilangaben samt Inhalt
+ * fallen weg, ebenso Ereignis-Attribute (onclick …) an allen Tags; Überschriften werden auf die
+ * zwei Ebenen des Essays abgebildet. Was danach noch fremd ist (Bilder, Tabellen, Farben),
+ * sortiert der Editor selbst aus, weil sein Schema nur das Vokabular des Essays kennt.
+ */
+export function tidyPastedHtml(html: string): string {
+  const withoutCode = html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "").replace(/<\/?(script|style)\b[^>]*>/gi, "");
+  const withoutHandlers = withoutCode.replace(/<[a-zA-Z][^<>]*>/g, (tag) => tag.replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, ""));
+  return mapPastedHeadings(withoutHandlers);
 }
 
 /* ─────────────────────────────── Dokument aus dem Editor ─────────────────────────────── */
@@ -209,7 +220,7 @@ export function publishChecklist(input: { title: string; subtitle: string; doc: 
   const items = [
     item("title", "Der Essay hat einen Titel."),
     item("text", `Der Text hat mindestens ${limits.essayMinWords} Wörter.`),
-    item("topics", `Ein bis ${limits.topicsPerPost} Themen sind gewählt.`),
+    item("topics", `1 bis ${limits.topicsPerPost} Themen sind gewählt.`),
   ];
   for (const optional of [item("subtitle", "Der Untertitel passt."), item("footnotes", "Alle Fußnoten sind ausgefüllt.")]) {
     if (!optional.done) items.push(optional);

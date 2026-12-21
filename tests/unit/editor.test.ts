@@ -16,6 +16,7 @@ import {
   type SaveView,
   serializeEditorDoc,
   statsLine,
+  tidyPastedHtml,
 } from "@/components/editor/logic";
 import { limits } from "@/config/site";
 import { docFromPlainText, emptyEssayDoc, type EssayDoc, parseEssayDoc } from "@/lib/essay";
@@ -53,6 +54,18 @@ describe("mapPastedHeadings", () => {
   it("fasst nichts anderes an", () => {
     const html = "<p>h1 ist eine Überschrift</p><header>x</header><hr>";
     expect(mapPastedHeadings(html)).toBe(html);
+  });
+});
+
+describe("tidyPastedHtml", () => {
+  it("entfernt Skripte, Stilblöcke und Ereignis-Attribute, bevor der Editor das HTML liest", () => {
+    const html = '<style>p{color:red}</style><h1 onclick="x()">A</h1><p onmouseover=y() class="k">Text mit onclick="z" im Satz</p><script>alert(1)</script><a href="https://beispiel.org" ONLOAD=\'q()\'>Link</a>';
+    expect(tidyPastedHtml(html)).toBe('<h2>A</h2><p class="k">Text mit onclick="z" im Satz</p><a href="https://beispiel.org">Link</a>');
+  });
+
+  it("lässt gewöhnliches HTML unverändert", () => {
+    const html = "<p>Ein <strong>ruhiger</strong> Absatz.</p><ul><li>eins</li></ul>";
+    expect(tidyPastedHtml(html)).toBe(html);
   });
 });
 

@@ -39,38 +39,61 @@ function keysText(keys: string | undefined, apple: boolean): string {
     .join(apple ? "" : "+");
 }
 
+type ActiveState = {
+  h2: boolean;
+  h3: boolean;
+  bold: boolean;
+  italic: boolean;
+  link: boolean;
+  quote: boolean;
+  bullets: boolean;
+  numbers: boolean;
+  code: boolean;
+  codeBlock: boolean;
+  footnote: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+};
+
+function readActive(instance: Editor): ActiveState {
+  return {
+    h2: instance.isActive("heading", { level: 2 }),
+    h3: instance.isActive("heading", { level: 3 }),
+    bold: instance.isActive("bold"),
+    italic: instance.isActive("italic"),
+    link: instance.isActive("link"),
+    quote: instance.isActive("blockquote"),
+    bullets: instance.isActive("bulletList"),
+    numbers: instance.isActive("orderedList"),
+    code: instance.isActive("code"),
+    codeBlock: instance.isActive("codeBlock"),
+    footnote: instance.isActive("footnote"),
+    canUndo: instance.can().undo(),
+    canRedo: instance.can().redo(),
+  };
+}
+
 /**
  * Die Werkzeugleiste des Editors. Am Telefon rollt sie seitlich, statt umzubrechen. Mit der
  * Tastatur ist sie eine Station (Tab), darin bewegen die Pfeiltasten. Die Knöpfe nehmen dem
  * Text beim Antippen nicht den Fokus – das Bildschirm-Keyboard bleibt offen.
+ * Solange der Editor noch lädt, stehen die Werkzeuge schon da, aber ohne Wirkung.
  */
 export function Toolbar({ editor, onLink, onFootnote }: ToolbarProps) {
+  return editor ? <LiveToolbar editor={editor} onLink={onLink} onFootnote={onFootnote} /> : <ToolbarView editor={null} active={null} onLink={onLink} onFootnote={onFootnote} />;
+}
+
+/** Liest mit, was an der Schreibmarke gilt (fett, Überschrift …) – nur diese Leiste rendert dann neu. */
+function LiveToolbar({ editor, onLink, onFootnote }: ToolbarProps & { editor: Editor }) {
+  const active = useEditorState({ editor, selector: ({ editor: instance }) => readActive(instance) });
+  return <ToolbarView editor={editor} active={active} onLink={onLink} onFootnote={onFootnote} />;
+}
+
+function ToolbarView({ editor, active, onLink, onFootnote }: ToolbarProps & { active: ActiveState | null }) {
   const barRef = useRef<HTMLDivElement>(null);
   const [current, setCurrent] = useState(0);
   // Auf dem Server ist das Gerät unbekannt; erst im Browser stehen die passenden Kürzel da.
   const apple = useSyncExternalStore(noSubscription, isApple, () => false);
-
-  const active = useEditorState({
-    editor,
-    selector: ({ editor: instance }) =>
-      instance
-        ? {
-            h2: instance.isActive("heading", { level: 2 }),
-            h3: instance.isActive("heading", { level: 3 }),
-            bold: instance.isActive("bold"),
-            italic: instance.isActive("italic"),
-            link: instance.isActive("link"),
-            quote: instance.isActive("blockquote"),
-            bullets: instance.isActive("bulletList"),
-            numbers: instance.isActive("orderedList"),
-            code: instance.isActive("code"),
-            codeBlock: instance.isActive("codeBlock"),
-            footnote: instance.isActive("footnote"),
-            canUndo: instance.can().undo(),
-            canRedo: instance.can().redo(),
-          }
-        : null,
-  });
 
   const ready = editor !== null && active !== null;
   const chain = () => editor!.chain().focus();
