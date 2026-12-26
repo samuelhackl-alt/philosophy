@@ -8,7 +8,7 @@
   /* die Linie reicht am Telefon bis an den Rand; der Inhalt bleibt in der Spalte */
   margin: 0 calc(var(--gutter) * -1) var(--s-6);
 }
-/* Hinweis auf fehlende Einrichtung, über jedem Bereich */
+/* Hinweis auf fehlende Einrichtung: unter den Reitern, über jedem Bereich */
 .modwarn {
   margin-bottom: var(--s-6);
 }

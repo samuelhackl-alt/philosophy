@@ -55,6 +55,8 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
   const aiOn = aiEnabled();
   // Was an der Einrichtung fehlt oder beim Versand zuletzt schiefging, steht in jedem Bereich oben:
   // wer moderiert, betreibt die Plattform meist auch – und erfährt es sonst nur aus dem Protokoll.
+  // Der Hinweis steht unter den Reitern, nicht darüber: Mehrere Zeilen schöben sie am schmalen
+  // Telefon sonst aus dem Bild, und man sähe nicht mehr, in welchem Bereich man ist.
   const mailFailure = lastMailFailure();
   // Fehlt ffmpeg, wird höchstens einmal in der Minute neu nachgesehen; sonst kostet das nichts.
   await ffmpegAvailable();
@@ -120,6 +122,16 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
       meta={openReports > 0 ? <span aria-hidden="true"><Badge variant="count">{openReports}</Badge></span> : undefined}
       className="page--admin"
     >
+      <Tabs
+        className="modtabs"
+        label="Bereiche der Moderation"
+        current={adminHref(query.area)}
+        items={ADMIN_AREAS.map((area) => ({
+          href: adminHref(area),
+          label: adminAreaLabels[area],
+          count: area === "meldungen" && openReports > 0 ? openReports : undefined,
+        }))}
+      />
       {warnings.length > 0 ? (
         <Notice tone="error" className="modwarn">
           <p>
@@ -133,16 +145,6 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
           {envWarnings > 0 ? <p>Die genannten Angaben stehen in der Umgebung des Servers (Datei .env) und gelten nach einem Neustart.</p> : null}
         </Notice>
       ) : null}
-      <Tabs
-        className="modtabs"
-        label="Bereiche der Moderation"
-        current={adminHref(query.area)}
-        items={ADMIN_AREAS.map((area) => ({
-          href: adminHref(area),
-          label: adminAreaLabels[area],
-          count: area === "meldungen" && openReports > 0 ? openReports : undefined,
-        }))}
-      />
       {failure ? <Notice tone="error">{failure} Lade die Seite neu; hilft das nicht, melde dich neu an.</Notice> : content}
     </Page>
   );
