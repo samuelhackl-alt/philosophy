@@ -139,6 +139,8 @@ describe.runIf(hasFfmpeg)("Verarbeitung von Aufnahmen", () => {
     expect(media).toMatchObject({ status: "failed" });
     expect(failureCodeOf(media!.id)).toBe("too-long");
     expect(toMediaStatus(media!).error).toMatch(/länger als erlaubt/);
+    // Die Meldung nennt die Grenze.
+    expect(toMediaStatus(media!).error).toContain("höchstens 3\u00a0Minuten");
     expect(filesOf(media!.id)).toEqual([]);
   });
 

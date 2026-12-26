@@ -35,8 +35,8 @@
   height: var(--tap);
   border-radius: 8px;
   cursor: pointer;
-  /* Wischen über die Wellenform spult, statt die Seite zu rollen */
-  touch-action: none;
+  /* Waagrecht wischen spult; senkrecht rollt die Seite weiter – auch wenn der Finger hier ansetzt */
+  touch-action: pan-y;
   -webkit-user-select: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
@@ -92,6 +92,15 @@
   min-width: 2.6em;
 }
 
+/* Ohne JavaScript: der Player des Browsers (steht in <noscript>) in voller Breite */
+.maudio noscript {
+  flex: 1 0 100%;
+}
+.maudio__plain {
+  display: block;
+  width: 100%;
+}
+
 /* ── Video ── */
 .mvideo {
   --maxh: min(72dvh, 560px);
@@ -120,6 +129,16 @@
 }
 .mvideo:not(.is-started) .mvideo__el {
   object-fit: cover;
+}
+/* Ohne JavaScript liegt der Player des Browsers über Standbild und Knopf */
+.mvideo:not(.is-started) .mvideo__plain {
+  object-fit: contain;
+}
+/* Läuft das Video, liegt der Tastaturfokus auf ihm (Leertaste hält an). Der Rahmen zeigt nach
+   innen – außen schnitte ihn der Rand des Bildes ab. */
+.mvideo__el:focus-visible {
+  outline-offset: -4px;
+  border-radius: var(--r-media);
 }
 .mvideo__play {
   position: absolute;
@@ -276,6 +295,11 @@
 }
 .mrec__review .btn {
   flex: 1 1 140px;
+}
+/* „Andere Datei wählen“ steht in der Reihe wie ein Knopf */
+.mrec__review .mrec__file {
+  flex: 1 1 140px;
+  width: auto;
 }
 .mrec__filehint {
   margin: 0;
@@ -480,4 +504,18 @@
 .mprobe__caption {
   margin: 0;
   font: 400 var(--th-s) / 1.4 var(--font-thought);
+}
+
+/* ── Ohne JavaScript ──
+   Die eigenen Bedienelemente täten nichts; es bleibt der Player des Browsers aus <noscript>.
+   Browser, die diese Abfrage nicht kennen, zeigen beides – abspielen lässt es sich trotzdem. */
+@media (scripting: none) {
+  .maudio > .player__btn,
+  .maudio > .maudio__track,
+  .maudio > .player__time,
+  .mvideo > .mvideo__el,
+  .mvideo > .mvideo__play,
+  .mvideo > .mvideo__time {
+    display: none;
+  }
 }

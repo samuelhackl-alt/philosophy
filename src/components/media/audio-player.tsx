@@ -8,6 +8,7 @@ import { Waveform } from "@/components/ui/waveform";
 import { formatDuration, spokenDuration } from "@/lib/format";
 import { installExclusivePlayback } from "@/lib/media/exclusive-playback";
 import { resamplePeaks } from "@/lib/media/peaks";
+import { swipeIntent } from "@/lib/media/seek-gesture";
 import { mediaUrl } from "@/lib/media/urls";
 import type { MediaView } from "@/server/posts/types";
 
@@ -27,8 +28,9 @@ const BIG_STEP_SECONDS = 15;
 
 /**
  * Spielt eine Audio-Aufnahme: Abspielen/Pause, Wellenform aus den echten Pegeln, Springen per
- * Zeiger und Tastatur, Zeiten. Geladen wird erst nach dem ersten Tipp auf „Abspielen“; es klingt
- * immer nur ein Player auf der Seite.
+ * Zeiger und Tastatur, Zeiten. Ein Finger spult nur waagrecht – senkrecht rollt er die Seite.
+ * Geladen wird erst nach dem ersten Tipp auf „Abspielen“; es klingt immer nur ein Player auf der
+ * Seite. Ohne JavaScript bleibt der Player des Browsers (`<noscript>`).
  */
 export function AudioPlayer(props: AudioPlayerProps) {
   // Neue Quelle (z. B. neu aufgenommen): ein frischer Player, der von vorn beginnt.
@@ -40,6 +42,8 @@ function AudioPlayerBody({ media, description, compact = false, src, className }
   const trackRef = useRef<HTMLDivElement | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
   const draggingRef = useRef(false);
+  // Ein Finger auf der Wellenform, bei dem noch offen ist, ob er spult, rollt oder nur tippt.
+  const touchRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
 
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -121,20 +125,46 @@ function AudioPlayerBody({ media, description, compact = false, src, className }
     [duration, seekTo],
   );
 
-  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (!playable || (event.pointerType === "mouse" && event.button !== 0)) return;
-    draggingRef.current = true;
+  const capturePointer = (event: PointerEvent<HTMLDivElement>) => {
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
       /* ältere Browser */
     }
+  };
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (!playable || (event.pointerType === "mouse" && event.button !== 0)) return;
+    if (event.pointerType !== "mouse") {
+      // Finger (oder Stift): erst abwarten, wohin er will – wer hier ansetzt, will meist die Seite rollen.
+      touchRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+      return;
+    }
+    draggingRef.current = true;
+    capturePointer(event);
     seekFromPointer(event.clientX);
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const touch = touchRef.current;
+    if (touch && touch.pointerId === event.pointerId) {
+      const intent = swipeIntent(event.clientX - touch.x, event.clientY - touch.y);
+      if (intent === null) return;
+      touchRef.current = null;
+      // Senkrecht: die Seite rollt (der Browser meldet gleich „pointercancel“), die Stelle bleibt.
+      if (intent === "scroll") return;
+      draggingRef.current = true;
+      capturePointer(event);
+    }
     if (draggingRef.current) seekFromPointer(event.clientX);
   };
-  const onPointerEnd = () => {
+  const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    const touch = touchRef.current;
+    // Ein Tipp ohne Bewegung springt beim Loslassen an die Stelle.
+    if (touch && touch.pointerId === event.pointerId) seekFromPointer(event.clientX);
+    touchRef.current = null;
+    draggingRef.current = false;
+  };
+  const onPointerCancel = () => {
+    touchRef.current = null;
     draggingRef.current = false;
   };
 
@@ -208,8 +238,8 @@ function AudioPlayerBody({ media, description, compact = false, src, className }
         aria-valuetext={`${spokenDuration(elapsed)} von ${spokenDuration(total)}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
         onKeyDown={onKeyDown}
       >
         <Waveform seed={media.id} bars={bars} values={values} progress={progress} />
@@ -264,6 +294,12 @@ function AudioPlayerBody({ media, description, compact = false, src, className }
           setLoading(false);
         }}
       />
+      {/* Ohne JavaScript tun die Knöpfe oben nichts: dann spielt der Player des Browsers dieselbe Aufnahme. */}
+      {!src ? (
+        <noscript>
+          <audio className="maudio__plain" src={source} controls controlsList="nodownload" preload="none" aria-label={`Audio: ${description}`} />
+        </noscript>
+      ) : null}
     </div>
   );
 }

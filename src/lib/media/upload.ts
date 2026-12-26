@@ -28,6 +28,14 @@ export class UploadError extends Error {
   get retryable(): boolean {
     return this.code === "network" || this.code === "stalled" || this.code === "server" || this.code === "rate-limited";
   }
+
+  /**
+   * Hat der Server die Datei bekommen und abgelehnt (falsches Format, nicht erlaubt)? Dann ist sie
+   * „nicht angenommen“ – im Unterschied zu allem, was gar nicht oder nicht ganz ankam.
+   */
+  get declined(): boolean {
+    return this.status > 0 && (this.code === "unsupported-type" || this.code === "rejected");
+  }
 }
 
 const MESSAGES: Record<Exclude<UploadErrorCode, "too-large">, string> = {

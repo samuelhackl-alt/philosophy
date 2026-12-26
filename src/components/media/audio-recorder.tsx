@@ -1,5 +1,7 @@
 "use client";
 
+import { useRef } from "react";
+
 import { Button } from "@/components/ui/button";
 import { cx, vars } from "@/components/ui/cx";
 import { Icon } from "@/components/ui/icon";
@@ -10,7 +12,7 @@ import type { MediaView } from "@/server/posts/types";
 
 import { AudioPlayer } from "./audio-player";
 import { LiveLevel } from "./live-level";
-import { Dial, FileChoice, ProblemNotice, StatusLine, StopButton, TakeActions } from "./recorder-parts";
+import { Dial, FileChoice, ProblemNotice, StatusLine, StopButton, TakeActions, useStepFocus } from "./recorder-parts";
 import { type RecorderProps, useRecorder } from "./use-recorder";
 
 type AudioRecorderProps = RecorderProps & {
@@ -30,6 +32,10 @@ export function AudioRecorder({ onChange, ref, className, hue = 215 }: AudioReco
   const live = capture.phase === "recording" || capture.phase === "finishing";
   const limitText = formatDuration(capture.limitMs);
 
+  // Der Fokus folgt den Schritten: Start → Stopp → Player.
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  useStepFocus(rootRef, live ? "live" : take ? "done" : "start");
+
   // Zum Anhören vor dem Teilen: die Aufnahme aus dem Browser; bei gewählten Dateien die fertige vom Server.
   const preview: MediaView | null = take
     ? take.previewUrl
@@ -38,7 +44,7 @@ export function AudioRecorder({ onChange, ref, className, hue = 215 }: AudioReco
     : null;
 
   return (
-    <div className={cx("rec", "mrec", "mrec--audio", take && !live && "is-done", className)}>
+    <div ref={rootRef} className={cx("rec", "mrec", "mrec--audio", take && !live && "is-done", className)}>
       <StatusLine recorder={recorder} idleText="Mikrofon ist aus" busyText="Mikrofon wird freigegeben …" />
 
       {take && !live ? (

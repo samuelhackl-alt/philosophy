@@ -48,6 +48,20 @@ function wavTone(seconds: number): Buffer {
   return Buffer.concat([header, data]);
 }
 
+/** Teilt auf /neu eine Audio-Thinkle aus einer gewählten Datei und liefert ihre Kennung. */
+async function shareAudioFile(page: Page, caption: string, seconds: number): Promise<string> {
+  await page.goto("/neu");
+  // Erst wenn der Umschalter reagiert, ist die Seite bereit für die Dateiwahl.
+  await page.getByRole("button", { name: "Audio", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Audio", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.locator(".mrec--audio input[type=file]").setInputFiles({ name: "ton.wav", mimeType: "audio/wav", buffer: wavTone(seconds) });
+  await page.getByRole("textbox", { name: "Worum geht es?" }).fill(caption);
+  await expect(page.getByText("Bereit zum Teilen")).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Teilen" }).click();
+  await page.waitForURL(/\/t\/[A-Za-z0-9_-]+$/);
+  return new URL(page.url()).pathname.split("/").pop() ?? "";
+}
+
 test.describe("Thinkle erstellen", () => {
   test("Text aus dem Blatt teilen und unter „Neu“ finden", async ({ page, context }) => {
     const problems = watchForProblems(page);
@@ -163,6 +177,118 @@ test.describe("Thinkle erstellen", () => {
     expectNoProblems(problems);
   });
 
+  test("Video nur mit der Tastatur: der Fokus folgt jedem Schritt bis ins laufende Video", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("tastatur"));
+    const caption = `Ohne Maus gefilmt ${uniqueName("k")}`;
+
+    // Jeder Schritt ersetzt den gedrückten Knopf – der Fokus geht auf den, der an seine Stelle tritt.
+    await page.goto("/neu?art=video");
+    await page.getByRole("button", { name: "Kamera einschalten" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Aufnahme starten" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Aufnahme läuft", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Aufnahme stoppen" })).toBeFocused();
+    await page.waitForTimeout(2000);
+    await page.keyboard.press("Enter");
+
+    // Die Aufnahme steht: der Fokus liegt auf ihrem Abspielknopf, nach dem Start auf dem Video.
+    const preview = page.locator(".mrec__watch");
+    await expect(preview.getByRole("button", { name: /^Video abspielen: dein Video/ })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(preview.locator("video")).toBeFocused();
+    await expect.poll(() => preview.locator("video").evaluate((video: HTMLVideoElement) => video.paused)).toBe(false);
+    await page.keyboard.press("Space");
+    await expect.poll(() => preview.locator("video").evaluate((video: HTMLVideoElement) => video.paused)).toBe(true);
+
+    await page.getByRole("textbox", { name: "Worum geht es?" }).fill(caption);
+    await page.getByRole("button", { name: "Teilen" }).click();
+    await page.waitForURL(/\/t\/[A-Za-z0-9_-]+$/, { timeout: 60_000 });
+
+    // Im Beitrag: Enter startet, die Leertaste hält an – und rollt nicht die Seite.
+    const video = page.locator("main video").first();
+    await page.getByRole("button", { name: `Video abspielen: ${caption}` }).first().focus();
+    await page.keyboard.press("Enter");
+    await expect(video).toBeFocused();
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.paused)).toBe(false);
+    const before = await page.evaluate(() => window.scrollY);
+    await page.keyboard.press("Space");
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.paused)).toBe(true);
+    expect(await page.evaluate(() => window.scrollY)).toBe(before);
+    expectNoProblems(problems);
+  });
+
+  test("Eine zu lange Datei wird nicht erst hochgeladen – die Meldung nennt die Grenze", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("waehlerin"));
+    const uploads: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().includes("/api/media")) uploads.push(request.url());
+    });
+
+    await page.goto("/neu");
+    // Erst wenn der Umschalter reagiert, ist die Seite bereit für die Dateiwahl.
+    await page.getByRole("button", { name: "Audio", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Audio", exact: true })).toHaveAttribute("aria-pressed", "true");
+    const recorder = page.locator(".mrec--audio");
+
+    // 3:20 – erlaubt sind 3 Minuten. Der Browser liest die Länge und lehnt sofort ab.
+    await recorder.locator("input[type=file]").setInputFiles({ name: "vortrag.wav", mimeType: "audio/wav", buffer: wavTone(200) });
+    await expect(recorder.getByRole("status")).toHaveText("Nicht hochgeladen");
+    await expect(recorder.getByText(/Die Aufnahme ist 3:20 lang\. Erlaubt sind höchstens 3\sMinuten – wähle eine kürzere\./)).toBeVisible();
+    // Eine gewählte Datei wurde nicht „aufgenommen“.
+    await expect(recorder.getByRole("button", { name: "Neu aufnehmen" })).toHaveCount(0);
+    await expect(recorder.getByText("Andere Datei wählen")).toBeVisible();
+    expect(uploads).toEqual([]);
+
+    // Eine kürzere Datei über „Andere Datei wählen“ geht hinaus und wird bereit.
+    await recorder.locator("input[type=file]").setInputFiles({ name: "notiz.wav", mimeType: "audio/wav", buffer: wavTone(3) });
+    await expect(recorder.getByRole("status")).toHaveText("Bereit zum Teilen", { timeout: 60_000 });
+    expect(uploads).toHaveLength(1);
+    expectNoProblems(problems);
+  });
+
+  test("Am Telefon: senkrecht über die Wellenform wischen rollt die Seite, waagrecht spult", async ({ page, context, hasTouch }) => {
+    test.skip(!hasTouch, "braucht einen Bildschirm zum Berühren");
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("daumen"));
+    const caption = `Ein Ton zum Wischen ${uniqueName("w")}`;
+
+    await shareAudioFile(page, caption, 8);
+
+    // Ein niedriger Bildschirm: die Seite lässt sich sicher rollen.
+    await page.setViewportSize({ width: 393, height: 480 });
+    const track = page.getByRole("slider", { name: "Position in der Aufnahme" }).first();
+    await expect(track).toHaveAttribute("aria-valuemax", "8");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const box = await track.boundingBox();
+    if (!box) throw new Error("Die Wellenform ist nicht zu sehen.");
+    const touch = await context.newCDPSession(page);
+    /** Ein echter Finger: aufsetzen, in Schritten bewegen, abheben. */
+    const swipe = async (fromX: number, fromY: number, stepX: number, stepY: number) => {
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: fromX, y: fromY }] });
+      for (let step = 1; step <= 10; step++) {
+        await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: fromX + step * stepX, y: fromY + step * stepY }] });
+        await page.waitForTimeout(16);
+      }
+      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    const middle = Math.round(box.y + box.height / 2);
+
+    // Der Daumen setzt auf der Wellenform an und rollt nach oben: die Seite folgt, die Stelle bleibt.
+    await swipe(Math.round(box.x + box.width * 0.75), middle, 0, -10);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(40);
+    await expect(track).toHaveAttribute("aria-valuenow", "0");
+
+    // Waagrecht gezogen wird gespult – ohne dass die Seite rollt.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await swipe(Math.round(box.x + box.width * 0.2), middle, Math.round((box.width * 0.6) / 10), 0);
+    await expect.poll(async () => Number(await track.getAttribute("aria-valuenow"))).toBeGreaterThanOrEqual(5);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    expectNoProblems(problems);
+  });
+
   test("Antworten über /neu?antwort=", async ({ page, context }) => {
     const problems = watchForProblems(page);
     const author = uniqueName("fragende");
@@ -274,5 +400,29 @@ test.describe("Aufnahmen abspielen", () => {
     const headPart = await context.request.head(`/media/${id}`, { headers: { Range: "bytes=10-19" } });
     expect(headPart.status()).toBe(206);
     expect(headPart.headers()["content-length"]).toBe("10");
+  });
+
+  // Die eigenen Knöpfe brauchen ein Skript. Ohne bleibt der Player des Browsers: dieselbe Aufnahme, dieselbe Beschreibung.
+  test("Ohne JavaScript spielt der Player des Browsers", async ({ page, context, browser, baseURL }) => {
+    await signInAs(context, uniqueName("skriptlos"));
+    const caption = `Ein Ton ohne Skript ${uniqueName("n")}`;
+    const id = await shareAudioFile(page, caption, 3);
+
+    const plain = await browser.newContext({ javaScriptEnabled: false, baseURL });
+    try {
+      const guest = await plain.newPage();
+      await guest.goto(`/t/${id}`);
+      const audio = guest.locator("main audio[controls]").first();
+      await expect(audio).toBeVisible();
+      await expect(audio).toHaveAttribute("aria-label", `Audio: ${caption}`);
+      await expect(audio).toHaveAttribute("src", /^\/media\/[a-z0-9]+$/);
+      // Was ohne Skript nichts täte, steht nicht im Weg.
+      await expect(guest.getByRole("button", { name: /^Abspielen/ })).toBeHidden();
+      // Die Aufnahme lässt sich wirklich laden.
+      const source = await audio.getAttribute("src");
+      expect((await plain.request.get(source ?? "")).status()).toBe(200);
+    } finally {
+      await plain.close();
+    }
   });
 });

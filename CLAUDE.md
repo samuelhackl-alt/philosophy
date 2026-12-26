@@ -165,7 +165,9 @@ steht einmal in `AppProviders`; `useCommandPalette()` öffnet sie; Cmd/Strg+K un
 
 **Medien (`@/components/media/*`).** `AudioRecorder`, `VideoRecorder` (melden über `onChange` einen
 `RecorderState`; teilen erst bei `status === "ready"`, dann `mediaId` mitgeben), `AudioPlayer`,
-`VideoPlayer` (`media`, Pflicht-Prop `description`).
+`VideoPlayer` (`media`, Pflicht-Prop `description`; ohne JavaScript bleibt in `<noscript>` der Player des Browsers).
+Tauscht ein Schritt das gedrückte Bedienelement aus, geht der Fokus auf seinen Nachfolger (`useStepFocus` in den
+Rekordern, im Videoplayer auf das Video) – nie auf die Seite. Ein Finger spult auf der Wellenform nur waagrecht.
 
 **Server Actions (`src/app/_actions/*`).** `auth`, `posts` (createThinkle, setResonance,
 setBookmark, deletePost), `social` (setFollow, setTopicFollow), `settings`, `notifications`,

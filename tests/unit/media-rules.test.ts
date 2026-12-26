@@ -5,12 +5,15 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { limits } from "@/config/site";
 import { cleanPeaks, normalizePeaks, PEAK_COUNT, peaksFromLevels, peaksFromPcm16, resamplePeaks } from "@/lib/media/peaks";
 import { blobTypeFor, pickRecordingFormat } from "@/lib/media/recording-format";
-import { DURATION_TOLERANCE_MS, isMediaId, isMediaKind, maxBytes, maxBytesText, maxDurationText, maxSeconds } from "@/lib/media/rules";
+import { readDurationSeconds } from "@/lib/media/duration";
+import { DURATION_TOLERANCE_MS, exceedsMaxDuration, isMediaId, isMediaKind, maxBytes, maxBytesText, maxDurationText, maxSeconds, tooLongMessage } from "@/lib/media/rules";
+import { SEEK_SLOP_PX, swipeIntent } from "@/lib/media/seek-gesture";
+import { UploadError } from "@/lib/media/upload";
 import { mediaStatusUrl, mediaUrl, posterUrl, uploadUrl } from "@/lib/media/urls";
 import { buildNormalizeArgs, durationCapSeconds, ffmpegAvailable, ffmpegKnown, MediaRejectedError, planNormalization, type ProbeResult } from "@/server/media/ffmpeg";
 import { originalKey, partKey, playableKey, posterKey } from "@/server/media/keys";
@@ -528,5 +531,142 @@ describe("Aufnahmeformat im Browser", () => {
     expect(blobTypeFor("audio", "", "audio/mp4;codecs=mp4a.40.2")).toBe("audio/mp4");
     expect(blobTypeFor("audio", "", "")).toBe("audio/mp4");
     expect(blobTypeFor("video", "", "")).toBe("video/mp4");
+  });
+});
+
+describe("Zu lange Dateien vor dem Hochladen erkennen", () => {
+  it("lehnt nur ab, was sicher zu lang ist – nie, weil die Länge unbekannt ist", () => {
+    expect(exceedsMaxDuration("video", limits.videoSeconds + 10)).toBe(true);
+    expect(exceedsMaxDuration("audio", limits.audioSeconds + 10)).toBe(true);
+    // Der Spielraum gilt wie auf dem Server.
+    expect(exceedsMaxDuration("video", limits.videoSeconds + DURATION_TOLERANCE_MS / 1000)).toBe(false);
+    expect(exceedsMaxDuration("video", limits.videoSeconds)).toBe(false);
+    // Safari und frische WebM-Dateien nennen oft keine Länge: dann entscheidet der Server.
+    expect(exceedsMaxDuration("video", null)).toBe(false);
+    expect(exceedsMaxDuration("video", Number.POSITIVE_INFINITY)).toBe(false);
+    expect(exceedsMaxDuration("audio", Number.NaN)).toBe(false);
+  });
+
+  it("nennt in der Meldung die Grenze – und die Länge, wenn sie bekannt ist", () => {
+    expect(tooLongMessage("video", 130_000)).toBe("Das Video ist 2:10 lang. Erlaubt sind höchstens 2\u00a0Minuten – wähle ein kürzeres.");
+    expect(tooLongMessage("audio", 310_000)).toBe("Die Aufnahme ist 5:10 lang. Erlaubt sind höchstens 3\u00a0Minuten – wähle eine kürzere.");
+    expect(tooLongMessage("video")).toContain("höchstens 2\u00a0Minuten");
+    expect(tooLongMessage("audio")).toContain("höchstens 3\u00a0Minuten");
+    expect(tooLongMessage("audio")).toMatch(/länger als erlaubt/);
+    for (const text of [tooLongMessage("video"), tooLongMessage("audio"), tooLongMessage("video", 130_000)]) expect(text).not.toContain("!");
+  });
+
+  it("unterscheidet „vom Server abgelehnt“ von „nicht hochgeladen“", () => {
+    expect(new UploadError("unsupported-type", "x", 415).declined).toBe(true);
+    expect(new UploadError("rejected", "x", 403).declined).toBe(true);
+    // Nie gesendet (leer, zu groß) oder unterwegs gescheitert: nicht „abgelehnt“.
+    expect(new UploadError("rejected", "x").declined).toBe(false);
+    expect(new UploadError("too-large", "x", 413).declined).toBe(false);
+    expect(new UploadError("network", "x").declined).toBe(false);
+    expect(new UploadError("server", "x", 500).declined).toBe(false);
+    expect(new UploadError("rate-limited", "x", 429).declined).toBe(false);
+    expect(new UploadError("unauthorized", "x", 401).declined).toBe(false);
+  });
+});
+
+describe("Länge einer Datei im Browser lesen", () => {
+  type Listener = () => void;
+  /** Ein Medienelement, wie es der Browser liefert – hier bestimmt der Test, was es meldet. */
+  function fakeElement(behave: (element: { duration: number; fire(type: string): void }) => void) {
+    const listeners = new Map<string, Listener[]>();
+    const element = {
+      duration: Number.NaN,
+      preload: "",
+      muted: false,
+      src: "",
+      addEventListener(type: string, listener: Listener) {
+        listeners.set(type, [...(listeners.get(type) ?? []), listener]);
+      },
+      removeEventListener(type: string, listener: Listener) {
+        listeners.set(type, (listeners.get(type) ?? []).filter((entry) => entry !== listener));
+      },
+      removeAttribute(name: string) {
+        if (name === "src") element.src = "";
+      },
+      setAttribute() {},
+      load() {
+        if (element.src) queueMicrotask(() => behave(element));
+      },
+      fire(type: string) {
+        for (const listener of [...(listeners.get(type) ?? [])]) listener();
+      },
+    };
+    return element;
+  }
+
+  function stubBrowser(behave: Parameters<typeof fakeElement>[0]) {
+    const created: string[] = [];
+    const revoked: string[] = [];
+    vi.stubGlobal("document", { createElement: (tag: string) => (created.push(tag), fakeElement(behave)) });
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:probe");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation((url) => void revoked.push(String(url)));
+    return { created, revoked };
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  const file = new Blob([new Uint8Array(16)], { type: "video/mp4" });
+
+  it("liefert die Sekunden und gibt die Blob-Adresse wieder frei", async () => {
+    const { created, revoked } = stubBrowser((element) => {
+      element.duration = 130.4;
+      element.fire("loadedmetadata");
+    });
+    await expect(readDurationSeconds(file, "video")).resolves.toBe(130.4);
+    expect(created).toEqual(["video"]);
+    expect(revoked).toEqual(["blob:probe"]);
+  });
+
+  it("liefert nichts, wenn der Browser die Datei nicht lesen kann oder keine Länge nennt", async () => {
+    stubBrowser((element) => element.fire("error"));
+    await expect(readDurationSeconds(file, "video")).resolves.toBeNull();
+    vi.restoreAllMocks();
+
+    const { revoked } = stubBrowser((element) => {
+      element.duration = Number.POSITIVE_INFINITY;
+      element.fire("loadedmetadata");
+    });
+    await expect(readDurationSeconds(file, "audio")).resolves.toBeNull();
+    expect(revoked).toEqual(["blob:probe"]);
+  });
+
+  it("wartet nicht ewig: nach der Frist geht es ohne Länge weiter", async () => {
+    vi.useFakeTimers();
+    const { revoked } = stubBrowser(() => {});
+    const pending = readDurationSeconds(file, "video", 3000);
+    await vi.advanceTimersByTimeAsync(3000);
+    await expect(pending).resolves.toBeNull();
+    expect(revoked).toEqual(["blob:probe"]);
+  });
+
+  it("liefert nichts, wo es kein Dokument gibt", async () => {
+    await expect(readDurationSeconds(file, "video")).resolves.toBeNull();
+  });
+});
+
+describe("Wischen über die Wellenform", () => {
+  it("spult erst nach einer klar waagrechten Bewegung", () => {
+    expect(swipeIntent(0, 0)).toBeNull();
+    expect(swipeIntent(SEEK_SLOP_PX, 0)).toBeNull();
+    expect(swipeIntent(SEEK_SLOP_PX + 1, 2)).toBe("seek");
+    expect(swipeIntent(-30, 6)).toBe("seek");
+  });
+
+  it("überlässt eine senkrechte Bewegung der Seite", () => {
+    // Der Daumen rollt den Strom: 144 px nach oben, kaum zur Seite.
+    expect(swipeIntent(1, -144)).toBe("scroll");
+    expect(swipeIntent(0, SEEK_SLOP_PX + 1)).toBe("scroll");
+    // Schräg, aber mehr senkrecht als waagrecht: rollen.
+    expect(swipeIntent(12, -20)).toBe("scroll");
+    expect(swipeIntent(3, -5)).toBeNull();
   });
 });

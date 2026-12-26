@@ -7,7 +7,7 @@ import path from "node:path";
 import { and, eq, inArray, isNull, lt } from "drizzle-orm";
 
 import { db, schema } from "@/db";
-import type { MediaKind } from "@/lib/media/rules";
+import { type MediaKind, tooLongMessage } from "@/lib/media/rules";
 import { maintainSoon } from "@/server/maintenance";
 
 import { FfmpegError, ffmpegAvailable, MediaRejectedError, type RejectionCode } from "./ffmpeg";
@@ -71,9 +71,7 @@ function rememberFailure(id: string, code: FailureCode) {
 export function failureMessage(kind: MediaKind, code: FailureCode | null): string {
   switch (code) {
     case "too-long":
-      return kind === "video"
-        ? "Das Video ist länger als erlaubt. Nimm es bitte kürzer auf."
-        : "Die Aufnahme ist länger als erlaubt. Nimm sie bitte kürzer auf.";
+      return tooLongMessage(kind);
     case "no-audio":
       return "In der Datei ist kein Ton. Nimm die Thinkle bitte noch einmal auf.";
     case "no-video":

@@ -3,7 +3,8 @@
 import { type RefObject, useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 
 import { toMediaView } from "@/lib/media/api";
-import { maxBytes, maxBytesText, type MediaKind } from "@/lib/media/rules";
+import { readDurationSeconds } from "@/lib/media/duration";
+import { exceedsMaxDuration, maxBytes, maxBytesText, type MediaKind, tooLongMessage } from "@/lib/media/rules";
 import { discardRecording, UploadError, uploadRecording, waitUntilProcessed } from "@/lib/media/upload";
 import type { MediaView } from "@/server/posts/types";
 
@@ -71,9 +72,11 @@ type UploadState = {
   error: string | null;
   /** Lohnt „Erneut versuchen“ mit derselben Aufnahme? */
   canRetry: boolean;
+  /** bei „failed“: Der Server hat die Datei bekommen und abgelehnt („Nicht angenommen“ statt „Nicht hochgeladen“). */
+  declined: boolean;
 };
 
-const IDLE: UploadState = { status: "idle", progress: 0, mediaId: null, media: null, error: null, canRetry: false };
+const IDLE: UploadState = { status: "idle", progress: 0, mediaId: null, media: null, error: null, canRetry: false, declined: false };
 
 export function useRecorder(kind: MediaKind, { onChange, ref, previewRef }: { onChange?: (state: RecorderState) => void; ref?: Ref<RecorderHandle>; previewRef?: RefObject<HTMLVideoElement | null> }) {
   const [take, setTake] = useState<LocalTake | null>(null);
@@ -126,13 +129,13 @@ export function useRecorder(kind: MediaKind, { onChange, ref, previewRef }: { on
           update({ ...IDLE, status: "ready", progress: 1, mediaId: done.id, media: toMediaView(done) });
         } else {
           // Der Server hat die Datei abgelehnt (zu lang, nicht lesbar …): dieselbe Datei noch einmal zu senden hilft nicht.
-          update({ ...IDLE, status: "failed", error: done.error ?? "Die Aufnahme konnte nicht verarbeitet werden. Nimm sie bitte noch einmal auf.", canRetry: false });
+          update({ ...IDLE, status: "failed", error: done.error ?? "Die Aufnahme konnte nicht verarbeitet werden. Nimm sie bitte noch einmal auf.", canRetry: false, declined: true });
         }
       } catch (error) {
         if (!current()) return;
         if (error instanceof UploadError) {
           if (error.code === "aborted") return;
-          update({ ...IDLE, status: "failed", error: error.message, canRetry: error.retryable });
+          update({ ...IDLE, status: "failed", error: error.message, canRetry: error.retryable, declined: error.declined });
         } else {
           update({ ...IDLE, status: "failed", error: "Die Aufnahme konnte nicht hochgeladen werden. Versuch es bitte noch einmal.", canRetry: true });
         }
@@ -221,7 +224,18 @@ export function useRecorder(kind: MediaKind, { onChange, ref, previewRef }: { on
         });
         return;
       }
-      void send(file);
+      // Erst die Länge lesen, dann senden: eine zu lange Datei soll nicht erst ganz hochgeladen werden.
+      // Kann der Browser sie nicht lesen, geht sie wie bisher hinaus – dann entscheidet der Server.
+      update({ ...IDLE, status: "uploading" });
+      const run = ++runRef.current;
+      void readDurationSeconds(file, kind).then((seconds) => {
+        if (run !== runRef.current) return;
+        if (seconds !== null && exceedsMaxDuration(kind, seconds)) {
+          update({ ...IDLE, status: "failed", error: tooLongMessage(kind, seconds * 1000), canRetry: false });
+          return;
+        }
+        void send(file);
+      });
     },
     [capture, dropUpload, kind, releaseTake, send, update],
   );

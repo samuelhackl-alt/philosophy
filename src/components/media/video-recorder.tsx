@@ -10,7 +10,7 @@ import { formatDuration, spokenDuration } from "@/lib/format";
 import { maxDurationText } from "@/lib/media/rules";
 import type { MediaView } from "@/server/posts/types";
 
-import { Dial, FileChoice, ProblemNotice, StatusLine, TakeActions, useCoarsePointer } from "./recorder-parts";
+import { Dial, FileChoice, ProblemNotice, StatusLine, TakeActions, useCoarsePointer, useStepFocus } from "./recorder-parts";
 import { type RecorderProps, useRecorder } from "./use-recorder";
 import { VideoPlayer } from "./video-player";
 
@@ -32,6 +32,10 @@ export function VideoRecorder({ onChange, ref, className, hue = 215 }: VideoReco
   const coarse = useCoarsePointer();
   const live = capture.phase === "recording" || capture.phase === "finishing";
   const camera = capture.phase === "ready" || live;
+
+  // Der Fokus folgt den Schritten: Kamera einschalten → Aufnahme starten → Stopp → Player.
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  useStepFocus(rootRef, live ? "live" : camera ? "camera" : take ? "done" : "start");
 
   // Der Rahmen nimmt das Seitenverhältnis der Kamera an: was man sieht, wird aufgenommen.
   const [ratio, setRatio] = useState(3 / 4);
@@ -60,7 +64,7 @@ export function VideoRecorder({ onChange, ref, className, hue = 215 }: VideoReco
     : null;
 
   return (
-    <div className={cx("rec", "mrec", "mrec--video", take && !live && "is-done", className)}>
+    <div ref={rootRef} className={cx("rec", "mrec", "mrec--video", take && !live && "is-done", className)}>
       <StatusLine recorder={recorder} idleText={camera ? "Kamera ist an" : "Kamera ist aus"} busyText="Kamera wird freigegeben …" />
 
       {take && !camera ? (

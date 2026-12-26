@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useId, useSyncExternalStore } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useSyncExternalStore } from "react";
 
 import { Button, buttonClass } from "@/components/ui/button";
 import { cx, vars } from "@/components/ui/cx";
@@ -70,6 +70,40 @@ export function useCoarsePointer(): boolean {
   );
 }
 
+/** Wohin der Fokus in jedem Schritt eines Rekorders gehört: das erste passende Bedienelement. */
+export const STEP_FOCUS = {
+  /** Anfang: „Aufnahme starten“ / „Kamera einschalten“, sonst die Dateiauswahl */
+  start: ".mrec__start button, .mrec__start input",
+  /** Kamera ist an: „Aufnahme starten“ */
+  camera: ".mrec__dock button",
+  /** Aufnahme läuft: der Stopp-Knopf */
+  live: ".rec__stop",
+  /** Aufnahme steht: der Player, sonst der erste Knopf darunter */
+  done: ".player__btn, .mvideo__play, .mrec__review button, .mrec__review input",
+} as const;
+
+export type RecorderStep = keyof typeof STEP_FOCUS;
+
+/**
+ * Hält den Fokus im Rekorder. Jeder Schritt ersetzt das Bedienelement, das man gerade gedrückt
+ * hat („Aufnahme starten“ → Stopp → Player); ohne Zutun fiele der Fokus dabei auf die Seite, und
+ * wer mit Tastatur oder Screenreader aufnimmt, könnte die laufende Aufnahme nicht mit der nächsten
+ * Taste stoppen. Bewegt wird der Fokus nur, wenn er im Rekorder lag oder schon verloren ist – wer
+ * gerade woanders schreibt, wird nicht gestört.
+ */
+export function useStepFocus(rootRef: RefObject<HTMLElement | null>, step: RecorderStep) {
+  const lastStep = useRef(step);
+  useEffect(() => {
+    if (lastStep.current === step) return;
+    lastStep.current = step;
+    const root = rootRef.current;
+    if (!root) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && !root.contains(active)) return;
+    root.querySelector<HTMLElement>(STEP_FOCUS[step])?.focus({ preventScroll: true });
+  }, [rootRef, step]);
+}
+
 /** Meldung, wenn die Aufnahme nicht starten kann – mit dem, was man stattdessen tun kann. */
 export function ProblemNotice({ problem }: { problem: CaptureProblem }) {
   return (
@@ -123,7 +157,8 @@ export function StatusLine({ recorder, idleText, busyText }: { recorder: Recorde
     content = (
       <>
         <Icon name="warnung" size="s" />
-        <span>Nicht hochgeladen</span>
+        {/* Angekommen und abgelehnt ist etwas anderes als nie angekommen. */}
+        <span>{upload.declined ? "Nicht angenommen" : "Nicht hochgeladen"}</span>
       </>
     );
   } else {
@@ -156,7 +191,7 @@ export function UploadBar({ recorder }: { recorder: Recorder }) {
   );
 }
 
-/** Unter der fertigen Aufnahme: Hinweise, Fehler mit neuem Versuch, „Neu aufnehmen“ und „Verwerfen“. */
+/** Unter der fertigen Aufnahme: Hinweise, Fehler mit neuem Versuch, „Neu aufnehmen“ (bei einer gewählten Datei „Andere Datei wählen“) und „Verwerfen“. */
 export function TakeActions({ recorder, kind }: { recorder: Recorder; kind: MediaKind }) {
   const { capture, upload, take } = recorder;
   if (!take) return null;
@@ -175,9 +210,16 @@ export function TakeActions({ recorder, kind }: { recorder: Recorder; kind: Medi
             Erneut versuchen
           </Button>
         ) : null}
-        <Button variant="secondary" icon="neu" onClick={recorder.recordAgain}>
-          Neu aufnehmen
-        </Button>
+        {take.origin === "file" ? (
+          // Eine gewählte Datei wurde nicht „aufgenommen“: hier wählt man eine andere.
+          <FileChoice kind={kind} onPick={recorder.pickFile} variant="secondary">
+            Andere Datei wählen
+          </FileChoice>
+        ) : (
+          <Button variant="secondary" icon="neu" onClick={recorder.recordAgain}>
+            Neu aufnehmen
+          </Button>
+        )}
         <Button variant="quiet" icon="loeschen" onClick={recorder.reset}>
           Verwerfen
         </Button>

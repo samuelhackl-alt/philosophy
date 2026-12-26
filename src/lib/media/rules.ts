@@ -1,4 +1,5 @@
 import { limits } from "@/config/site";
+import { formatDuration } from "@/lib/format";
 
 /**
  * Regeln für Aufnahmen, die Browser und Server gleich anwenden. Die Zahlen selbst stehen in
@@ -34,6 +35,31 @@ export function maxDurationText(kind: MediaKind): string {
     return minutes === 1 ? "1\u00a0Minute" : `${minutes}\u00a0Minuten`;
   }
   return `${seconds}\u00a0Sekunden`;
+}
+
+/**
+ * Ist die Datei sicher zu lang? Nur eine endliche Länge über Grenze und Spielraum zählt: nennt der
+ * Browser keine (`null`, `NaN`, `Infinity` – etwa bei frischen WebM-Dateien), entscheidet der Server.
+ */
+export function exceedsMaxDuration(kind: MediaKind, seconds: number | null): boolean {
+  if (seconds === null || !Number.isFinite(seconds)) return false;
+  return seconds > maxSeconds(kind) + DURATION_TOLERANCE_MS / 1000;
+}
+
+/**
+ * Meldung zu einer zu langen Aufnahme – immer mit der Grenze. Mit `durationMs` (im Browser vor dem
+ * Hochladen gelesen) nennt sie auch die Länge der gewählten Datei.
+ */
+export function tooLongMessage(kind: MediaKind, durationMs?: number | null): string {
+  const limit = maxDurationText(kind);
+  if (typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs > 0) {
+    return kind === "video"
+      ? `Das Video ist ${formatDuration(durationMs)} lang. Erlaubt sind höchstens ${limit} – wähle ein kürzeres.`
+      : `Die Aufnahme ist ${formatDuration(durationMs)} lang. Erlaubt sind höchstens ${limit} – wähle eine kürzere.`;
+  }
+  return kind === "video"
+    ? `Das Video ist länger als erlaubt – höchstens ${limit}. Nimm es bitte kürzer auf oder wähle ein kürzeres.`
+    : `Die Aufnahme ist länger als erlaubt – höchstens ${limit}. Nimm sie bitte kürzer auf oder wähle eine kürzere.`;
 }
 
 /** „20 MB“ */
