@@ -75,6 +75,9 @@ Leerzeichen ( – ), geschütztes Leerzeichen in „9 Min.“; Zahlen und Daten 
 - Fachfunktionen geben `Result<T>` zurück (`{ ok: true, … } | { ok: false, error }`, Meldung auf Deutsch).
 - Beiträge werden für die Anzeige immer zu `PostView` (`src/server/posts/types.ts`) über
   `selectPosts()` + `hydratePosts()`.
+- Was öffentlich ist, sagt allein `isPublic` aus `@/server/posts/queries` (veröffentlicht **und** Verfasser
+  nicht gesperrt): Jede Liste und jede Zahl über Beiträge geht darüber. Mitteilungen liest man nur über
+  `listNotifications()` / `unreadNotificationCount()` – sie lassen weg, was nicht mehr sichtbar ist.
 - Nach Veröffentlichen, Ändern, Ausblenden, Löschen: `indexPost(id)` (Suchindex).
 - Keine mitgeführten Zähler in der Datenbank; Zeitpunkte sind Millisekunden (`Date.now()`).
 - Server Actions liegen in `actions.ts` neben der Seite oder in `src/app/_actions/`; sie prüfen selbst
@@ -130,7 +133,8 @@ Rund = Mensch, eckig = Maschine (KI). `/stilprobe` (nur Entwicklung) zeigt alle 
 unten, ab 700 px Dialog), `Dialog`, `Menu` mit `MenuLink` / `MenuButton`, `useToast()`,
 `useLoginPrompt()`, `EmptyState`, `Badge`, `KiBadge`, `DemoBadge`, `Skeleton`, `RelativeTime`,
 `LoadMore`, `LoginPrompt`, `Waveform`, `cx()`, `vars()`. `Button` und `IconButton` nehmen `ref`
-(z. B. für `initialFocus` eines Dialogs). Ein Fenster darf gleich offen eingehängt werden.
+(z. B. für `initialFocus` eines Dialogs). Ein Fenster darf gleich offen eingehängt werden; sein Inhalt
+darf im eigenen Effekt den Fokus setzen (`Sheet` und `Dialog` öffnen sich vor den Effekten ihres Inhalts).
 
 **Beiträge.** `@/components/post/*`: `PostCard({ post, guest })` (mit Menü „Mehr“), `PostMenu({ post,
 guest })`, `PostActions` (`layout="row" | "grid"`), `PostList({ initial, loadMore, pageHref, guest,
@@ -181,6 +185,8 @@ nie geteilte Aufnahme auf dem Server; `discardRecording` lässt nur stehen, was 
 `VideoPlayer` (`media`, Pflicht-Prop `description`; ohne JavaScript bleibt in `<noscript>` der Player des Browsers).
 Tauscht ein Schritt das gedrückte Bedienelement aus, geht der Fokus auf seinen Nachfolger (`useStepFocus` in den
 Rekordern, im Videoplayer auf das Video) – nie auf die Seite. Ein Finger spult auf der Wellenform nur waagrecht.
+Ob ein Rekorder gerade etwas hält, das beim Schließen verloren ginge, sagt sein `ref` sofort: `busy()` (Regel
+`holdsRecording()` in `@/lib/media/rules`) – `onChange` meldet dasselbe erst einen Durchlauf später.
 
 **Server Actions (`src/app/_actions/*`).** `auth`, `posts` (createThinkle, setResonance,
 setBookmark, deletePost), `social` (setFollow, setTopicFollow), `settings`, `notifications`,
@@ -230,6 +236,8 @@ Browser-Tests in `tests/e2e/support.ts` (`signInAs`, `seedDemoContent`, `uniqueN
 `watchForProblems`, `makeActionsStale`, `slowActions`, `accountMenu` – der sichtbare Auslöser des Kontomenüs). `npm run test:e2e` startet selbst einen Server mit leerer Datenbank. Gegen ein fertiges Paket:
 `E2E_BASE_URL=… E2E_DATA_DIR=… E2E_SERVER_LOG=<Ausgabe des Servers> npx playwright test --trace off`
 (der Server braucht dafür `SESSION_COOKIE_INSECURE=1 MAIL_LOG_LINKS=1`; `mailLink()` liest Links aus E-Mails dann aus dem Protokoll).
+Was im Browser geschieht, gilt erst als geprüft, wenn der Test auch gegen das fertige Paket grün ist: Beim Entwickeln
+führt React Effekte doppelt aus und lädt Teile anders nach – ein Fehler am Composer-Blatt blieb so unsichtbar.
 
 **Ausprobieren beim Bauen.** Eigener Server mit eigener Datenbank:
 `NEXT_DIST_DIR=.next-<name> DATA_DIR=<ordner> AI_PROVIDER=mock npx next dev -p <port>`;
