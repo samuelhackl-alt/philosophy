@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
+import { useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 
 import { IconButton } from "./button";
 import { cx } from "./cx";
@@ -65,7 +65,11 @@ function useModal(
   // schlösse sich ein Fenster, das gleich offen eingehängt wird, sofort wieder.)
   const ownCloses = useRef(0);
 
-  useEffect(() => {
+  // Vor dem Zeichnen und vor den Effekten des Inhalts (useLayoutEffect): Ein Inhalt, der beim
+  // Erscheinen selbst den Fokus setzt (das Textfeld des Composers), findet das Fenster dann schon
+  // offen vor. Mit useEffect liefe der Effekt des Inhalts zuerst – in ein noch geschlossenes
+  // Fenster, wo focus() nichts bewirkt –, und der Fokus bliebe auf „Schließen“ stehen.
+  useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog || !open) return;
 

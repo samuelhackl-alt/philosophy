@@ -135,6 +135,9 @@ export function useCapture({ kind, previewRef, onTake }: UseCaptureOptions) {
     setPhaseState(next);
   }, []);
 
+  /** Die Phase in diesem Augenblick – `phase` selbst stimmt erst, wenn React das nächste Mal gezeichnet hat. */
+  const currentPhase = useCallback(() => phaseRef.current, []);
+
   /** Gibt Mikrofon und Kamera frei, schließt den AudioContext, lässt den Bildschirm wieder schlafen. */
   const release = useCallback(() => {
     if (tickRef.current) clearInterval(tickRef.current);
@@ -478,6 +481,7 @@ export function useCapture({ kind, previewRef, onTake }: UseCaptureOptions) {
     meter,
     facing,
     cameraCount,
+    currentPhase,
     acquire,
     begin,
     stop,

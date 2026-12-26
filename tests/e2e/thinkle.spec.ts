@@ -210,6 +210,36 @@ test.describe("Thinkle erstellen", () => {
     expectNoProblems(problems);
   });
 
+  test("Blatt: Das Textfeld hat bei jedem Öffnen den Fokus, nicht nur beim ersten", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("nochmal"));
+    await openPage(page, "/");
+
+    const opener = createLink(page);
+    const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
+    const field = sheet.getByRole("textbox", { name: "Dein Gedanke" });
+
+    // Erstes Öffnen: Der Composer wird dabei erst geladen und erscheint im schon offenen Fenster.
+    await opener.click();
+    await expect(field).toBeFocused();
+    await sheet.getByRole("button", { name: "Schließen" }).click();
+    await expect(sheet).toBeHidden();
+    await expect(opener).toBeFocused();
+
+    // Jedes weitere Öffnen: Composer und Fenster erscheinen im selben Augenblick. Im fertigen Paket
+    // lief der Fokus des Composers dabei früher in das noch geschlossene Fenster und blieb auf
+    // „Schließen“ stehen (beim Entwickeln fiel es nicht auf: dort laufen Effekte zweimal).
+    for (const close of ["Escape", "Schließen"] as const) {
+      await opener.click();
+      await expect(field).toBeFocused();
+      if (close === "Escape") await page.keyboard.press("Escape");
+      else await sheet.getByRole("button", { name: close }).click();
+      await expect(sheet).toBeHidden();
+      await expect(opener).toBeFocused();
+    }
+    expectNoProblems(problems);
+  });
+
   test("Blatt: „Zurück“ schließt das Blatt, nicht die Seite – Geschriebenes bleibt gemerkt", async ({ page, context }) => {
     const problems = watchForProblems(page);
     await signInAs(context, uniqueName("wischend"));

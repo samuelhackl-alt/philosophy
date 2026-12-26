@@ -6,7 +6,7 @@ import { suggestTopicsAction } from "@/app/_actions/compose";
 import { createThinkleAction } from "@/app/_actions/posts";
 import { TopicBubblePicker } from "@/components/bubbles/topic-bubble-picker";
 import { AudioRecorder } from "@/components/media/audio-recorder";
-import type { RecorderState } from "@/components/media/use-recorder";
+import type { RecorderHandle, RecorderState } from "@/components/media/use-recorder";
 import { VideoRecorder } from "@/components/media/video-recorder";
 import { Avatar } from "@/components/ui/avatar";
 import { cx } from "@/components/ui/cx";
@@ -133,8 +133,8 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
   const captionRef = useRef<HTMLTextAreaElement>(null);
   const audioPane = useRef<HTMLElement>(null);
   const videoPane = useRef<HTMLElement>(null);
-  const audioRecorder = useRef<{ reset(): void }>(null);
-  const videoRecorder = useRef<{ reset(): void }>(null);
+  const audioRecorder = useRef<RecorderHandle>(null);
+  const videoRecorder = useRef<RecorderHandle>(null);
   /** Kennung der Aufnahme, die gerade geteilt wird (siehe onSubmit) */
   const sharing = useRef<string | null>(null);
   const messageId = useId();
@@ -170,6 +170,9 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
       content: () => {
         // Geteiltes geht nicht mehr verloren.
         if (done) return "none";
+        // Zuerst die Rekorder selbst fragen: Ihr Stand kommt erst einen Durchlauf später hier an, und ein
+        // „Zurück“ genau dazwischen schlösse das Blatt samt laufender Aufnahme ohne Rückfrage.
+        if (audioRecorder.current?.busy() || videoRecorder.current?.busy()) return "recording";
         if (audio.status !== "idle" || video.status !== "idle") return "recording";
         return text.trim() !== "" || caption.trim() !== "" ? "text" : "none";
       },

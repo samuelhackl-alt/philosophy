@@ -11,7 +11,7 @@ import { limits } from "@/config/site";
 import { cleanPeaks, normalizePeaks, PEAK_COUNT, peaksFromLevels, peaksFromPcm16, resamplePeaks } from "@/lib/media/peaks";
 import { blobTypeFor, pickRecordingFormat } from "@/lib/media/recording-format";
 import { readDurationSeconds } from "@/lib/media/duration";
-import { DURATION_TOLERANCE_MS, exceedsMaxDuration, isMediaId, isMediaKind, maxBytes, maxBytesText, maxDurationText, maxSeconds, tooLongMessage } from "@/lib/media/rules";
+import { DURATION_TOLERANCE_MS, exceedsMaxDuration, holdsRecording, isMediaId, isMediaKind, maxBytes, maxBytesText, maxDurationText, maxSeconds, tooLongMessage } from "@/lib/media/rules";
 import { SEEK_SLOP_PX, swipeIntent } from "@/lib/media/seek-gesture";
 import { discardRecording, keepRecording, releaseRecording, UploadError } from "@/lib/media/upload";
 import { mediaStatusUrl, mediaUrl, posterUrl, uploadUrl } from "@/lib/media/urls";
@@ -718,5 +718,25 @@ describe("Wischen über die Wellenform", () => {
     // Schräg, aber mehr senkrecht als waagrecht: rollen.
     expect(swipeIntent(12, -20)).toBe("scroll");
     expect(swipeIntent(3, -5)).toBeNull();
+  });
+});
+
+describe("Hält der Rekorder etwas, das beim Schließen verloren ginge?", () => {
+  it("ja, solange aufgenommen wird – auch im Augenblick des Stoppens", () => {
+    expect(holdsRecording("recording", "idle")).toBe(true);
+    expect(holdsRecording("finishing", "idle")).toBe(true);
+  });
+
+  it("ja, sobald mit einer fertigen Aufnahme etwas geschieht oder geschah – auch wenn es scheiterte", () => {
+    for (const status of ["uploading", "processing", "ready", "failed"] as const) {
+      expect(holdsRecording("idle", status)).toBe(true);
+      expect(holdsRecording("ready", status)).toBe(true);
+    }
+  });
+
+  it("nein am Anfang, bei der Frage nach der Erlaubnis und mit nur eingeschalteter Kamera", () => {
+    expect(holdsRecording("idle", "idle")).toBe(false);
+    expect(holdsRecording("requesting", "idle")).toBe(false);
+    expect(holdsRecording("ready", "idle")).toBe(false);
   });
 });

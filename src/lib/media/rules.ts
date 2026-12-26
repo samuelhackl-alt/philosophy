@@ -71,3 +71,15 @@ export function maxBytesText(kind: MediaKind): string {
 export function isMediaId(value: unknown): value is string {
   return typeof value === "string" && /^[a-z0-9]{10,24}$/.test(value);
 }
+
+/**
+ * Hält ein Rekorder gerade etwas, das beim Schließen verloren ginge? Ja, solange aufgenommen wird,
+ * und sobald mit einer fertigen Aufnahme etwas geschieht oder geschah (hochladen, vorbereiten,
+ * bereit, gescheitert). Die Frage nach der Erlaubnis und die eingeschaltete Kamera allein zählen nicht.
+ */
+export function holdsRecording(
+  capturePhase: "idle" | "requesting" | "ready" | "recording" | "finishing",
+  uploadStatus: "idle" | "uploading" | "processing" | "ready" | "failed",
+): boolean {
+  return capturePhase === "recording" || capturePhase === "finishing" || uploadStatus !== "idle";
+}
