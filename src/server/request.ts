@@ -5,9 +5,23 @@ import { headers } from "next/headers";
 import { env, isProduction } from "@/lib/env";
 
 /**
- * Kennung des anfragenden Geräts für die Begrenzung von Versuchen. Sie wird nur im
- * Arbeitsspeicher verwendet und nie gespeichert. Hinter einem Reverse Proxy muss dieser
- * `X-Forwarded-For` selbst setzen (siehe README, Abschnitt „Online stellen“).
+ * Kennung des anfragenden Geräts für die Begrenzung von Versuchen (Anmelden, Konto erstellen,
+ * Passwort zurücksetzen, Suche, Herzschlag). Sie wird nur im Arbeitsspeicher verwendet und nie
+ * gespeichert.
+ *
+ * Die Anwendung vertraut dem ersten Eintrag von `X-Forwarded-For` – ohne zu prüfen, wer ihn
+ * geschrieben hat. Das stimmt nur unter zwei Bedingungen, für die der Betrieb sorgen muss
+ * (siehe README, Abschnitt „Online stellen“):
+ *  1. Die Anwendung ist ausschließlich über den eigenen Proxy erreichbar, nie direkt aus dem Netz.
+ *     Wer sie direkt erreicht, schreibt sich die Adresse selbst und umgeht damit jede Grenze.
+ *     (compose.yaml: der Port 3000 ist nur `expose`, nicht `ports`.)
+ *  2. Der Proxy setzt den Kopf selbst und verwirft, was der Besucher mitschickt. Caddy tut das von
+ *     sich aus (deploy/Caddyfile). Ein Proxy, der nur anhängt (nginx mit
+ *     `$proxy_add_x_forwarded_for`), ließe den erfundenen Eintrag des Besuchers vorn stehen.
+ * Steht davor noch ein weiterer Dienst (CDN, Lastverteiler), sieht der eigene Proxy nur dessen
+ * Adresse: Dann teilen sich alle Besucher dieselben Grenzen, solange der Proxy die echte Adresse
+ * nicht aus dem Kopf des vorgelagerten Dienstes übernimmt (bei Caddy: `trusted_proxies`).
+ * Fehlt der Kopf ganz, teilen sich alle Anfragen die eine Kennung „unbekannt“.
  */
 export async function clientKey(): Promise<string> {
   const forwarded = (await headers()).get("x-forwarded-for");

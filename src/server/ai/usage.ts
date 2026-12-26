@@ -19,12 +19,21 @@ const { aiUsage } = schema;
 export const AI_USAGE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /**
+ * Löscht die Zeilen, die älter als das Fenster sind – sie zählen für keine Grenze mehr. Das tut
+ * die stündliche Hausarbeit (`runMaintenance`), damit die Zeilen auch dann nach 24 Stunden
+ * verschwinden, wenn kein weiterer KI-Aufruf kommt; und nebenbei jeder neue Eintrag.
+ */
+export function pruneAiUsage(now: number, executor: DbOrTx = db): void {
+  executor.delete(aiUsage).where(lte(aiUsage.createdAt, now - AI_USAGE_WINDOW_MS)).run();
+}
+
+/**
  * Trägt einen Aufruf ein. Immer in der Transaktion, die auch den Entwurf oder die Prüfung
  * schreibt: so gibt es weder einen gezählten Aufruf ohne Auftrag noch umgekehrt. Nebenbei werden
  * die Zeilen entfernt, die älter als das Fenster sind – sie zählen für keine Grenze mehr.
  */
 export function recordAiUsage(tx: Tx, entry: { purpose: AiUsagePurpose; userId?: string | null; now: number }): void {
-  tx.delete(aiUsage).where(lte(aiUsage.createdAt, entry.now - AI_USAGE_WINDOW_MS)).run();
+  pruneAiUsage(entry.now, tx);
   tx.insert(aiUsage).values({ id: newId(), userId: entry.userId ?? null, purpose: entry.purpose, createdAt: entry.now }).run();
 }
 

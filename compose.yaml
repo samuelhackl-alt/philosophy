@@ -1,21 +1,44 @@
 # Thinkle mit HTTPS auf einem eigenen Server (z. B. einem kleinen Cloud-Server).
+# Ausführlich: README, Abschnitt „Online stellen“. In Kürze:
 #
-#   1. .env.example nach .env.production kopieren und ausfüllen (APP_ORIGIN, ADMIN_EMAILS, SMTP …)
-#   2. In .env.production zusätzlich eintragen:  DOMAIN=deine-adresse.example
-#   3. docker compose --env-file .env.production up -d --build
+#   1. cp .env.example .env
+#   2. In .env eintragen: DOMAIN (nur der Name, ohne https://), dazu ADMIN_EMAILS, SMTP_URL,
+#      MAIL_FROM und die Angaben fürs Impressum
+#   3. docker compose up -d --build
 #
+# Docker Compose liest die Datei .env in diesem Ordner von selbst. Ohne DOMAIN bricht jeder Befehl
+# mit einem Hinweis ab – so läuft die Plattform nie ohne ihre öffentliche Adresse.
 # Caddy besorgt und erneuert das HTTPS-Zertifikat für die Domain automatisch.
-# Datenbank und Aufnahmen liegen im Volume "thinkle-daten" – davon regelmäßig eine Sicherung machen.
+# Datenbank und Aufnahmen liegen im Volume "thinkle-daten". Sicherung (auch im laufenden Betrieb):
+#   docker compose exec -T thinkle node scripts/backup.mjs --tar > thinkle-sicherung.tar
 
 services:
   thinkle:
     build: .
     restart: unless-stopped
-    env_file: .env.production
+    # Nur was hier steht, erreicht die Plattform. Die Schalter für Tests (MAIL_LOG_LINKS,
+    # SESSION_COOKIE_INSECURE, AI_PROVIDER) fehlen mit Absicht: auf einem echten Server haben sie
+    # nichts verloren, auch wenn sie versehentlich in .env stehen.
     environment:
       DATA_DIR: /data
+      # Die öffentliche Adresse entsteht aus DOMAIN: sie fehlt nie und passt immer zu dem Namen,
+      # für den Caddy das Zertifikat holt. Links in E-Mails entstehen nur aus ihr.
+      APP_ORIGIN: https://${DOMAIN:?Bitte DOMAIN in der Datei .env eintragen}
+      # Ruhende Verbindungen 65 Sekunden offen halten (Node schließt sie sonst nach 5): länger,
+      # als Caddy sie hält (30 Sekunden, deploy/Caddyfile). Sonst gäbe es vereinzelt „502“ beim Absenden.
+      KEEP_ALIVE_TIMEOUT: "65000"
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      LEGAL_NAME: ${LEGAL_NAME:-}
+      LEGAL_ADDRESS: ${LEGAL_ADDRESS:-}
+      LEGAL_EMAIL: ${LEGAL_EMAIL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
     volumes:
       - thinkle-daten:/data
+    # Nur für Caddy erreichbar, nicht von außen: Die Plattform vertraut dem Kopf X-Forwarded-For,
+    # den Caddy setzt (Grenzen für Anmeldeversuche). Hier nie "ports:" eintragen.
     expose:
       - "3000"
 
@@ -28,7 +51,7 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      DOMAIN: ${DOMAIN:?Bitte DOMAIN in .env.production eintragen}
+      DOMAIN: ${DOMAIN:?Bitte DOMAIN in der Datei .env eintragen}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-daten:/data

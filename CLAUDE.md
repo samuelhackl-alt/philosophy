@@ -35,6 +35,7 @@ npm run typecheck   # Typprüfung
 npm run lint        # Stilprüfung
 npm run db:generate # neue Migration nach einer Änderung an src/db/schema.ts
 npm run seed        # Beispielinhalte einspielen (npm run seed:remove entfernt sie wieder)
+npm run backup      # Sicherung von Datenbank und Aufnahmen nach ./backups (scripts/backup.mjs: einfaches node, läuft auch im Docker-Paket)
 ```
 
 ## Aufbau
@@ -194,7 +195,7 @@ blendet die Oberfläche alles zu KI aus; jeder Modellaufruf wird in der Transakt
 schreibt die Länge in `X-Media-Length`, woraus `media/content-length` beim Absenden `Content-Length` macht –
 Next.js entfernt den Kopf sonst; höchstens `MAX_UNSHARED_MEDIA` nie geteilte Aufnahmen je Konto; `ffmpegAvailable()`),
 `maintenance` (`runMaintenance()`: stündliche Hausarbeit – nie geteilte Aufnahmen, abgelaufene Sitzungen und Links,
-alte Anwesenheit; was nach einer Frist verschwinden soll, kommt dort als weiterer Schritt dazu), `feeds`, `demo`, `mail` (`sendMail()` wartet nicht
+alte Anwesenheit, Zeilen im KI-Verbrauchsbuch nach 24 Stunden; was nach einer Frist verschwinden soll, kommt dort als weiterer Schritt dazu), `feeds`, `demo`, `mail` (`sendMail()` wartet nicht
 auf den Mailserver; `mailCanBeSent()` entscheidet, was die Oberfläche über E-Mails sagt), `startup`
 (`configurationWarnings()`: was an der Einrichtung fehlt, auch ein fehlendes ffmpeg – steht beim Start im Protokoll und oben
 unter /admin; Arbeiten beim Start des Servers: `register()` in `src/instrumentation.ts`). Richtlinien als Daten:

@@ -20,6 +20,7 @@ const eslintConfig = defineConfig([
     "playwright-report/**",
     "coverage/**",
     "data/**",
+    "backups/**",
   ]),
 ]);
 

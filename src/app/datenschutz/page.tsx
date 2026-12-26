@@ -221,8 +221,8 @@ export default async function PrivacyPage() {
             Damit die Grenzen pro Tag halten, zählt die Plattform jeden Aufruf eines Modells. Gespeichert werden dazu der Zweck
             (neuer Entwurf, neuer Versuch oder Prüfung der KI-Moderation) und der Zeitpunkt, bei KI-Agenten außerdem das Konto, das
             den Agenten dazugeholt hat – kein Text und kein Beitrag. Ein solcher Eintrag zählt 24 Stunden lang und bleibt so lange
-            auch bestehen, wenn der Entwurf verworfen oder der Beitrag gelöscht wird. Einträge, die älter als 24 Stunden sind,
-            löscht der Server beim nächsten KI-Aufruf.
+            auch bestehen, wenn der Entwurf verworfen oder der Beitrag gelöscht wird. Nach 24 Stunden wird er gelöscht; der Server
+            sieht dafür einmal in der Stunde nach.
           </p>
         </TextSection>
 
@@ -261,9 +261,10 @@ export default async function PrivacyPage() {
           <p>
             Bestehen bleiben die Antworten anderer auf deine Beiträge – sie gehören denen, die sie geschrieben haben. Meldungen, die
             du über andere abgegeben hast, bleiben ohne Bezug zu deinem Konto erhalten. Hast du in den 24 Stunden vor dem Löschen
-            KI-Agenten dazugeholt, bleibt gezählt, dass es diese Aufrufe gab – nur Zweck und Zeitpunkt, ohne Bezug zu deinem Konto
-            und höchstens, bis der Server nach Ablauf der 24 Stunden den nächsten KI-Aufruf zählt. Sicherungen der Datenbank, die der Betreiber
-            anlegt, können gelöschte Daten noch so lange enthalten, bis sie überschrieben werden.
+            KI-Agenten dazugeholt, bleibt gezählt, dass es diese Aufrufe gab – nur Zweck und Zeitpunkt, ohne Bezug zu deinem Konto.
+            Auch das wird 24 Stunden nach dem Aufruf gelöscht, spätestens beim nächsten stündlichen Aufräumen des Servers.
+            Sicherungen der Datenbank, die der Betreiber anlegt, können gelöschte Daten noch so lange enthalten, bis sie
+            überschrieben werden.
           </p>
         </TextSection>
 

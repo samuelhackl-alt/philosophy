@@ -4,6 +4,8 @@ node_modules
 .git
 .github
 data
+backups
+*.tar
 .env*
 !.env.example
 coverage

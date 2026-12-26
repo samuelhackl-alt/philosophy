@@ -185,8 +185,8 @@ export default function AiTransparencyPage() {
             den Agenten dazugeholt hat; bei der KI-Moderation steht kein Konto dabei. Text und Beitrag stehen nie darin. Eine Zeile
             zählt 24 Stunden lang und bleibt so lange auch dann, wenn du den Entwurf verwirfst oder den Beitrag löschst – sonst
             ließe sich die Grenze durch Löschen umgehen. Löschst du dein Konto, bleibt die Zeile ohne Konto stehen und zählt nur
-            noch für die Grenze der ganzen Plattform. Zeilen, die älter als 24 Stunden sind, löscht der Server beim nächsten
-            KI-Aufruf.
+            noch für die Grenze der ganzen Plattform. Nach 24 Stunden wird eine Zeile gelöscht; der Server sieht dafür einmal in
+            der Stunde nach.
           </p>
           <p>
             Die Anfrage an das Modell wird auf dem Server nicht gespeichert und nicht protokolliert. Im Protokoll des Servers steht je

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { addressLines } from "@/components/text/operator";
 import { type Env, env } from "@/lib/env";
 import { ffmpegKnown } from "@/server/media/ffmpeg";
 
@@ -33,6 +34,13 @@ export function configurationWarnings(config: Env = env, tools?: ToolState): str
   if (production && !config.APP_ORIGIN) {
     warnings.push("APP_ORIGIN fehlt: Ohne die öffentliche Adresse der Plattform entstehen keine Links, deshalb werden keine E-Mails versendet (Adresse bestätigen, Passwort zurücksetzen).");
   }
+  if (config.APP_ORIGIN && /^https?:\/\/https?(:\d+)?$/.test(config.APP_ORIGIN)) {
+    // compose.yaml bildet die Adresse aus „https://“ und DOMAIN. Steht in DOMAIN schon ein „https://“,
+    // liest sich das Ergebnis als Adresse eines Rechners namens „https“.
+    warnings.push(
+      `APP_ORIGIN lautet „${config.APP_ORIGIN}“: Vermutlich steht in DOMAIN die ganze Adresse. DOMAIN ist nur der Name ohne „https://“, zum Beispiel thinkle.example. So nimmt die Plattform keine Aufnahmen an, und Links in E-Mails führen ins Leere.`,
+    );
+  }
   if (production && !config.SMTP_URL) {
     warnings.push(
       config.MAIL_LOG_LINKS === "1"
@@ -45,6 +53,20 @@ export function configurationWarnings(config: Env = env, tools?: ToolState): str
   }
   if (production && config.ADMIN_EMAILS.length === 0) {
     warnings.push("ADMIN_EMAILS ist leer: Niemand hat Moderationsrechte, Meldungen bleiben unbearbeitet.");
+  }
+  if (production) {
+    // Dieselbe Prüfung wie auf den Seiten selbst (`getOperator()`).
+    const missing = [
+      ...(config.LEGAL_NAME ? [] : ["LEGAL_NAME"]),
+      ...(addressLines(config.LEGAL_ADDRESS).length > 0 ? [] : ["LEGAL_ADDRESS"]),
+      ...(config.LEGAL_EMAIL ? [] : ["LEGAL_EMAIL"]),
+    ];
+    if (missing.length > 0) {
+      const names = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} und ${missing.at(-1)}`;
+      warnings.push(
+        `${names} ${missing.length === 1 ? "fehlt" : "fehlen"}: Unter /impressum und /datenschutz steht, dass der Betreiber seine Angaben noch nicht vollständig eingetragen hat. Eine öffentliche Plattform braucht dort Name, Anschrift und E-Mail-Adresse.`,
+      );
+    }
   }
   warnings.push(...toolWarnings(tools));
   return warnings;

@@ -31,6 +31,12 @@ ENV NODE_ENV=production \
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public
+# Die Migrationen der Datenbank (der Server liest sie beim Start aus /app/drizzle und bringt eine
+# ältere Datenbank damit selbst auf den neuen Stand) und das Skript für Sicherungen. Beides legt
+# schon der Bau ins Paket (next.config.ts, outputFileTracingIncludes); hier steht es noch einmal
+# ausdrücklich, damit im Paket nie eine Migration fehlt.
+COPY --from=build /app/drizzle ./drizzle
+COPY --from=build /app/scripts/backup.mjs ./scripts/backup.mjs
 # Datenbank und Aufnahmen liegen in /data – dieses Verzeichnis muss dauerhaft gespeichert werden.
 RUN mkdir -p /data && chown node:node /data
 USER node

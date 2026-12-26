@@ -4,13 +4,14 @@ import "server-only";
  * Hausarbeit des Servers: Was nach einer Frist verschwinden soll, verschwindet auch dann, wenn
  * gerade niemand etwas hochlädt.
  *
- * Ein Lauf (`runMaintenance`) erledigt vier Dinge, jedes für sich – scheitert eines, laufen die
+ * Ein Lauf (`runMaintenance`) erledigt fünf Dinge, jedes für sich – scheitert eines, laufen die
  * anderen trotzdem, und im Protokoll steht eine Zeile dazu:
  *  - nie geteilte Aufnahmen nach 24 Stunden löschen (`sweepAbandonedMedia`),
  *  - abgelaufene Sitzungen löschen,
  *  - abgelaufene Links zum Bestätigen und Zurücksetzen löschen (und, in derselben Tabelle, alte
  *    Vermerke über Sitzungen, die eine Sperre beendet hat),
- *  - alte Einträge der Anwesenheit löschen.
+ *  - alte Einträge der Anwesenheit löschen,
+ *  - Zeilen im Verbrauchsbuch der KI löschen, die älter als 24 Stunden sind (`pruneAiUsage`).
  *
  * Angestoßen wird er auf zwei Wegen:
  *  - `startMaintenance()` (aus `src/instrumentation.ts`): kurz nach dem Start und danach stündlich;
@@ -36,7 +37,7 @@ type Store = {
 const globalStore = globalThis as typeof globalThis & { __thinkleMaintenance?: Store };
 const store: Store = (globalStore.__thinkleMaintenance ??= { lastRunAt: 0, running: null, timers: null });
 
-export type MaintenanceStep = "media" | "sessions" | "tokens" | "presence";
+export type MaintenanceStep = "media" | "sessions" | "tokens" | "presence" | "aiUsage";
 export type MaintenanceReport = { failed: MaintenanceStep[] };
 
 const LABELS: Record<MaintenanceStep, string> = {
@@ -44,6 +45,7 @@ const LABELS: Record<MaintenanceStep, string> = {
   sessions: "Abgelaufene Sitzungen",
   tokens: "Abgelaufene Links",
   presence: "Alte Einträge der Anwesenheit",
+  aiUsage: "Alte Zeilen im Verbrauchsbuch der KI",
 };
 
 async function step(name: MaintenanceStep, failed: MaintenanceStep[], work: () => Promise<void>): Promise<void> {
@@ -72,6 +74,10 @@ async function runOnce(now: number): Promise<MaintenanceReport> {
   await step("presence", failed, async () => {
     const { prunePresence } = await import("@/server/presence");
     prunePresence(now, true);
+  });
+  await step("aiUsage", failed, async () => {
+    const { pruneAiUsage } = await import("@/server/ai/usage");
+    pruneAiUsage(now);
   });
   return { failed };
 }

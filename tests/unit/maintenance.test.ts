@@ -44,6 +44,13 @@ const hasToken = (id: string) => db.select().from(schema.authTokens).where(eq(sc
 const hasRecording = (id: string) => db.select().from(schema.media).where(eq(schema.media.id, id)).get() !== undefined;
 const presenceKeys = () => db.select().from(schema.presence).all().map((row) => row.key);
 
+function addAiUsage(createdAt: number, userId: string | null = helene.id): string {
+  const id = newId();
+  db.insert(schema.aiUsage).values({ id, userId, purpose: userId ? "agent_draft" : "moderation", createdAt }).run();
+  return id;
+}
+const aiUsageIds = () => db.select().from(schema.aiUsage).all().map((row) => row.id);
+
 afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -68,7 +75,17 @@ describe("Hausarbeit des Servers", () => {
     db.insert(schema.presence).values({ key: "g:alt", lastSeen: now - 11 * MINUTE }).run();
     db.insert(schema.presence).values({ key: "g:da", lastSeen: now - MINUTE }).run();
 
+    // Verbrauchsbuch der KI: Zeilen zählen 24 Stunden – danach verschwinden sie, auch wenn kein
+    // weiterer KI-Aufruf kommt (bisher räumte nur der nächste Aufruf auf).
+    const oldUsage = addAiUsage(now - 24 * HOUR);
+    const oldModerationUsage = addAiUsage(now - 3 * 24 * HOUR, null);
+    const countedUsage = addAiUsage(now - 24 * HOUR + MINUTE);
+
     expect(await runMaintenance(now)).toEqual({ failed: [] });
+
+    expect(aiUsageIds()).toEqual([countedUsage]);
+    expect(aiUsageIds()).not.toContain(oldUsage);
+    expect(aiUsageIds()).not.toContain(oldModerationUsage);
 
     expect(hasSession(oldSession)).toBe(false);
     expect(hasSession(liveSession)).toBe(true);

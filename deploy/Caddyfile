@@ -1,6 +1,13 @@
 # Nimmt Anfragen für die Domain an, kümmert sich um HTTPS und reicht sie an Thinkle weiter.
 # Caddy setzt X-Forwarded-For selbst – darauf stützen sich die Begrenzungen für Anmeldeversuche.
+# Was ein Besucher in diesem Kopf mitschickt, verwirft Caddy (es gibt hier keine „trusted_proxies“).
 {$DOMAIN} {
+	# Browser merken sich ein Jahr lang, dass diese Adresse nur über HTTPS erreichbar ist. Bewusst
+	# ohne „includeSubDomains“: unter der Domain können noch andere Dinge laufen.
+	header Strict-Transport-Security "max-age=31536000"
+
+	# Texte gehen komprimiert hinaus. Aufnahmen (Audio, Video) und Bilder sind es schon – Caddy
+	# komprimiert von sich aus nur Textformate, und so soll es bleiben.
 	encode zstd gzip
 
 	# Aufnahmen: bis 130 MB pro Anfrage (Video höchstens 120 MB)
@@ -9,9 +16,13 @@
 	}
 
 	reverse_proxy thinkle:3000 {
-		# Lange Uploads und Wiedergabe nicht vorzeitig beenden
 		transport http {
+			# Lange Uploads und Wiedergabe nicht vorzeitig beenden
 			response_header_timeout 5m
+			# Ruhende Verbindungen zu Thinkle schließt Caddy nach 30 Sekunden selbst. Thinkle hält sie
+			# 65 Sekunden offen (KEEP_ALIVE_TIMEOUT in compose.yaml) – so trifft nie eine Anfrage auf
+			# eine Verbindung, die die andere Seite gerade schließt (das gäbe vereinzelt „502“).
+			keepalive 30s
 		}
 	}
 }

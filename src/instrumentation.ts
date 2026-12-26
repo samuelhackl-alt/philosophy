@@ -32,7 +32,8 @@ export async function register(): Promise<void> {
   }
 
   // Hausarbeit: kurz nach dem Start und dann stündlich löschen, was abgelaufen ist (nie geteilte
-  // Aufnahmen nach 24 Stunden, abgelaufene Sitzungen und Links, alte Einträge der Anwesenheit).
+  // Aufnahmen nach 24 Stunden, abgelaufene Sitzungen und Links, alte Einträge der Anwesenheit,
+  // Zeilen im Verbrauchsbuch der KI nach 24 Stunden).
   const { startMaintenance } = await import("@/server/maintenance");
   startMaintenance();
 }

@@ -15,7 +15,8 @@
     "test:e2e": "playwright test --trace off",
     "db:generate": "drizzle-kit generate",
     "seed": "tsx --conditions=react-server scripts/seed.ts",
-    "seed:remove": "tsx --conditions=react-server scripts/seed.ts --remove"
+    "seed:remove": "tsx --conditions=react-server scripts/seed.ts --remove",
+    "backup": "node scripts/backup.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.23.0",

@@ -12,6 +12,10 @@ next-env.d.ts
 # Daten der laufenden Plattform (Datenbank, Aufnahmen) – gehören nie ins Repository
 /data/
 
+# Sicherungen (npm run backup) – enthalten alle Konten und Beiträge
+/backups/
+*.tar
+
 # Geheimnisse und lokale Einstellungen – gehören nie ins Repository
 .env*
 !.env.example
