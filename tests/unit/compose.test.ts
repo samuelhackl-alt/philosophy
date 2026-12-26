@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createDraftStore } from "@/components/compose/drafts";
+import { createSheetHistory, type HistoryPort, SHEET_MARK } from "@/components/compose/sheet-history";
 import {
   afterShareHref,
   applySuggestion,
@@ -15,6 +16,7 @@ import {
   fitThought,
   initialTopicChoice,
   isPlainClick,
+  leavingHref,
   offeredIds,
   parseComposeQuery,
   preselect,
@@ -69,6 +71,23 @@ describe("Adresse des Composers", () => {
     expect(isPlainClick({ ...click, defaultPrevented: true })).toBe(false);
     expect(isPlainClick(click, { target: "_blank" })).toBe(false);
     expect(isPlainClick(click, { download: true })).toBe(false);
+  });
+
+  it("erkennt Links, die von der Seite wegführen – nur eigene, nur andere Seiten", () => {
+    const here = "https://thinkle.example/neu?art=audio";
+    expect(leavingHref("/", here)).toBe("/");
+    expect(leavingHref("https://thinkle.example/t/abc#antworten", here)).toBe("/t/abc#antworten");
+    // Eine andere Form des Composers ist eine andere Seite: sie beginnt neu.
+    expect(leavingHref("/neu", here)).toBe("/neu");
+    expect(leavingHref("/neu?art=video", here)).toBe("/neu?art=video");
+    // Dieselbe Seite (auch mit Sprungmarke) verlässt nichts.
+    expect(leavingHref("/neu?art=audio", here)).toBeNull();
+    expect(leavingHref("#main", here)).toBeNull();
+    expect(leavingHref("https://thinkle.example/neu?art=audio#main", here)).toBeNull();
+    // Fremde Seiten und anderes als Seiten: dafür fragt der Browser selbst.
+    expect(leavingHref("https://anderswo.example/", here)).toBeNull();
+    expect(leavingHref("mailto:jemand@example.org", here)).toBeNull();
+    expect(leavingHref("/", "keine adresse")).toBeNull();
   });
 });
 
@@ -292,5 +311,197 @@ describe("Angefangenes", () => {
     const two = createDraftStore();
     one.write("neu", { text: "nur hier", caption: "", topics: null });
     expect(two.read("neu")).toBeNull();
+  });
+});
+
+/**
+ * Ein Verlauf wie der des Browsers: `back()` und `forward()` wirken erst später (wie im Browser)
+ * und melden sich dann mit einem popstate – hier ausgelöst mit `arrive()`.
+ */
+function fakeHistory(start = "https://thinkle.example/themen") {
+  type Item = { href: string; state: unknown };
+  let stack: Item[] = [{ href: "https://thinkle.example/", state: null }, { href: start, state: null }];
+  let index = 1;
+  const queue: number[] = [];
+  let listener: () => void = () => {};
+  const port: HistoryPort = {
+    length: () => stack.length,
+    state: () => stack[index]?.state ?? null,
+    href: () => stack[index]?.href ?? "",
+    push: (state) => {
+      stack = [...stack.slice(0, index + 1), { href: stack[index]?.href ?? "", state }];
+      index += 1;
+    },
+    back: () => void queue.push(-1),
+    forward: () => void queue.push(1),
+  };
+  return {
+    port,
+    onPop: (next: () => void) => {
+      listener = next;
+    },
+    /** Die anstehenden Schritte geschehen: je einer mit popstate. */
+    arrive: () => {
+      while (queue.length > 0) {
+        const next = index + (queue.shift() ?? 0);
+        if (next < 0 || next >= stack.length) continue;
+        index = next;
+        listener();
+      }
+    },
+    /** Die Person drückt selbst „Zurück“ oder „Vorwärts“. */
+    user: (delta: -2 | -1 | 1) => {
+      index += delta;
+      listener();
+    },
+    /** Die App wechselt die Seite (neuer Eintrag). */
+    navigate: (href: string) => {
+      stack = [...stack.slice(0, index + 1), { href, state: null }];
+      index += 1;
+    },
+    hrefs: () => stack.map((item) => item.href.replace("https://thinkle.example", "")),
+    marks: () => stack.map((item) => (typeof item.state === "object" && item.state !== null && SHEET_MARK in item.state ? "Blatt" : "Seite")),
+    index: () => index,
+  };
+}
+
+describe("Der Verlaufseintrag des Blatts", () => {
+  function setup() {
+    const browser = fakeHistory();
+    const sheet = createSheetHistory(browser.port);
+    const pops: string[] = [];
+    browser.onPop(() => void pops.push(sheet.popped()));
+    return { browser, sheet, pops };
+  }
+
+  it("legt beim Öffnen genau einen eigenen Eintrag an – mit derselben Adresse", () => {
+    const { browser, sheet } = setup();
+    sheet.claim();
+    sheet.claim();
+    expect(browser.hrefs()).toEqual(["/", "/themen", "/themen"]);
+    expect(browser.marks()).toEqual(["Seite", "Seite", "Blatt"]);
+    expect(browser.index()).toBe(2);
+  });
+
+  it("nimmt ihn beim Schließen wieder heraus und meldet das eigene Zurück nicht als Wunsch der Person", () => {
+    const { browser, sheet, pops } = setup();
+    sheet.claim();
+    const after = vi.fn();
+    sheet.release(after);
+    // Erst wenn der Browser wirklich zurück ist, geht es weiter (z. B. mit dem Neuladen des Stroms).
+    expect(after).not.toHaveBeenCalled();
+    browser.arrive();
+    expect(browser.index()).toBe(1);
+    expect(pops).toEqual(["own"]);
+    expect(after).toHaveBeenCalledTimes(1);
+    // Ein zweites Schließen ändert nichts mehr.
+    sheet.release();
+    browser.arrive();
+    expect(browser.index()).toBe(1);
+  });
+
+  it("meldet „Zurück“ der Person – und geht danach nicht noch einmal zurück", () => {
+    const { browser, sheet, pops } = setup();
+    sheet.claim();
+    browser.user(-1);
+    expect(pops).toEqual(["left"]);
+    // Das Blatt geht zu: der Browser steht schon auf der Seite.
+    const after = vi.fn();
+    sheet.release(after);
+    expect(after).toHaveBeenCalledTimes(1);
+    browser.arrive();
+    expect(browser.index()).toBe(1);
+  });
+
+  it("stellt den Eintrag wieder her, wenn das Blatt offen bleibt (Aufnahme) – ohne neuen Eintrag", () => {
+    const { browser, sheet, pops } = setup();
+    sheet.claim();
+    browser.user(-1);
+    sheet.restore();
+    browser.arrive();
+    expect(pops).toEqual(["left", "own"]);
+    expect(browser.index()).toBe(2);
+    expect(browser.hrefs()).toHaveLength(3);
+    // Noch einmal „Zurück“: dieselbe Frage; danach verworfen und geschlossen – der Browser bleibt auf der Seite.
+    browser.user(-1);
+    expect(pops).toEqual(["left", "own", "left"]);
+    sheet.release();
+    browser.arrive();
+    expect(browser.index()).toBe(1);
+  });
+
+  it("geht nach einem Seitenwechsel nicht zurück: der Eintrag liegt nicht mehr oben", () => {
+    const { browser, sheet, pops } = setup();
+    sheet.claim();
+    browser.navigate("https://thinkle.example/suche?q=zeit");
+    const after = vi.fn();
+    sheet.release(after);
+    browser.arrive();
+    expect(browser.index()).toBe(3);
+    expect(pops).toEqual([]);
+    expect(after).toHaveBeenCalledTimes(1);
+  });
+
+  it("legt keinen zweiten Eintrag an, wenn gleich wieder geöffnet wird", () => {
+    const { browser, sheet, pops } = setup();
+    sheet.claim();
+    sheet.release();
+    // Das eigene Zurück ist noch unterwegs, da geht das Blatt schon wieder auf.
+    sheet.claim();
+    expect(browser.hrefs()).toHaveLength(3);
+    browser.arrive();
+    expect(pops).toEqual(["own"]);
+    expect(browser.hrefs()).toEqual(["/", "/themen", "/themen"]);
+    expect(browser.index()).toBe(2);
+    // „Zurück“ trifft wieder das Blatt.
+    browser.user(-1);
+    expect(pops).toEqual(["own", "left"]);
+  });
+
+  it("öffnet bei „Vorwärts“ nichts und benutzt den alten Eintrag weiter, statt einen zweiten anzulegen", () => {
+    const { browser, sheet, pops } = setup();
+    sheet.claim();
+    browser.user(-1);
+    sheet.release();
+    // „Vorwärts“ landet auf dem alten Eintrag des Blatts: das geht das Blatt nichts an.
+    browser.user(1);
+    expect(pops).toEqual(["left", "other"]);
+    // Wird dort wieder geöffnet, bleibt es bei einem Eintrag.
+    sheet.claim();
+    expect(browser.hrefs()).toEqual(["/", "/themen", "/themen"]);
+    sheet.release();
+    browser.arrive();
+    expect(browser.index()).toBe(1);
+  });
+
+  it("stellt nichts wieder her, wenn „Zurück“ auf einer anderen Adresse landet", () => {
+    const { browser, sheet, pops } = setup();
+    sheet.claim();
+    // Zwei Schritte auf einmal (lange gedrückte Zurück-Taste): die Seite darunter ist eine andere.
+    browser.user(-2);
+    expect(pops).toEqual(["gone"]);
+    sheet.restore();
+    sheet.release();
+    browser.arrive();
+    expect(browser.index()).toBe(0);
+  });
+
+  it("wartet nicht ewig auf den Browser: bleibt das popstate aus, geht es trotzdem weiter", () => {
+    vi.useFakeTimers();
+    try {
+      const browser = fakeHistory();
+      const sheet = createSheetHistory(browser.port);
+      sheet.claim();
+      const after = vi.fn();
+      sheet.release(after);
+      expect(after).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(5000);
+      expect(after).toHaveBeenCalledTimes(1);
+      // Danach zählt ein „Zurück“ wieder als das der Person.
+      sheet.claim();
+      expect(sheet.popped()).toBe("left");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

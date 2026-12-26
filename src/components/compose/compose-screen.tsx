@@ -1,13 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { vars } from "@/components/ui/cx";
 import type { TopicRef } from "@/server/posts/types";
 
-import { Composer, type SharedThinkle } from "./composer";
-import type { ComposeMode, ReplyTarget, TopicSuggestion } from "./logic";
+import { Composer, type ComposerHandle, type SharedThinkle } from "./composer";
+import { DiscardQuestion } from "./discard-question";
+import { type ComposeMode, isPlainClick, leavingHref, type ReplyTarget, type TopicSuggestion } from "./logic";
 import { ModeSwitch } from "./mode-switch";
 
 type ComposeScreenProps = {
@@ -24,17 +25,46 @@ type ComposeScreenProps = {
 /**
  * Der Composer als Seite (/neu): Umschalter oben, darunter der Composer; am iPhone bleibt
  * „Teilen“ am unteren Rand stehen – auch über dem Bildschirm-Keyboard. Nach dem Teilen geht es
- * zur neuen Thinkle, bei einer Antwort an ihre Stelle im Gespräch.
+ * zur neuen Thinkle, bei einer Antwort an ihre Stelle im Gespräch. Wer die Seite mit einer
+ * ungeteilten Aufnahme über einen Link verlässt, wird wie beim Schließen des Blatts gefragt.
  */
 export function ComposeScreen({ initialMode, topics, ownTopicIds, replyTo, replyMissing, presetTopicId }: ComposeScreenProps) {
   const router = useRouter();
   const [mode, setMode] = useState<ComposeMode>(initialMode);
   const [recording, setRecording] = useState(false);
   const [keyboard, setKeyboard] = useState(0);
+  const handle = useRef<ComposerHandle>(null);
+  /** Ziel des angeklickten Links, solange die Rückfrage „Verwerfen?“ offen ist */
+  const [leaveTo, setLeaveTo] = useState<string | null>(null);
   const suggestion = useMemo<TopicSuggestion>(() => ({ matched: [], own: ownTopicIds }), [ownTopicIds]);
 
   // Zurück führt danach dorthin, wo man vorher war – nicht in einen leeren Composer.
   const onShared = useCallback((shared: SharedThinkle) => router.replace(shared.href), [router]);
+
+  // Ein Link auf eine andere eigene Seite, solange eine Aufnahme nicht geteilt ist (sie läuft, lädt
+  // hoch oder liegt bereit): erst fragen. Vor next/link, das den Klick sonst gleich als Seitenwechsel
+  // nimmt. Neuladen und fremde Seiten fängt der Composer selbst ab (beforeunload).
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      if (!(event.target instanceof Element)) return;
+      const anchor = event.target.closest("a[href]");
+      if (!(anchor instanceof HTMLAnchorElement)) return;
+      if (!isPlainClick(event, { target: anchor.target, download: anchor.hasAttribute("download") })) return;
+      const target = leavingHref(anchor.href, window.location.href);
+      if (!target || handle.current?.content() !== "recording") return;
+      event.preventDefault();
+      setLeaveTo(target);
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, []);
+
+  // „Verwerfen“: die Aufnahme vom Server nehmen (der Composer setzt die Rekorder zurück), dann weiter zum Ziel.
+  const leave = useCallback(() => {
+    handle.current?.discard();
+    setLeaveTo(null);
+    if (leaveTo) router.push(leaveTo);
+  }, [leaveTo, router]);
 
   // Bildschirm-Keyboard (iOS): die angedockte Leiste mit „Teilen“ rückt über die verdeckte Fläche.
   useEffect(() => {
@@ -65,9 +95,11 @@ export function ComposeScreen({ initialMode, topics, ownTopicIds, replyTo, reply
         replyTo={replyTo}
         replyMissing={replyMissing}
         presetTopicId={presetTopicId}
+        handle={handle}
         onRecordingChange={setRecording}
         onShared={onShared}
       />
+      <DiscardQuestion about={leaveTo === null ? null : "recording"} way="leave" onDiscard={leave} onStay={() => setLeaveTo(null)} />
     </div>
   );
 }

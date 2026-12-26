@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, type KeyboardEvent, type RefObject, useActionState, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type FormEvent, type KeyboardEvent, type RefObject, useActionState, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { suggestTopicsAction } from "@/app/_actions/compose";
 import { createThinkleAction } from "@/app/_actions/posts";
@@ -15,7 +15,7 @@ import { Notice } from "@/components/ui/notice";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { limits } from "@/config/site";
 import { initialThinkleFormState } from "@/lib/action-result";
-import { discardRecording } from "@/lib/media/upload";
+import { discardRecording, keepRecording, releaseRecording } from "@/lib/media/upload";
 import type { TopicRef } from "@/server/posts/types";
 
 import { useDrafts } from "./drafts";
@@ -83,6 +83,20 @@ function useShortcutKey(): string {
   );
 }
 
+const noSubscription = () => () => {};
+
+/**
+ * Laufen die Skripte schon? Auf dem Server und beim ersten Durchlauf im Browser `false` – was vom
+ * Server kommt, muss auch ohne JavaScript bedienbar sein.
+ */
+function useHydrated(): boolean {
+  return useSyncExternalStore(
+    noSubscription,
+    () => true,
+    () => false,
+  );
+}
+
 /**
  * Der Composer: eine Thinkle als Text, Audio oder Video – auch als Antwort. Dieselbe Komponente
  * steht im Blatt (von jeder Seite aus) und auf /neu.
@@ -119,9 +133,12 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
   const videoPane = useRef<HTMLElement>(null);
   const audioRecorder = useRef<{ reset(): void }>(null);
   const videoRecorder = useRef<{ reset(): void }>(null);
+  /** Kennung der Aufnahme, die gerade geteilt wird (siehe onSubmit) */
+  const sharing = useRef<string | null>(null);
   const messageId = useId();
   const topicsId = useId();
   const shortcutKey = useShortcutKey();
+  const hydrated = useHydrated();
 
   const isReply = replyTo !== null;
   const done = state.ok && Boolean(state.postId);
@@ -149,6 +166,8 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
     handle,
     () => ({
       content: () => {
+        // Geteiltes geht nicht mehr verloren.
+        if (done) return "none";
         if (audio.status !== "idle" || video.status !== "idle") return "recording";
         return text.trim() !== "" || caption.trim() !== "" ? "text" : "none";
       },
@@ -164,8 +183,16 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
         drafts.clear(key);
       },
     }),
-    [audio.status, video.status, text, caption, suggestion, presetTopicId, drafts, key],
+    [done, audio.status, video.status, text, caption, suggestion, presetTopicId, drafts, key],
   );
+
+  // Auf /neu kommt das Feld vom Server: Wer bei langsamer Verbindung schon tippt, bevor die Skripte
+  // geladen sind, behält seinen Text. Vor dem ersten Zeichnen – der nächste Durchlauf schriebe
+  // sonst den leeren Stand ins Feld zurück. Ein wiederaufgenommener Entwurf hat Vorrang.
+  useLayoutEffect(() => {
+    const typed = textRef.current?.value ?? "";
+    if (typed !== "") setText((known) => (known === "" ? typed : known));
+  }, []);
 
   // Angefangenes merken – bis es geteilt ist.
   useEffect(() => {
@@ -254,6 +281,12 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
     if (check.ok) {
       setLocalError(null);
       setWaiting(false);
+      // Von jetzt an gehört die Aufnahme vielleicht schon zu einem Beitrag: sie wird nicht mehr
+      // verworfen, auch nicht beim Schließen – es sei denn, der Server lehnt das Teilen ab.
+      if (mode !== "text" && current.mediaId) {
+        keepRecording(current.mediaId);
+        sharing.current = current.mediaId;
+      }
       return;
     }
     event.preventDefault();
@@ -267,6 +300,13 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
     if (check.focus === "text") textRef.current?.focus();
     if (check.focus === "caption") captionRef.current?.focus();
   }
+
+  // Der Server hat das Teilen abgelehnt: die Aufnahme ist weiter ungeteilt und lässt sich wieder verwerfen.
+  useEffect(() => {
+    if (state.ok || !sharing.current) return;
+    releaseRecording(sharing.current);
+    sharing.current = null;
+  }, [state]);
 
   // Die Aufnahme ist da: jetzt teilen, worauf „Teilen“ gewartet hat.
   useEffect(() => {
@@ -314,6 +354,8 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
   const serverError = !state.ok && state.message ? state.message : null;
   const error = localError ?? serverError;
   // Ohne Inhalt ist „Teilen“ matt; fehlt nur noch etwas (Beschreibung, Upload), erklärt ein Tipp darauf, was.
+  // Matt (und damit nicht antippbar) wird der Knopf erst, wenn die Skripte laufen: ohne sie weiß
+  // die Seite nicht, ob etwas im Feld steht – dann prüft der Server.
   const nothingYet = mode === "text" ? thought.empty : current.status === "idle" || current.status === "recording";
   const showCaption = mode !== "text" && current.status !== "idle" && current.status !== "recording";
   const SectionHeading = variant === "sheet" ? "h3" : "h2";
@@ -449,7 +491,7 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
             <kbd>{shortcutKey}</kbd>
             <kbd>Enter</kbd> teilt
           </p>
-          <SubmitButton busy={waiting} className="composer__share" {...(nothingYet && !waiting && !pending ? { "aria-disabled": true } : {})}>
+          <SubmitButton busy={waiting} className="composer__share" {...(hydrated && nothingYet && !waiting && !pending ? { "aria-disabled": true } : {})}>
             {isReply ? "Antwort teilen" : "Teilen"}
           </SubmitButton>
         </footer>

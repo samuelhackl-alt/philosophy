@@ -13,7 +13,7 @@ import { blobTypeFor, pickRecordingFormat } from "@/lib/media/recording-format";
 import { readDurationSeconds } from "@/lib/media/duration";
 import { DURATION_TOLERANCE_MS, exceedsMaxDuration, isMediaId, isMediaKind, maxBytes, maxBytesText, maxDurationText, maxSeconds, tooLongMessage } from "@/lib/media/rules";
 import { SEEK_SLOP_PX, swipeIntent } from "@/lib/media/seek-gesture";
-import { UploadError } from "@/lib/media/upload";
+import { discardRecording, keepRecording, releaseRecording, UploadError } from "@/lib/media/upload";
 import { mediaStatusUrl, mediaUrl, posterUrl, uploadUrl } from "@/lib/media/urls";
 import { buildNormalizeArgs, durationCapSeconds, ffmpegAvailable, ffmpegKnown, MediaRejectedError, planNormalization, type ProbeResult } from "@/server/media/ffmpeg";
 import { originalKey, partKey, playableKey, posterKey } from "@/server/media/keys";
@@ -566,6 +566,56 @@ describe("Zu lange Dateien vor dem Hochladen erkennen", () => {
     expect(new UploadError("server", "x", 500).declined).toBe(false);
     expect(new UploadError("rate-limited", "x", 429).declined).toBe(false);
     expect(new UploadError("unauthorized", "x", 401).declined).toBe(false);
+  });
+});
+
+describe("Aufnahmen verwerfen", () => {
+  /** Zeichnet auf, was der Browser an den Server schicken würde. */
+  function watchFetch() {
+    const calls: Array<{ url: string; method?: string; keepalive?: boolean }> = [];
+    const cancelled: string[] = [];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      calls.push({ url, method: init?.method, keepalive: init?.keepalive });
+      return Promise.resolve({
+        body: {
+          cancel: () => {
+            cancelled.push(url);
+            return Promise.resolve();
+          },
+        },
+      });
+    });
+    return { calls, cancelled };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("schickt das Löschen so, dass es auch beim Verlassen der Seite ankommt, und verwirft die Antwort", async () => {
+    const { calls, cancelled } = watchFetch();
+    discardRecording("ungeteilt1aufnahme");
+    expect(calls).toEqual([{ url: "/api/media/ungeteilt1aufnahme", method: "DELETE", keepalive: true }]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(cancelled).toEqual(["/api/media/ungeteilt1aufnahme"]);
+  });
+
+  it("fragt für dieselbe Aufnahme nur einmal", () => {
+    const { calls } = watchFetch();
+    discardRecording("ungeteilt2aufnahme");
+    discardRecording("ungeteilt2aufnahme");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("löscht nie eine Aufnahme, die geteilt ist oder gerade geteilt wird", () => {
+    const { calls } = watchFetch();
+    keepRecording("geteilt1aufnahme");
+    discardRecording("geteilt1aufnahme");
+    expect(calls).toEqual([]);
+    // Lehnt der Server das Teilen ab, ist sie wieder ungeteilt – und lässt sich verwerfen.
+    keepRecording("abgelehnt1aufnahme");
+    discardRecording("abgelehnt1aufnahme");
+    releaseRecording("abgelehnt1aufnahme");
+    discardRecording("abgelehnt1aufnahme");
+    expect(calls).toEqual([{ url: "/api/media/abgelehnt1aufnahme", method: "DELETE", keepalive: true }]);
   });
 });
 

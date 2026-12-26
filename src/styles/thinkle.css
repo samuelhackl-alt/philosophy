@@ -876,6 +876,16 @@ a.action {
 .replybar--typing .replybar__alt {
   display: none;
 }
+/* Dasselbe ohne Skript und bevor es geladen ist: sobald im Feld etwas steht. In eigenen Regeln,
+   damit ein Browser ohne :has() die Regeln darüber behält. */
+@media (max-width: 699.98px) {
+  .replybar__form:has(.replybar__input:not(:placeholder-shown)) .replybar__send {
+    display: grid;
+  }
+  .replybar__form:has(.replybar__input:not(:placeholder-shown)) .replybar__alt {
+    display: none;
+  }
+}
 .replybar__msg {
   display: flex;
   align-items: flex-start;
@@ -1018,6 +1028,10 @@ body:has(.replybar) {
   .replybar__send[aria-busy="true"],
   .replybar:not(.replybar--typing) .replybar__send {
     opacity: .38;
+  }
+  /* Ohne Skript zählt, ob im Feld etwas steht: dann ist der Knopf nicht matt. */
+  .replybar__form:has(.replybar__input:not(:placeholder-shown)) .replybar__send:not([aria-busy="true"]) {
+    opacity: 1;
   }
   .replybar__count {
     align-self: flex-start;

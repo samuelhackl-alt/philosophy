@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, type KeyboardEvent, useActionState, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useActionState, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { startEssayAction } from "@/app/_actions/essays";
 import { createThinkleAction } from "@/app/_actions/posts";
@@ -72,6 +72,13 @@ export function ReplyBar({ postId, toName, viewer, toEssay = false }: ReplyBarPr
   const used = countChars(clean);
   const remaining = remainingChars(used, limits.thinkleChars);
   const empty = !hasVisibleText(clean);
+
+  // Das Feld kommt vom Server: Wer bei langsamer Verbindung schon tippt, bevor die Skripte geladen
+  // sind, behält seinen Text – sonst schriebe der nächste Durchlauf den leeren Stand ins Feld zurück.
+  useLayoutEffect(() => {
+    const typed = fieldRef.current?.value ?? "";
+    if (typed !== "") setText((known) => (known === "" ? typed : known));
+  }, []);
 
   // Das Feld wächst mit dem Text (bis zur Höchsthöhe aus dem Stylesheet, dann rollt es).
   useEffect(() => {

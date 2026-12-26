@@ -262,12 +262,15 @@ export function useRecorder(kind: MediaKind, { onChange, ref, previewRef }: { on
     onChangeRef.current?.(state);
   }, [status, upload.mediaId, upload.error, upload.media]);
 
-  // Beim Verlassen: laufende Anfragen beenden, Blob-Adressen freigeben. Die Aufnahme auf dem
-  // Server bleibt – sie gehört vielleicht schon zu einem Beitrag; Ungeteiltes räumt der Server weg.
+  // Beim Verlassen: laufende Anfragen beenden, Blob-Adressen freigeben – und eine Aufnahme, die nie
+  // geteilt wurde, gleich vom Server nehmen (Zurück-Taste, Seitenwechsel: dort fragt niemand mehr).
+  // Was zu einem Beitrag gehört oder gerade geteilt wird, lässt `discardRecording` stehen.
   useEffect(
     () => () => {
       runRef.current += 1;
       abortRef.current?.abort();
+      const { mediaId } = uploadRef.current;
+      if (mediaId) discardRecording(mediaId);
       releaseTake();
     },
     [releaseTake],

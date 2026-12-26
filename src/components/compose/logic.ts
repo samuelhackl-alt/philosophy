@@ -77,6 +77,26 @@ export function composeLinkQuery(href: string, base: string): ComposeQuery | nul
   return parseComposeQuery(url.searchParams);
 }
 
+/**
+ * Führt dieser Link von der aktuellen Seite weg – auf eine andere eigene Seite? Dann ihr Ziel
+ * (Pfad, Abfrage, Sprungmarke), sonst `null`. Der Composer als Seite fragt damit nach, bevor eine
+ * ungeteilte Aufnahme verloren geht. Dieselbe Seite (auch mit Sprungmarke) verlässt nichts; bei
+ * fremden Seiten fragt der Browser selbst (beforeunload).
+ */
+export function leavingHref(href: string, base: string): string | null {
+  let url: URL;
+  let here: URL;
+  try {
+    here = new URL(base);
+    url = new URL(href, here);
+  } catch {
+    return null;
+  }
+  if (url.origin !== here.origin) return null;
+  if (url.pathname === here.pathname && url.search === here.search) return null;
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 type ClickShape = { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; defaultPrevented: boolean };
 type AnchorShape = { target?: string | null; download?: boolean };
 

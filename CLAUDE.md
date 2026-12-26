@@ -140,7 +140,9 @@ targetType: "post" | "user", targetId, subject, guest, as: "button" | "menu" })`
 für Mitglieder den Composer als Blatt (der `ComposeProvider` steht einmal in `AppFrame`); Gäste und
 Browser ohne Skript landen auf der Seite `/neu` bzw. bei der Anmeldung. `@/components/compose/*`:
 `composeHref({ mode, replyToId, topicSlug })`, `useComposer()`, `data-compose-art="audio"` an einem
-Teil des Links legt die Form fest.
+Teil des Links legt die Form fest. Das offene Blatt hat einen eigenen Eintrag im Verlauf des Browsers
+(`sheet-history.ts`): „Zurück“ schließt es wie X und Escape und fragt bei einer Aufnahme „Verwerfen?“
+(`DiscardQuestion`); auf `/neu` fragt dieselbe Rückfrage vor jedem Klick auf einen eigenen Link.
 
 **Essays.** Schreiben `@/components/editor/*`: `EssayEditor`, `StartEssayForm` („Neuen Essay
 beginnen“ – legt erst beim Absenden etwas an), `EssayRow`, `DeleteEssayButton`. Lesen
@@ -164,7 +166,9 @@ steht einmal in `AppProviders`; `useCommandPalette()` öffnet sie; Cmd/Strg+K un
 `@/components/text/operator` (liest `LEGAL_NAME`, `LEGAL_ADDRESS`, `LEGAL_EMAIL`).
 
 **Medien (`@/components/media/*`).** `AudioRecorder`, `VideoRecorder` (melden über `onChange` einen
-`RecorderState`; teilen erst bei `status === "ready"`, dann `mediaId` mitgeben), `AudioPlayer`,
+`RecorderState`; teilen erst bei `status === "ready"`, dann `mediaId` mitgeben – und vorher
+`keepRecording(mediaId)` aus `@/lib/media/upload` rufen: ein Rekorder, der abgebaut wird, löscht seine
+nie geteilte Aufnahme auf dem Server; `discardRecording` lässt nur stehen, was so vorgemerkt ist), `AudioPlayer`,
 `VideoPlayer` (`media`, Pflicht-Prop `description`; ohne JavaScript bleibt in `<noscript>` der Player des Browsers).
 Tauscht ein Schritt das gedrückte Bedienelement aus, geht der Fokus auf seinen Nachfolger (`useStepFocus` in den
 Rekordern, im Videoplayer auf das Video) – nie auf die Seite. Ein Finger spult auf der Wellenform nur waagrecht.

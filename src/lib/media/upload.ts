@@ -256,8 +256,32 @@ export async function waitUntilProcessed(mediaId: string, options: WaitOptions =
   }
 }
 
-/** Verwirft eine hochgeladene, noch nicht geteilte Aufnahme. Fehler sind hier ohne Belang – der Server räumt ohnehin auf. */
+// Aufnahmen, die zu einem Beitrag gehören oder gerade geteilt werden – und solche, für die das
+// Löschen schon hinausging. Beides gilt, solange die Seite im Browser geöffnet ist.
+const keptRecordings = new Set<string>();
+const discardedRecordings = new Set<string>();
+
+/**
+ * Diese Aufnahme wird jetzt geteilt: von hier an rührt `discardRecording` sie nicht mehr an –
+ * auch nicht, wenn ihr Rekorder abgebaut wird. Lehnt der Server das Teilen ab: `releaseRecording`.
+ */
+export function keepRecording(mediaId: string): void {
+  keptRecordings.add(mediaId);
+}
+
+/** Das Teilen ist gescheitert: die Aufnahme ist weiter ungeteilt und darf wieder verworfen werden. */
+export function releaseRecording(mediaId: string): void {
+  keptRecordings.delete(mediaId);
+}
+
+/**
+ * Verwirft eine hochgeladene, nie geteilte Aufnahme – auch beim Verlassen der Seite (`keepalive`).
+ * Eine geteilte Aufnahme (`keepRecording`) bleibt immer stehen. Fehler sind hier ohne Belang – der
+ * Server räumt ohnehin auf.
+ */
 export function discardRecording(mediaId: string): void {
+  if (keptRecordings.has(mediaId) || discardedRecordings.has(mediaId)) return;
+  discardedRecordings.add(mediaId);
   try {
     void fetch(mediaStatusUrl(mediaId), { method: "DELETE", credentials: "same-origin", keepalive: true }).then(discardBody, () => {});
   } catch {

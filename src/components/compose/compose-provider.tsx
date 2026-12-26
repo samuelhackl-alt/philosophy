@@ -8,18 +8,29 @@ import { flushSync } from "react-dom";
 import { loadReplyTargetAction } from "@/app/_actions/compose";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Dialog, Sheet } from "@/components/ui/dialog";
+import { Sheet } from "@/components/ui/dialog";
 import { useLoginPrompt } from "@/components/ui/login-prompt-dialog";
 import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
-import { site } from "@/config/site";
 import type { TopicRef } from "@/server/posts/types";
 
 import type { ComposerHandle, SharedThinkle } from "./composer";
+import { DiscardQuestion } from "./discard-question";
 import { createDraftStore, DraftContext } from "./drafts";
 import { COMPOSE_MODES, COMPOSE_PATH, type ComposeMode, type ComposeQuery, composeLinkQuery, isPlainClick, modeFromHint, type ReplyTarget, type TopicSuggestion } from "./logic";
 import { ModeSwitch } from "./mode-switch";
+import { createSheetHistory, type HistoryPort } from "./sheet-history";
+
+/** Der Verlauf des Browsers, wie ihn das Blatt braucht. Ohne Adresse bleibt der neue Eintrag auf derselben Seite. */
+const browserHistory: HistoryPort = {
+  length: () => window.history.length,
+  state: () => window.history.state as unknown,
+  href: () => window.location.href,
+  push: (state) => window.history.pushState(state, ""),
+  back: () => window.history.back(),
+  forward: () => window.history.forward(),
+};
 
 /** Wer hier teilt – so viel, wie der Kopf des Blatts zeigt. */
 export type ComposeViewer = { id: string; displayName: string; avatarVersion: number | null };
@@ -91,6 +102,10 @@ type ComposeProviderProps = {
  * Tab-Leiste, „Neue Thinkle“, die Einladung im Denkraum, „Mit Audio antworten“. Die Adresse des
  * Links sagt, was gemeint ist (`art`, `antwort`, `thema`). Mit Zusatztaste, für Gäste und ohne
  * JavaScript bleibt der Link ein Link.
+ *
+ * Das offene Blatt hat einen eigenen Eintrag im Verlauf des Browsers (sheet-history.ts): „Zurück“
+ * – am iPhone das Wischen vom Rand – schließt das Blatt wie X und Escape und fragt bei einer
+ * Aufnahme genauso „Verwerfen?“, statt die Seite darunter zu wechseln.
  */
 export function ComposeProvider({ viewer, topics, ownTopicIds, children }: ComposeProviderProps) {
   const router = useRouter();
@@ -104,8 +119,11 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
   const [question, setQuestion] = useState<"text" | "recording" | null>(null);
   const handle = useRef<ComposerHandle>(null);
   const counter = useRef(0);
-  const [drafts] = useState(createDraftStore);
+  const [drafts, setDrafts] = useState(createDraftStore);
+  const [sheetHistory] = useState(() => createSheetHistory(browserHistory));
+  const viewerId = viewer?.id ?? null;
   const signedIn = viewer !== null;
+  const isOpen = opening !== null;
 
   const close = useCallback(() => {
     setOpening(null);
@@ -113,12 +131,30 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
     setRecording(false);
   }, []);
 
-  // Wechselt die Seite (Zurück-Taste), geht das Blatt zu; Geschriebenes bleibt gemerkt.
+  // Wechselt die Seite unter dem Blatt (z. B. über die Suche), geht es zu; Geschriebenes bleibt gemerkt.
   const [seenPath, setSeenPath] = useState(pathname);
   if (seenPath !== pathname) {
     setSeenPath(pathname);
     if (opening) close();
   }
+
+  // Wechselt das Konto (abmelden, als jemand anderes anmelden – ohne dass die Seite neu lädt),
+  // beginnt das Gemerkte leer: Angefangenes gehört dem Menschen, der es geschrieben hat.
+  const [seenViewer, setSeenViewer] = useState(viewerId);
+  if (seenViewer !== viewerId) {
+    setSeenViewer(viewerId);
+    setDrafts(createDraftStore());
+    if (opening) close();
+  }
+
+  // Der eigene Verlaufseintrag: da, solange das Blatt offen ist. Beim Schließen wird er wieder
+  // herausgenommen – nur wenn er noch oben liegt (siehe sheet-history.ts).
+  useEffect(() => {
+    if (!isOpen) return;
+    sheetHistory.claim();
+    return () => sheetHistory.release();
+  }, [isOpen, sheetHistory]);
+  useEffect(() => () => sheetHistory.dispose(), [sheetHistory]);
 
   const loadReply = useCallback((id: number, postId: string) => {
     const settle = (reply: ReplyState) => setOpening((current) => (current && current.id === id ? { ...current, reply } : current));
@@ -191,14 +227,35 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
     closeFromQuestion();
   }, [closeFromQuestion]);
 
+  // „Zurück“ im Browser trifft den Eintrag des Blatts: dieselbe Entscheidung wie bei X und Escape.
+  // Ohne Inhalt oder nur mit Text geht das Blatt zu (Text bleibt gemerkt); mit einer Aufnahme
+  // bleibt es offen, kehrt auf seinen Eintrag zurück und fragt „Verwerfen?“.
+  useEffect(() => {
+    if (!signedIn) return;
+    const onPopState = () => {
+      const pop = sheetHistory.popped();
+      if (pop === "own" || pop === "other") return;
+      if (pop === "left" && handle.current?.content() === "recording") {
+        sheetHistory.restore();
+        setQuestion("recording");
+        return;
+      }
+      closeFromQuestion();
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [signedIn, sheetHistory, closeFromQuestion]);
+
   const onShared = useCallback(
     (shared: SharedThinkle) => {
+      // Strom und Blasenfeld zeigen die neue Thinkle – neu geladen wird aber erst, wenn der Eintrag
+      // des Blatts aus dem Verlauf ist und der Router dieses „Zurück“ verarbeitet hat (darum der
+      // Aufschub): ein Schritt im Verlauf bricht ein laufendes Neuladen ab.
+      sheetHistory.release(() => window.setTimeout(() => router.refresh(), 0));
       close();
       toast("Geteilt", { tone: "success", action: { label: "Ansehen", href: shared.href } });
-      // Strom und Blasenfeld zeigen die neue Thinkle.
-      router.refresh();
     },
-    [close, toast, router],
+    [sheetHistory, close, toast, router],
   );
 
   const suggestion = useMemo<TopicSuggestion>(() => ({ matched: [], own: ownTopicIds }), [ownTopicIds]);
@@ -254,7 +311,7 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
         {viewer ? (
           <>
             <Sheet
-              open={opening !== null}
+              open={isOpen}
               onClose={requestClose}
               title={wantsReply ? "Antworten" : "Thinkle erstellen"}
               tall
@@ -265,33 +322,7 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
             >
               {body}
             </Sheet>
-            <Dialog
-              open={question !== null}
-              onClose={() => setQuestion(null)}
-              title="Verwerfen?"
-              footer={
-                <>
-                  <Button variant="danger" onClick={discard}>
-                    Verwerfen
-                  </Button>
-                  {question === "recording" ? (
-                    <Button variant="secondary" onClick={() => setQuestion(null)}>
-                      Zurück zur Aufnahme
-                    </Button>
-                  ) : (
-                    <Button variant="primary" onClick={closeFromQuestion}>
-                      Später weiterschreiben
-                    </Button>
-                  )}
-                </>
-              }
-            >
-              <p className="sheet__text">
-                {question === "recording"
-                  ? "Deine Aufnahme ist noch nicht geteilt. Sie lässt sich nicht aufbewahren: Wenn du jetzt schließt, wird sie gelöscht."
-                  : `Dein Text ist noch nicht geteilt. Du kannst ihn verwerfen oder später weiterschreiben – er bleibt hier, solange du ${site.name} geöffnet lässt.`}
-              </p>
-            </Dialog>
+            <DiscardQuestion about={question} onDiscard={discard} onStay={() => setQuestion(null)} onLater={closeFromQuestion} />
           </>
         ) : null}
       </DraftContext.Provider>
