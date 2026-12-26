@@ -20,6 +20,11 @@ import { makeUser } from "../helpers/factories";
 import { createReadyMedia, makeSampleFile, uploadFile } from "../helpers/media";
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0 && spawnSync("ffprobe", ["-version"]).status === 0;
+/**
+ * Diese Tests lassen ffmpeg wirklich arbeiten. Allein dauert der längste knapp fünf Sekunden – genau
+ * die übliche Zeitgrenze; auf einer ausgelasteten Maschine scheiterten sie daran, nicht an der Sache.
+ */
+const FFMPEG_TIME = { timeout: 30_000 };
 
 let dir: string;
 let owner: { id: string };
@@ -55,7 +60,7 @@ function filesOf(id: string): string[] {
   return readdirSync(mediaDir()).filter((name) => name.startsWith(id));
 }
 
-describe.runIf(hasFfmpeg)("Verarbeitung von Aufnahmen", () => {
+describe.runIf(hasFfmpeg)("Verarbeitung von Aufnahmen", FFMPEG_TIME, () => {
   it("macht aus WebM/Opus eine M4A-Datei mit AAC, Dauer und Wellenform", async () => {
     const file = await makeSampleFile(dir, "audio", { seconds: 4, format: "webm" });
     const { outcome, media } = await uploadFile(owner.id, "audio", file);
@@ -296,7 +301,7 @@ describe("Höchstens fünf ungeteilte Aufnahmen je Konto", () => {
   });
 });
 
-describe.runIf(hasFfmpeg)("Aufräumen, Neustart und Teilen", () => {
+describe.runIf(hasFfmpeg)("Aufräumen, Neustart und Teilen", FFMPEG_TIME, () => {
   it("verwirft eigene, ungeteilte Aufnahmen – fremde und geteilte nicht", async () => {
     const other = makeUser("fremde");
     const recording = await createReadyMedia(owner.id, "audio", { seconds: 1 });
