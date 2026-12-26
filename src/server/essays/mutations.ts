@@ -187,6 +187,8 @@ function conflict(postId: string, userId: string): SaveEssayDraftResult {
  *
  * `revision` ist die Revision, auf der die Fassung aufbaut. Ist auf dem Server schon eine neuere
  * gespeichert, wird nichts geschrieben; das Ergebnis trägt dann den aktuellen Stand (`current`).
+ * Liegt genau diese Fassung schon dort, ist das kein Konflikt: das Speichern lässt sich wiederholen,
+ * und die Antwort nennt die aktuelle Revision.
  * Die Funktion ist für das automatische Speichern alle paar Sekunden gedacht: eine Prüfung des
  * Dokuments, ein Lesen, ein Schreiben.
  */
@@ -218,14 +220,16 @@ export function saveEssayDraft(postId: string, userId: string, input: SaveEssayD
     const row = findOwnEssay(postId, userId, tx);
     if (!row) return { ok: false, code: "not_found", error: NOT_FOUND };
     const { post, essay } = row;
-    if (essay.revision !== input.revision) return "conflict";
+    const unchanged =
+      essay.draftTitle === title && essay.draftSubtitle === subtitle && essay.draftJson === parsed.json && sameList(essay.draftTopicIds, topicIds);
+    // Eine andere Revision ist nur dann ein Konflikt, wenn auch etwas anderes gespeichert werden soll.
+    // Dieselbe Fassung noch einmal heißt: die Antwort auf das erste Speichern kam nie an (Funkloch).
+    if (essay.revision !== input.revision && !unchanged) return "conflict";
 
     if (existingTopicIds(topicIds, tx).length !== topicIds.length) {
       return invalid("Eines der gewählten Themen gibt es nicht mehr. Wähle die Themen bitte neu.");
     }
 
-    const unchanged =
-      essay.draftTitle === title && essay.draftSubtitle === subtitle && essay.draftJson === parsed.json && sameList(essay.draftTopicIds, topicIds);
     if (unchanged) {
       return {
         ok: true,

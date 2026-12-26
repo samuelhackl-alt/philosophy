@@ -5,7 +5,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { saveEssayDraftAction } from "@/app/_actions/essays";
 import type { EssayEditState } from "@/server/essays/types";
 
-import { type DraftContent, draftKey, hasUnsavedWork, NETWORK_ERROR, retriesByItself, saveAnnouncement, type SaveView } from "./logic";
+import {
+  type DraftContent,
+  draftFingerprint,
+  draftKey,
+  hasUnsavedWork,
+  isOwnLostSave,
+  NETWORK_ERROR,
+  retriesByItself,
+  saveAnnouncement,
+  type SaveView,
+} from "./logic";
 
 /** So lange nach dem letzten Tastendruck wird von selbst gespeichert. */
 const PAUSE_MS = 1400;
@@ -57,7 +67,8 @@ export type Autosave = {
  * Speichert die Arbeitsfassung von selbst: kurz nach einer Pause, wenn die Seite verborgen
  * wird und auf Wunsch sofort. Es läuft immer nur ein Speichern; jedes baut auf der Revision
  * des vorigen auf. Meldet der Server einen Konflikt, ruht das Speichern, bis entschieden ist,
- * welche Fassung gilt.
+ * welche Fassung gilt. Kein Konflikt ist die eigene Sendung, deren Antwort verloren ging
+ * (Funkloch): ihr Stand auf dem Server wird übernommen, und es wird still weitergespeichert.
  */
 export function useAutosave({ postId, initialRevision, initialSavedAt, getDraft, onSaved, onConflict }: AutosaveOptions): Autosave {
   const [view, setView] = useState<SaveView>({ kind: "saved", savedAt: initialSavedAt });
@@ -67,6 +78,8 @@ export function useAutosave({ postId, initialRevision, initialSavedAt, getDraft,
   const revisionRef = useRef(initialRevision);
   const savedAtRef = useRef(initialSavedAt);
   const savedKeyRef = useRef<string | null>(null);
+  // Fingerabdrücke der Fassungen, die abgeschickt wurden, ohne dass eine Antwort kam.
+  const sentRef = useRef<Set<string>>(new Set());
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chainRef = useRef<Promise<boolean>>(Promise.resolve(true));
   const pausedRef = useRef(false);
@@ -135,17 +148,31 @@ export function useAutosave({ postId, initialRevision, initialSavedAt, getDraft,
         }
 
         show({ kind: "saving" });
-        let result: Awaited<ReturnType<typeof saveEssayDraftAction>>;
-        try {
-          result = await saveEssayDraftAction(postId, {
+        const send = () =>
+          saveEssayDraftAction(postId, {
             title: current.draft.title,
             subtitle: current.draft.subtitle,
             doc: current.draft.docJson,
             topicIds: current.draft.topicIds,
             revision: revisionRef.current,
           });
+        let result: Awaited<ReturnType<typeof saveEssayDraftAction>>;
+        try {
+          result = await send();
+          if (!result.ok && result.code === "conflict" && !releasedRef.current && isOwnLostSave(sentRef.current, result.current)) {
+            // Der „andere“ Stand ist die eigene Sendung von vorhin: sie kam an, nur ihre Antwort nicht.
+            // Niemand sonst hat geschrieben – auf ihrer Revision geht es ohne Rückfrage weiter.
+            revisionRef.current = result.current.revision;
+            savedAtRef.current = result.current.savedAt;
+            sentRef.current.clear();
+            result = await send();
+          }
         } catch {
           if (releasedRef.current) return false;
+          // Ob die Sendung angekommen ist, weiß hier niemand: merken, was unterwegs war – und nicht
+          // länger annehmen, auf dem Server liege noch die zuletzt bestätigte Fassung.
+          sentRef.current.add(draftFingerprint(key));
+          savedKeyRef.current = null;
           show({ kind: "error", code: "network", message: NETWORK_ERROR });
           schedule(RETRY_MS);
           return false;
@@ -156,6 +183,7 @@ export function useAutosave({ postId, initialRevision, initialSavedAt, getDraft,
           revisionRef.current = result.revision;
           savedAtRef.current = result.savedAt;
           savedKeyRef.current = key;
+          sentRef.current.clear();
           if (aliveRef.current) callbacks.current.onSaved(result);
           continue;
         }
@@ -241,6 +269,7 @@ export function useAutosave({ postId, initialRevision, initialSavedAt, getDraft,
       revisionRef.current = revision;
       savedAtRef.current = savedAt;
       savedKeyRef.current = draftKey(draft);
+      sentRef.current.clear();
       show({ kind: "saved", savedAt });
     },
     [clearTimer, show],

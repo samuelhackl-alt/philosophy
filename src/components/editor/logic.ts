@@ -137,6 +137,41 @@ export function draftKey(draft: DraftContent): string {
   return JSON.stringify([cleanLine(draft.title), cleanLine(draft.subtitle), draft.docJson, draft.topicIds]);
 }
 
+/** Die Fassung auf dem Server, wie eine Antwort sie mitbringt (`EssayEditState`). */
+export type StoredDraft = { title: string; subtitle: string; doc: EssayDoc; topicIds: string[] };
+
+/** Derselbe Schlüssel für eine Fassung, die vom Server kommt. */
+export function storedDraftKey(stored: StoredDraft): string {
+  const parsed = parseEssayDoc(stored.doc);
+  return draftKey({ title: stored.title, subtitle: stored.subtitle, docJson: parsed.ok ? parsed.json : JSON.stringify(stored.doc), topicIds: stored.topicIds });
+}
+
+/**
+ * Ein kurzer Fingerabdruck eines Schlüssels (Länge und zwei verschränkte 32-Bit-Summen). Damit
+ * lassen sich abgeschickte Fassungen merken, ohne jede in voller Länge im Speicher zu halten.
+ */
+export function draftFingerprint(key: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let index = 0; index < key.length; index += 1) {
+    const code = key.charCodeAt(index);
+    h1 = Math.imul(h1 ^ code, 2654435761);
+    h2 = Math.imul(h2 ^ code, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${key.length}:${(h2 >>> 0).toString(36)}${(h1 >>> 0).toString(36)}`;
+}
+
+/**
+ * Meldet der Server einen Konflikt, kann der „andere“ Stand die eigene Sendung sein: sie kam an,
+ * nur ihre Antwort ging verloren (Funkloch, Tunnel). `sent` sind die Fingerabdrücke der Fassungen,
+ * die abgeschickt wurden, ohne dass eine Antwort kam.
+ */
+export function isOwnLostSave(sent: ReadonlySet<string>, stored: StoredDraft): boolean {
+  return sent.size > 0 && sent.has(draftFingerprint(storedDraftKey(stored)));
+}
+
 /* ─────────────────────────────── Speicherzustand ─────────────────────────────── */
 
 export type SaveFailureCode = "conflict" | "signed_out" | "rate" | "invalid" | "not_found" | "network";
@@ -230,6 +265,55 @@ export function publishChecklist(input: { title: string; subtitle: string; doc: 
 
 export function checklistReady(items: ChecklistItem[]): boolean {
   return items.every((item) => item.done);
+}
+
+/**
+ * Was „Veröffentlichen“ gerade bedeutet: first = zum ersten Mal · changes = der Essay ist
+ * öffentlich, die Arbeitsfassung ersetzt den öffentlichen Text · again = der Essay wurde in die
+ * Entwürfe zurückgezogen (er hat eine Adresse, aber gerade keinen öffentlichen Text).
+ */
+export type PublishMode = "first" | "changes" | "again";
+
+export function publishMode(essay: { status: string; slug: string | null }): PublishMode {
+  if (essay.status === "published") return "changes";
+  return essay.slug ? "again" : "first";
+}
+
+export type PublishWording = {
+  /** Überschrift des Blatts */
+  title: string;
+  /** Beschriftung des Knopfs */
+  action: string;
+  /** der Satz, wenn alle Punkte erfüllt sind */
+  ready: string;
+  /** die Meldung danach */
+  done: string;
+};
+
+/** Die Texte des Blatts „Veröffentlichen“ – jeder sagt nur, was in diesem Fall wirklich geschieht. */
+export function publishWording(mode: PublishMode): PublishWording {
+  if (mode === "first") {
+    return {
+      title: "Essay veröffentlichen",
+      action: "Veröffentlichen",
+      ready: "Alles bereit. Nach dem Veröffentlichen können alle deinen Essay lesen; du kannst ihn weiter bearbeiten.",
+      done: "Dein Essay ist veröffentlicht.",
+    };
+  }
+  if (mode === "again") {
+    return {
+      title: "Essay wieder veröffentlichen",
+      action: "Wieder veröffentlichen",
+      ready: "Alles bereit. Der Essay wird wieder öffentlich; Adresse und Datum bleiben.",
+      done: "Dein Essay ist wieder öffentlich.",
+    };
+  }
+  return {
+    title: "Änderungen veröffentlichen",
+    action: "Änderungen veröffentlichen",
+    ready: "Alles bereit. Der öffentliche Text wird durch diese Fassung ersetzt; Adresse und Datum bleiben.",
+    done: "Die Änderungen sind jetzt öffentlich.",
+  };
 }
 
 /* ─────────────────────────────── Übersicht „Entwürfe“ ─────────────────────────────── */

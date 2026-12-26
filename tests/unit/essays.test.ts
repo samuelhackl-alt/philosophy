@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { draftFingerprint, draftKey, isOwnLostSave, storedDraftKey } from "@/components/editor/logic";
 import { db, getSqlite, schema } from "@/db";
 import { docFromPlainText, docToText, emptyEssayDoc, type EssayDoc, htmlFragmentToDoc } from "@/lib/essay";
 import {
@@ -210,6 +211,34 @@ describe("Lebenslauf eines Essays", () => {
     // Mit dem aktuellen Stand geht es weiter.
     revision = must(saveEssayDraft(id, helene.id, { title: "Über das Zögern", subtitle: "Fassung B", doc: docFromPlainText("Text aus Fenster B."), topicIds: [], revision: fromB.current.revision })).revision;
     expect(revision).toBe(fromA.revision + 1);
+  });
+
+  it("nimmt dieselbe Fassung ein zweites Mal an, wenn die Antwort auf das erste Speichern verloren ging", () => {
+    const loaded = getEssayForEdit(id, helene.id)!;
+    const sent = { title: " Über das Zögern ", subtitle: "Im Tunnel", docJson: JSON.stringify(docFromPlainText("Gespeichert, aber die Antwort kam nie an.")), topicIds: [topicId("zeit")] };
+    const input = { title: sent.title, subtitle: sent.subtitle, doc: sent.docJson, topicIds: sent.topicIds };
+    const first = must(saveEssayDraft(id, helene.id, { ...input, revision: loaded.revision }));
+    expect(first.revision).toBe(loaded.revision + 1);
+
+    // Der Browser hat die Antwort nie gesehen und schickt dieselbe Fassung noch einmal – mit der alten Revision.
+    const again = must(saveEssayDraft(id, helene.id, { ...input, revision: loaded.revision }));
+    expect(again).toMatchObject({ revision: first.revision, savedAt: first.savedAt, wordCount: first.wordCount });
+    expect(essayRow(id).revision).toBe(first.revision);
+
+    // Alles andere auf dem alten Stand bleibt ein Konflikt: anderer Text, anderer Untertitel, andere Themen.
+    const more = saveEssayDraft(id, helene.id, { ...input, doc: docFromPlainText("Gespeichert, aber die Antwort kam nie an. Und weiter."), revision: loaded.revision });
+    expect(more).toMatchObject({ ok: false, code: "conflict" });
+    expect(saveEssayDraft(id, helene.id, { ...input, subtitle: "Im Freien", revision: loaded.revision })).toMatchObject({ ok: false, code: "conflict" });
+    expect(saveEssayDraft(id, helene.id, { ...input, topicIds: [], revision: loaded.revision })).toMatchObject({ ok: false, code: "conflict" });
+    expect(getEssayForEdit(id, helene.id)).toMatchObject({ subtitle: "Im Tunnel", revision: first.revision });
+
+    // Am Stand auf dem Server erkennt der Editor seine eigene verlorene Sendung wieder.
+    if (more.ok || more.code !== "conflict") throw new Error("Konflikt erwartet");
+    expect(storedDraftKey(more.current)).toBe(draftKey(sent));
+    expect(isOwnLostSave(new Set([draftFingerprint(draftKey(sent))]), more.current)).toBe(true);
+    expect(isOwnLostSave(new Set([draftFingerprint(draftKey({ ...sent, subtitle: "Im Freien" }))]), more.current)).toBe(false);
+    expect(isOwnLostSave(new Set(), more.current)).toBe(false);
+    revision = first.revision;
   });
 
   it("nennt beim Veröffentlichen alle verletzten Regeln auf einmal", () => {

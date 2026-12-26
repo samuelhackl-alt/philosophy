@@ -9,13 +9,13 @@ import { Icon } from "@/components/ui/icon";
 import { Notice } from "@/components/ui/notice";
 import { limits } from "@/config/site";
 
-import { type ChecklistItem, checklistReady } from "./logic";
+import { type ChecklistItem, checklistReady, type PublishMode, publishWording } from "./logic";
 
 type PublishSheetProps = {
   open: boolean;
   onClose: () => void;
-  /** first = erste Veröffentlichung · changes = Änderungen an einem veröffentlichten Essay */
-  mode: "first" | "changes";
+  /** first = erste Veröffentlichung · changes = Änderungen an einem veröffentlichten Essay · again = zurückgezogen, wieder veröffentlichen */
+  mode: PublishMode;
   topics: TopicBubbleItem[];
   topicIds: string[];
   onTopicIds: (ids: string[]) => void;
@@ -32,13 +32,13 @@ type PublishSheetProps = {
 export function PublishSheet({ open, onClose, mode, topics, topicIds, onTopicIds, checklist, busy, error, onPublish }: PublishSheetProps) {
   const ready = checklistReady(checklist);
   const openCount = checklist.filter((item) => !item.done).length;
-  const action = mode === "first" ? "Veröffentlichen" : "Änderungen veröffentlichen";
+  const wording = publishWording(mode);
 
   return (
     <Sheet
       open={open}
       onClose={onClose}
-      title={mode === "first" ? "Essay veröffentlichen" : "Änderungen veröffentlichen"}
+      title={wording.title}
       size="l"
       footer={
         <>
@@ -46,7 +46,7 @@ export function PublishSheet({ open, onClose, mode, topics, topicIds, onTopicIds
             Abbrechen
           </Button>
           <Button variant="primary" busy={busy} aria-disabled={!ready || busy || undefined} aria-describedby="publish-state" onClick={() => (ready && !busy ? onPublish() : undefined)}>
-            {action}
+            {wording.action}
           </Button>
         </>
       }
@@ -70,9 +70,7 @@ export function PublishSheet({ open, onClose, mode, topics, topicIds, onTopicIds
         </ul>
         <p className="edpub__state" id="publish-state" role="status">
           {ready
-            ? mode === "first"
-              ? "Alles bereit. Nach dem Veröffentlichen können alle deinen Essay lesen; du kannst ihn weiter bearbeiten."
-              : "Alles bereit. Der öffentliche Text wird durch diese Fassung ersetzt; Adresse und Datum bleiben."
+            ? wording.ready
             : openCount === 1
               ? "Ein Punkt ist noch offen."
               : `${openCount} Punkte sind noch offen.`}

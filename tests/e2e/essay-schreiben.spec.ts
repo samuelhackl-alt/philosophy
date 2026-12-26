@@ -172,6 +172,15 @@ test.describe("Essay schreiben", () => {
     await expect(page.getByText(/war schon einmal veröffentlicht/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Veröffentlichen", exact: true })).toBeVisible();
 
+    // Wieder veröffentlichen: das Blatt behauptet keinen öffentlichen Text, den es gerade nicht gibt.
+    await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click();
+    const republish = page.getByRole("dialog", { name: "Essay wieder veröffentlichen" });
+    await expect(republish.getByText("Alles bereit. Der Essay wird wieder öffentlich; Adresse und Datum bleiben.")).toBeVisible();
+    await expect(republish.getByText(/öffentliche Text wird/)).toHaveCount(0);
+    await expect(republish.getByRole("button", { name: "Wieder veröffentlichen" })).toBeVisible();
+    await republish.getByRole("button", { name: "Abbrechen" }).click();
+    await expect(republish).toBeHidden();
+
     // Löschen – erst nach der Rückfrage.
     await page.getByLabel("Mehr zu diesem Essay").click();
     await page.getByRole("button", { name: "Löschen" }).click();
@@ -226,6 +235,61 @@ test.describe("Essay schreiben", () => {
     await signInAs(context, uniqueName("fremd"));
     const response = await page.goto(editorUrl);
     expect(response?.status()).toBe(404);
+
+    expect(relevant(problems)).toEqual([]);
+  });
+
+  test("Funkloch: das Speichern kommt an, die Antwort nicht – kein Konflikt mit sich selbst, nichts geht verloren", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("tunnel"));
+    const editorUrl = await startEssay(page);
+    const state = page.locator(".edstate");
+    const conflict = page.getByRole("dialog", { name: "An anderer Stelle geändert" });
+    await page.getByLabel("Titel", { exact: true }).fill("Im Tunnel");
+    await expect(state).toContainText("Gespeichert");
+
+    // Das nächste Speichern erreicht den Server, seine Antwort geht unterwegs verloren.
+    let lose = false;
+    let lost = 0;
+    await page.route(/\/schreiben\/[\w-]+$/, async (route) => {
+      const request = route.request();
+      if (lose && request.method() === "POST" && request.headers()["next-action"]) {
+        lose = false;
+        lost += 1;
+        await route.fetch().catch(() => undefined);
+        await route.abort("connectionreset");
+        return;
+      }
+      await route.continue();
+    });
+
+    // Fall 1: danach wird dieselbe Fassung noch einmal geschickt.
+    lose = true;
+    await editorText(page).click();
+    await page.keyboard.insertText("Geschrieben vor dem Tunnel.");
+    await expect(state).toContainText("Nicht gespeichert");
+    await expect(page.getByText(/Keine Verbindung zum Server/).first()).toBeVisible();
+    expect(lost).toBe(1);
+    await state.getByRole("button", { name: "Erneut versuchen" }).click();
+    await expect(state).toContainText("Gespeichert");
+    await expect(conflict).toHaveCount(0);
+
+    // Fall 2: danach wird weitergeschrieben – auf dem Server liegt die eigene Fassung von eben.
+    lose = true;
+    await appendText(page, " Geschrieben im Tunnel.");
+    await expect(state).toContainText("Nicht gespeichert");
+    expect(lost).toBe(2);
+    await appendText(page, " Und danach.");
+    await expect(state).toContainText("Gespeichert");
+    await expect(conflict).toHaveCount(0);
+
+    // Alles Getippte liegt auf dem Server.
+    await page.unroute(/\/schreiben\/[\w-]+$/);
+    await page.goto(editorUrl);
+    await expect(page.getByLabel("Titel", { exact: true })).toHaveValue("Im Tunnel");
+    await expect(editorText(page)).toHaveText("Geschrieben vor dem Tunnel. Geschrieben im Tunnel. Und danach.");
+    await expect(state).toContainText("Gespeichert");
+    await expect(conflict).toHaveCount(0);
 
     expect(relevant(problems)).toEqual([]);
   });

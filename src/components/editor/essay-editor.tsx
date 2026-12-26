@@ -25,7 +25,7 @@ import type { PostView, TopicRef } from "@/server/posts/types";
 
 import { FootnoteDialog, LinkDialog } from "./dialogs";
 import { essayExtensions } from "./extensions";
-import { hasUnsavedWork, publishChecklist, saveLabel, serializeEditorDoc, statsLine, tidyPastedHtml } from "./logic";
+import { hasUnsavedWork, publishChecklist, publishMode, publishWording, saveLabel, serializeEditorDoc, statsLine, tidyPastedHtml } from "./logic";
 import { PublishSheet } from "./publish-sheet";
 import { Toolbar } from "./toolbar";
 import { type DraftSource, type SavedInfo, useAutosave } from "./use-autosave";
@@ -484,7 +484,8 @@ export function EssayEditor({ initial, topics, publicSince, slotId }: EssayEdito
     if (result.ok) {
       leaving.current = true;
       release();
-      toast(result.firstPublication ? "Dein Essay ist veröffentlicht." : "Die Änderungen sind jetzt öffentlich.", { tone: "success" });
+      // Ein zurückgezogener Essay ist danach „wieder öffentlich“ – Änderungen an einem öffentlichen Text gab es nicht.
+      toast(publishWording(result.firstPublication ? "first" : publishMode(meta)).done, { tone: "success" });
       router.push(result.href);
       return;
     }
@@ -792,7 +793,7 @@ export function EssayEditor({ initial, topics, publicSince, slotId }: EssayEdito
       <PublishSheet
         open={publishOpen}
         onClose={() => (publishBusy ? undefined : setPublishOpen(false))}
-        mode={isPublished || meta.slug ? "changes" : "first"}
+        mode={publishMode(meta)}
         topics={topics}
         topicIds={topicIds}
         onTopicIds={changeTopics}

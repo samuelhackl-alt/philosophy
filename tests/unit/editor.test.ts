@@ -4,19 +4,24 @@ import {
   ANNOUNCE_EVERY_MS,
   checklistReady,
   displayTitle,
+  draftFingerprint,
   draftKey,
   editorPageTitle,
   essayListState,
   hasUnsavedWork,
+  isOwnLostSave,
   mapPastedHeadings,
   normalizeLinkInput,
   publishChecklist,
+  publishMode,
+  publishWording,
   retriesByItself,
   saveAnnouncement,
   saveLabel,
   type SaveView,
   serializeEditorDoc,
   statsLine,
+  storedDraftKey,
   tidyPastedHtml,
 } from "@/components/editor/logic";
 import { limits } from "@/config/site";
@@ -177,6 +182,37 @@ describe("draftKey", () => {
   });
 });
 
+describe("Die eigene Sendung wiedererkennen (Antwort ging verloren)", () => {
+  // So schickt der Editor eine Fassung ab …
+  const doc = docFromPlainText("Ein Satz, der im Tunnel gespeichert wurde.");
+  const sent = { title: "  Im Tunnel ", subtitle: "", docJson: JSON.stringify(doc), topicIds: ["a", "b"] };
+  // … und so kommt sie vom Server zurück: Titel bereinigt, das Dokument als Objekt.
+  const stored = { title: "Im Tunnel", subtitle: "", doc, topicIds: ["a", "b"] };
+
+  it("gibt der Fassung vom Server denselben Schlüssel wie der abgeschickten", () => {
+    expect(storedDraftKey(stored)).toBe(draftKey(sent));
+    expect(storedDraftKey({ ...stored, topicIds: ["a"] })).not.toBe(draftKey(sent));
+  });
+
+  it("macht aus einem Schlüssel einen kurzen, stabilen Fingerabdruck", () => {
+    const key = draftKey(sent);
+    expect(draftFingerprint(key)).toBe(draftFingerprint(key));
+    expect(draftFingerprint(key).length).toBeLessThan(32);
+    expect(draftFingerprint(key)).not.toBe(draftFingerprint(draftKey({ ...sent, subtitle: "x" })));
+    // gleiche Länge, ein Zeichen anders
+    expect(draftFingerprint(draftKey({ ...sent, title: "Im Tunnel" }))).not.toBe(draftFingerprint(draftKey({ ...sent, title: "Im Tunnek" })));
+  });
+
+  it("erkennt den Stand auf dem Server nur dann als eigenen, wenn genau er unterwegs war", () => {
+    const own = new Set([draftFingerprint(draftKey({ ...sent, subtitle: "früher" })), draftFingerprint(draftKey(sent))]);
+    expect(isOwnLostSave(own, stored)).toBe(true);
+    expect(isOwnLostSave(own, { ...stored, doc: docFromPlainText("Aus einem anderen Fenster.") })).toBe(false);
+    expect(isOwnLostSave(own, { ...stored, title: "Anderswo" })).toBe(false);
+    // Ohne verlorene Sendung ist jeder fremde Stand ein Konflikt.
+    expect(isOwnLostSave(new Set(), stored)).toBe(false);
+  });
+});
+
 describe("Speicherzustand", () => {
   const saved: SaveView = { kind: "saved", savedAt: 1000 };
   const saving: SaveView = { kind: "saving" };
@@ -261,6 +297,33 @@ describe("publishChecklist", () => {
     const items = publishChecklist(ready, [{ field: "topics", message: "Eines der gewählten Themen gibt es nicht mehr." }]);
     expect(checklistReady(items)).toBe(false);
     expect(items.find((item) => item.key === "topics")).toMatchObject({ done: false, message: "Eines der gewählten Themen gibt es nicht mehr." });
+  });
+});
+
+describe("Wortlaut beim Veröffentlichen", () => {
+  it("unterscheidet erste Veröffentlichung, Änderungen und das erneute Veröffentlichen", () => {
+    expect(publishMode({ status: "draft", slug: null })).toBe("first");
+    expect(publishMode({ status: "published", slug: "vom-denken" })).toBe("changes");
+    // zurückgezogen: es gibt eine Adresse, aber gerade keinen öffentlichen Text
+    expect(publishMode({ status: "draft", slug: "vom-denken" })).toBe("again");
+  });
+
+  it("behauptet bei einem zurückgezogenen Essay keinen öffentlichen Text", () => {
+    const again = publishWording("again");
+    expect(again).toStrictEqual({
+      title: "Essay wieder veröffentlichen",
+      action: "Wieder veröffentlichen",
+      ready: "Alles bereit. Der Essay wird wieder öffentlich; Adresse und Datum bleiben.",
+      done: "Dein Essay ist wieder öffentlich.",
+    });
+    expect(`${again.title} ${again.ready} ${again.done}`).not.toMatch(/Änderungen|öffentliche Text/);
+  });
+
+  it("lässt die beiden anderen Fälle, wie sie waren", () => {
+    expect(publishWording("first")).toMatchObject({ title: "Essay veröffentlichen", action: "Veröffentlichen", done: "Dein Essay ist veröffentlicht." });
+    expect(publishWording("first").ready).toContain("können alle deinen Essay lesen");
+    expect(publishWording("changes")).toMatchObject({ title: "Änderungen veröffentlichen", action: "Änderungen veröffentlichen", done: "Die Änderungen sind jetzt öffentlich." });
+    expect(publishWording("changes").ready).toBe("Alles bereit. Der öffentliche Text wird durch diese Fassung ersetzt; Adresse und Datum bleiben.");
   });
 });
 
