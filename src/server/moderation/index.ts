@@ -16,6 +16,7 @@ export {
   type HiddenPostView,
   listHiddenPosts,
   listReports,
+  REPORT_DETAILS_RAW_MAX,
   type ReportStatusFilter,
   type ReportTarget,
   type ReportView,

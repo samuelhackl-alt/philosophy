@@ -5,7 +5,7 @@ import { and, count, eq, inArray, or } from "drizzle-orm";
 import { type AgentRole, limits } from "@/config/site";
 import { db, schema } from "@/db";
 import { newId } from "@/lib/ids";
-import { cleanLine, cleanText, countChars } from "@/lib/text";
+import { cleanLine, cleanText, countChars, hasVisibleText } from "@/lib/text";
 import { removeMediaFiles } from "@/server/media/files";
 import { notify } from "@/server/notifications";
 import { indexPost, unindexPost } from "@/server/search/indexer";
@@ -18,6 +18,9 @@ export type Result<T = unknown> = ({ ok: true } & T) | { ok: false; error: strin
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
 
 /* ─────────────────────────────── Thinkle erstellen ─────────────────────────────── */
+
+/** So viel Text wird höchstens angesehen (dieselbe Grenze wie im Formular). */
+const THINKLE_RAW_MAX = 10_000;
 
 export type CreateThinkleInput = {
   authorId: string;
@@ -40,15 +43,21 @@ export type CreateThinkleInput = {
  */
 export function createThinkle(input: CreateThinkleInput): Result<{ id: string }> {
   const isText = input.kind === "text";
+  // Grob begrenzen, bevor gereinigt und gezählt wird: gleich, von welcher Stelle der Text kommt.
+  if (typeof input.body !== "string" || input.body.length > THINKLE_RAW_MAX) {
+    return fail(isText ? `Eine Thinkle hat höchstens ${limits.thinkleChars} Zeichen. Für mehr gibt es Essays.` : `Die Beschreibung hat höchstens ${limits.captionChars} Zeichen.`);
+  }
   const body = isText ? cleanText(input.body) : cleanLine(input.body);
   const length = countChars(body);
+  // Unsichtbare Zeichen allein sind kein Gedanke und keine Beschreibung. Ein Emoji oder „?“ schon.
+  const visible = hasVisibleText(body);
 
   if (isText) {
-    if (length === 0) return fail("Schreib zuerst einen Gedanken.");
+    if (!visible) return fail("Schreib zuerst einen Gedanken.");
     if (length > limits.thinkleChars) return fail(`Eine Thinkle hat höchstens ${limits.thinkleChars} Zeichen. Für mehr gibt es Essays.`);
     if (input.mediaId) return fail("Eine Text-Thinkle hat keine Aufnahme.");
   } else {
-    if (length === 0) return fail("Beschreib in einem Satz, worum es in der Aufnahme geht.");
+    if (!visible) return fail("Beschreib in einem Satz, worum es in der Aufnahme geht.");
     if (length > limits.captionChars) return fail(`Die Beschreibung hat höchstens ${limits.captionChars} Zeichen.`);
     if (!input.mediaId) return fail("Die Aufnahme fehlt. Nimm sie bitte noch einmal auf.");
   }

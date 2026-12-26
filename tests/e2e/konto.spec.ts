@@ -255,6 +255,32 @@ test("Einstellungen: Profilbild, Passwort anzeigen, Geräte abmelden, Bestätigu
   expect(relevant(problems)).toEqual([]);
 });
 
+test("Anzeigename: Unsichtbares und umgedrehte Schrift fallen weg, Namen der Plattform gibt es nicht", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  await signInAs(context, uniqueName("name"));
+  await page.goto("/einstellungen");
+  const name = page.getByLabel("Anzeigename");
+  const save = page.getByRole("button", { name: "Profil speichern" });
+
+  // U+202E dreht die Anzeige um („nitsuA adA“ sähe aus wie „Ada Austin“); gespeichert wird ohne das Zeichen.
+  await name.fill("\u202enitsuA\u200b  adA\u3164");
+  await save.click();
+  await expect(page.getByText("Dein Profil ist gespeichert.")).toBeVisible();
+  await page.reload();
+  await expect(name).toHaveValue("nitsuA adA");
+
+  // Nur Unsichtbares ist kein Name; Namen, die nach der Plattform klingen, bleiben ihr vorbehalten.
+  await name.fill("\u3164\u3164\u3164");
+  await save.click();
+  await expect(page.getByText("Mindestens 2 Zeichen.", { exact: true })).toBeVisible();
+  await name.fill("Thinkle Moderation");
+  await save.click();
+  await expect(page.getByText("Dieser Name ist der Plattform vorbehalten. Bitte wähle einen anderen.")).toBeVisible();
+  await page.reload();
+  await expect(name).toHaveValue("nitsuA adA");
+  expect(relevant(problems)).toEqual([]);
+});
+
 test("E-Mail-Adresse bestätigen braucht einen Klick; ein falscher Link sagt, wie es weitergeht", async ({ page }) => {
   const problems = watchForProblems(page);
   const username = uniqueName("mail");

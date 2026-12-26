@@ -17,7 +17,8 @@ export function emptyEssayDoc(): EssayDoc {
  * einfache Zeilenumbrüche bleiben als Umbruch erhalten, Internetadressen werden zu Links.
  */
 export function docFromPlainText(text: string): EssayDoc {
-  const clean = cleanText(text).slice(0, ESSAY_LIMITS.textChars);
+  // Erst kürzen, dann reinigen: so bleibt die Arbeit begrenzt, gleich wie lang die Eingabe ist.
+  const clean = cleanText(text.slice(0, ESSAY_LIMITS.textChars));
   const paragraphs: EssayParagraph[] = [];
 
   for (const block of clean.split(/\n{2,}/)) {

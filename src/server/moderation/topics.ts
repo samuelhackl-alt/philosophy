@@ -20,13 +20,16 @@ const { topics, postTopics } = schema;
 export const TOPIC_NAME_MAX = 40;
 export const TOPIC_DESCRIPTION_MAX = 240;
 
+// Die grobe Grenze steht vor dem Reinigen, die genaue (sichtbare Zeichen) danach.
 const nameSchema = z
   .string()
+  .max(TOPIC_NAME_MAX * 10, `Der Name eines Themas hat höchstens ${TOPIC_NAME_MAX} Zeichen.`)
   .transform(cleanLine)
   .refine((value) => countChars(value) >= 2, "Der Name eines Themas braucht mindestens 2 Zeichen.")
   .refine((value) => countChars(value) <= TOPIC_NAME_MAX, `Der Name eines Themas hat höchstens ${TOPIC_NAME_MAX} Zeichen.`);
 const descriptionSchema = z
   .string()
+  .max(TOPIC_DESCRIPTION_MAX * 10, `Die Beschreibung hat höchstens ${TOPIC_DESCRIPTION_MAX} Zeichen.`)
   .transform(cleanLine)
   .refine((value) => countChars(value) <= TOPIC_DESCRIPTION_MAX, `Die Beschreibung hat höchstens ${TOPIC_DESCRIPTION_MAX} Zeichen.`);
 const hueSchema = z.number({ error: "Der Farbton ist eine ganze Zahl von 0 bis 359." }).int("Der Farbton ist eine ganze Zahl von 0 bis 359.").min(0, "Der Farbton liegt zwischen 0 und 359.").max(359, "Der Farbton liegt zwischen 0 und 359.");

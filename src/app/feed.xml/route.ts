@@ -4,10 +4,14 @@ import { appOrigin } from "@/server/request";
 
 export const dynamic = "force-dynamic";
 
-/** Zeichen, die in XML eine Bedeutung haben, werden ersetzt; Steuerzeichen entfallen. */
+/**
+ * Zeichen, die in XML eine Bedeutung haben, werden ersetzt. Was XML 1.0 gar nicht erlaubt
+ * (Steuerzeichen, U+FFFE, U+FFFF, einzelne Surrogate), entfällt: ein einziges solches Zeichen
+ * macht den ganzen Feed für strenge Leseprogramme unlesbar.
+ */
 function xml(value: string): string {
   return value
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
+    .replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")

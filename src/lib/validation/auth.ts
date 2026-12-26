@@ -2,7 +2,8 @@ import { z } from "zod";
 
 import "@/lib/zod-config";
 
-import { limits } from "@/config/site";
+import { limits, site } from "@/config/site";
+import { cleanName, hasLetterOrDigit } from "@/lib/text";
 
 /** Namen, die als Benutzername nicht vergeben werden (Routen, Rollen, Verwechslungsgefahr). */
 const RESERVED_USERNAMES = new Set([
@@ -13,7 +14,43 @@ const RESERVED_USERNAMES = new Set([
   "undefined", "me", "ich", "du",
 ]);
 
+/**
+ * Wörter, mit denen sich jemand als die Plattform ausgeben könnte. Die Liste ist bewusst kurz,
+ * damit echte Namen durchgehen; der Name der Plattform kommt aus `site.name`.
+ */
+const OFFICIAL_WORDS = ["moderation", "moderator", "admin", site.name.toLowerCase()];
+
+/** Buchstaben und Ziffern eines Wortes, klein geschrieben: „Mod-eration“ → „moderation“. */
+function lettersOf(word: string): string {
+  return word.replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+/**
+ * Klingt der Anzeigename nach Moderation, Verwaltung, der Plattform selbst oder einem KI-Agenten?
+ * Verglichen wird nach NFKC und in Kleinbuchstaben, Wort für Wort: „Thinkle Moderation“,
+ * „Ｍｏｄｅｒａｔｉｏｎ“, „Admin-Team“ und „KI-Agent“ fallen darunter, „Konrad Minkowski“ und
+ * „Niki Agentur“ nicht.
+ */
+export function soundsOfficial(name: string): boolean {
+  const normalized = name.normalize("NFKC").toLowerCase();
+  if (/(^|[^\p{L}\p{N}])ki[^\p{L}\p{N}]*agent/u.test(normalized)) return true;
+  return normalized.split(/\s+/).some((word) => {
+    const letters = lettersOf(word);
+    return OFFICIAL_WORDS.some((official) => letters.includes(official));
+  });
+}
+
+/** Benutzernamen, die so beginnen, sehen nach einem Konto der Plattform aus („admin_“, „moderation1“). */
+const OFFICIAL_USERNAME_STARTS = [...OFFICIAL_WORDS.map(lettersOf), "kiagent"];
+
+function startsOfficial(username: string): boolean {
+  const letters = username.replace(/_/g, "");
+  return OFFICIAL_USERNAME_STARTS.some((official) => official.length > 0 && letters.startsWith(official));
+}
+
 export const usernamePattern = /^[a-z0-9_]+$/;
+
+const USERNAME_TAKEN = "Dieser Benutzername ist nicht verfügbar.";
 
 export const usernameSchema = z
   .string()
@@ -22,14 +59,30 @@ export const usernameSchema = z
   .min(limits.usernameMin, `Mindestens ${limits.usernameMin} Zeichen.`)
   .max(limits.usernameMax, `Höchstens ${limits.usernameMax} Zeichen.`)
   .regex(usernamePattern, "Nur Kleinbuchstaben, Ziffern und Unterstrich.")
-  .refine((value) => !RESERVED_USERNAMES.has(value), "Dieser Benutzername ist nicht verfügbar.");
+  .refine((value) => /[a-z0-9]/.test(value), "Mindestens ein Buchstabe oder eine Ziffer.")
+  .refine((value) => !RESERVED_USERNAMES.has(value) && !startsOfficial(value), USERNAME_TAKEN);
 
+/** So viel wird höchstens angesehen; alles darüber ist kein Name mehr. */
+const DISPLAY_NAME_RAW_MAX = 200;
+
+/**
+ * Anzeigename: wird zuerst gereinigt (unsichtbare Zeichen, Richtungszeichen, mehrfache
+ * Leerzeichen), dann geprüft. Die Länge wird VOR dem Reinigen begrenzt, damit niemand den
+ * Server mit einem riesigen Feld beschäftigt.
+ */
 export const displayNameSchema = z
   .string()
-  .trim()
-  .min(2, "Mindestens 2 Zeichen.")
-  .max(limits.displayNameChars, `Höchstens ${limits.displayNameChars} Zeichen.`)
-  .refine((value) => !/[\u0000-\u001f\u007f<>]/.test(value), "Bitte ohne Sonderzeichen wie < und >.");
+  .max(DISPLAY_NAME_RAW_MAX, `Höchstens ${limits.displayNameChars} Zeichen.`)
+  .transform(cleanName)
+  .pipe(
+    z
+      .string()
+      .min(2, "Mindestens 2 Zeichen.")
+      .max(limits.displayNameChars, `Höchstens ${limits.displayNameChars} Zeichen.`)
+      .refine((value) => !/[<>]/.test(value), "Bitte ohne Sonderzeichen wie < und >.")
+      .refine((value) => hasLetterOrDigit(value), "Dein Name braucht mindestens einen Buchstaben oder eine Ziffer.")
+      .refine((value) => !soundsOfficial(value), "Dieser Name ist der Plattform vorbehalten. Bitte wähle einen anderen."),
+  );
 
 export const emailSchema = z
   .string()

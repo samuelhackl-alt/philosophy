@@ -2,13 +2,14 @@ import { randomBytes, scryptSync } from "node:crypto";
 
 import { eq } from "drizzle-orm";
 import { ResponseCookies } from "next/dist/compiled/@edge-runtime/cookies";
+import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { loginAction, requestPasswordResetAction, resendVerificationAction, verifyEmailAction } from "@/app/_actions/auth";
 import { db, schema } from "@/db";
 import { initialFormState } from "@/lib/form-state";
 import { newId, newSecret } from "@/lib/ids";
-import { registerSchema, usernameFromName } from "@/lib/validation/auth";
+import { displayNameSchema, registerSchema, soundsOfficial, usernameFromName, usernameSchema } from "@/lib/validation/auth";
 import {
   authenticate,
   changePassword,
@@ -28,6 +29,8 @@ import { consumeAuthToken, createAuthToken, peekAuthToken } from "@/server/auth/
 import { firstLinkIn, lastMailFor, mailCanBeSent, sendMail } from "@/server/mail";
 import { RATE, rateLimit, refundRateLimit, resetAllRateLimits } from "@/server/rate-limit";
 import { appOrigin, mailOrigin, safeNextPath } from "@/server/request";
+
+import { config as proxyConfig, proxy } from "@/proxy";
 
 import { makeUser } from "../helpers/factories";
 
@@ -170,6 +173,58 @@ describe("Registrierung und Anmeldung", () => {
     expect(usernameFromName("Jörg Weiß")).toBe("joerg_weiss");
   });
 
+  it("reinigt den Anzeigenamen: keine unsichtbaren Zeichen, keine umgedrehte Schrift", () => {
+    const parse = (name: string) => {
+      const result = displayNameSchema.safeParse(name);
+      return result.success ? result.data : null;
+    };
+    expect(parse("  Jana   Lindqvist ")).toBe("Jana Lindqvist");
+    // U+202E dreht die Anzeige um: aus „nitsuA adA“ würde „Ada Austin“. Das Zeichen fällt weg.
+    expect(parse("\u202enitsuA adA")).toBe("nitsuA adA");
+    expect(parse("Ada\u200b \u2066Austin\u2069\u200d")).toBe("Ada Austin");
+    expect(parse(`Z${"\u0335".repeat(40)}oe`)).toBe(`Z${"\u0335".repeat(6)}oe`);
+    // Nur Unsichtbares oder nur Satzzeichen ist kein Name.
+    for (const name of ["\u3164\u3164", "\u200b\u200b\u200b", "\u2060\u2060", "\u2800\u2800", "\u00ad\u00ad", "\u2028\u2028", "\u202e\u202c", "A\u3164", "--", "\u{1F642}\u{1F642}", "<b>Jana</b>"]) {
+      expect(parse(name), JSON.stringify(name)).toBeNull();
+    }
+    // Namen in anderen Schriften, auch von rechts nach links, gehen durch.
+    for (const name of ["مريم الخطيب", "דוד לוי", "李 娜", "Zoë Müller-Lüdenscheidt", "Nguyễn Thị Minh", "Ana \u{1F33B}", "R2 D2", "Jean-Luc d’Arc"]) {
+      expect(parse(name), name).toBe(name);
+    }
+    expect(displayNameSchema.safeParse("x".repeat(51)).success).toBe(false);
+    // Die Länge wird geprüft, bevor gereinigt wird.
+    const started = performance.now();
+    expect(displayNameSchema.safeParse(`A${" ".repeat(1_000_000)}B`).success).toBe(false);
+    expect(performance.now() - started).toBeLessThan(300);
+  });
+
+  it("vergibt keine Namen, die nach der Plattform klingen", () => {
+    for (const name of [
+      "Thinkle Moderation", "Moderation", "moderator", "Die Moderatorin", "Admin", "Administrator", "Thinkle", "THINKLE-Team", "KI-Agent", "KI Agent",
+      "Ki‑Agent Rückfrage", "Ｍｏｄｅｒａｔｉｏｎ", "Mod-eration", "Mod\u200beration", "Anna (Admin)", "thinkle.de",
+    ]) {
+      expect(soundsOfficial(name), name).toBe(true);
+      expect(displayNameSchema.safeParse(name).success, name).toBe(false);
+    }
+    // Echte Namen bleiben möglich – die Liste ist bewusst kurz.
+    for (const name of ["Konrad Minkowski", "Niki Agentur", "Vlad Minsk", "Modesta Ration", "Ada Min", "Thea Winkler", "Kira Gentner", "Team Blau", "Jana Lindqvist", "Agentin 7"]) {
+      expect(soundsOfficial(name), name).toBe(false);
+      expect(displayNameSchema.safeParse(name).success, name).toBe(true);
+    }
+  });
+
+  it("vergibt keine Benutzernamen ohne Buchstaben oder mit offiziellem Anfang", () => {
+    for (const name of ["___", "____", "admin", "admin_", "admin2", "ad_min", "moderation1", "moderator_x", "thinkle_", "thinkle_fan", "ki_agent", "kiagent7", "du"]) {
+      expect(usernameSchema.safeParse(name).success, name).toBe(false);
+    }
+    for (const name of ["jana", "j_1", "dustin", "kim", "kira_agentin", "teamgeist", "nadmin", "der_moderator", "7_7", "a__"]) {
+      expect(usernameSchema.safeParse(name).success, name).toBe(true);
+    }
+    expect(isUsernameAvailable("admin_")).toBe(false);
+    expect(suggestUsername("Admin")).toBe("");
+    expect(registerSchema.safeParse({ ...person, consent: "on", displayName: "Thinkle Moderation", username: "admin_" }).success).toBe(false);
+  });
+
   it("legt ein Konto an und meldet an", async () => {
     const created = await registerAccount(person, ORIGIN);
     expect(created.ok).toBe(true);
@@ -266,6 +321,35 @@ describe("Einmal-Links", () => {
 });
 
 describe("Schutzfunktionen", () => {
+  it("beantwortet eine Adresse mit kaputter Prozentkodierung mit 400 statt mit einem Serverfehler", async () => {
+    for (const path of ["/t/%ff", "/koepfe/%E0%A4%A", "/essay/%E0%A4%A", "/themen/%ff", "/api/media/%ff", "/media/%ff/poster", "/t/%", "/%zz"]) {
+      const response = proxy(new NextRequest(`https://thinkle.example${path}`));
+      expect(response.status, path).toBe(400);
+      expect(response.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
+      expect(response.headers.get("Content-Security-Policy")).toContain("default-src 'none'");
+      expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(await response.text()).toContain("Diese Adresse gibt es nicht");
+    }
+    // Gültige Adressen laufen weiter: Seiten mit Nonce, Route Handler ohne.
+    const page = proxy(new NextRequest("https://thinkle.example/koepfe/J%C3%B6rg"));
+    expect(page.status).toBe(200);
+    expect(page.headers.get("Content-Security-Policy")).toMatch(/script-src 'self' 'nonce-[^']+'/);
+    const handler = proxy(new NextRequest("https://thinkle.example/api/media/abc%20def"));
+    expect(handler.status).toBe(200);
+    expect(handler.headers.get("Content-Security-Policy")).toBeNull();
+    expect(handler.headers.get("x-middleware-next")).toBe("1");
+
+    // Der Matcher schickt jede Adresse mit Prozentzeichen hierher – auch Route Handler –, sonst nur Seiten.
+    const sources = proxyConfig.matcher.map((entry) => new RegExp(`^${entry.source}$`));
+    const reaches = (path: string) => sources.some((source) => source.test(path));
+    expect(reaches("/api/media/%ff")).toBe(true);
+    expect(reaches("/media/%ff")).toBe(true);
+    expect(reaches("/t/%ff")).toBe(true);
+    expect(reaches("/api/media/abc123")).toBe(false);
+    expect(reaches("/media/abc123/poster")).toBe(false);
+    expect(reaches("/_next/static/chunks/%5Bid%5D.js")).toBe(false);
+  });
+
   it("begrenzt Versuche pro Zeitfenster", () => {
     const now = 1_000_000;
     expect(rateLimit("t:a", 2, 1000, now).ok).toBe(true);

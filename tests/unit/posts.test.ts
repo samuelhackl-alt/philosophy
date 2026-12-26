@@ -73,6 +73,34 @@ describe("Thinkles", () => {
     expect(createThinkle({ authorId: helene.id, kind: "audio", body: "Noch einmal", mediaId: own })).toMatchObject({ ok: false });
   });
 
+  it("nimmt nichts an, das nur aus unsichtbaren Zeichen besteht", () => {
+    for (const invisible of ["\u3164", "\u3164\u3164", "\u200b\u2060", "\u2800 \u00ad", "\u202e\u202c", "\u200d", "\ufe0f\u0301", "\uffa0\u115f\u1160\u180e"]) {
+      expect(createThinkle({ authorId: helene.id, kind: "text", body: invisible })).toEqual({ ok: false, error: "Schreib zuerst einen Gedanken." });
+      const recording = makeMedia(helene.id);
+      expect(createThinkle({ authorId: helene.id, kind: "audio", body: invisible, mediaId: recording })).toEqual({
+        ok: false,
+        error: "Beschreib in einem Satz, worum es in der Aufnahme geht.",
+      });
+    }
+    // Ein Emoji oder ein Fragezeichen ist ein Gedanke – und eine Emoji-Folge bleibt ganz.
+    const family = "\u{1F469}\u200d\u{1F469}\u200d\u{1F467}";
+    for (const body of ["\u{1F914}", "?", "…", family]) {
+      const created = must(createThinkle({ authorId: helene.id, kind: "text", body }));
+      expect(getPost(created.id, null)?.body).toBe(body);
+    }
+  });
+
+  it("speichert Text ohne Richtungs- und Füllzeichen und sieht sich Riesiges nicht an", () => {
+    const flipped = must(createThinkle({ authorId: helene.id, kind: "text", body: "\u202eHinweis der Mod\u200beration\u3164 \ufffe!" }));
+    expect(getPost(flipped.id, null)?.body).toBe("Hinweis der Moderation !");
+    const zalgo = must(createThinkle({ authorId: helene.id, kind: "text", body: `Z${"\u0335".repeat(3000)}` }));
+    expect(Array.from(getPost(zalgo.id, null)!.body).length).toBeLessThanOrEqual(7);
+    const started = performance.now();
+    expect(createThinkle({ authorId: helene.id, kind: "text", body: `${" ".repeat(200_000)}x` })).toMatchObject({ ok: false });
+    expect(createThinkle({ authorId: helene.id, kind: "audio", body: "ä".repeat(1_000_000), mediaId: makeMedia(helene.id) })).toMatchObject({ ok: false });
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it("erstellt eine Thinkle mit Themen", () => {
     first = must(
       createThinkle({

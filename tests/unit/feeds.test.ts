@@ -1,5 +1,7 @@
 import { eq } from "drizzle-orm";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+
+import { GET as feedRoute } from "@/app/feed.xml/route";
 
 import { db, schema } from "@/db";
 import { newId } from "@/lib/ids";
@@ -8,6 +10,10 @@ import { createThinkle, hidePost } from "@/server/posts/mutations";
 import { listTopicRefs } from "@/server/topics";
 
 import { makeUser } from "../helpers/factories";
+import { findAll, parseXml } from "../helpers/xml";
+
+// Die Route liest die eigene Adresse aus den Kopfzeilen der Anfrage.
+vi.mock("next/headers", () => ({ headers: async () => new Headers({ host: "thinkle.example" }) }));
 
 /** Legt einen veröffentlichten Essay direkt in der Datenbank an (die Essay-Funktionen prüft ihr eigener Test). */
 function makeEssay(authorId: string, slug: string, title: string, publishedAt: number): string {
@@ -72,5 +78,36 @@ describe("Sitemap und Feed", () => {
     expect(feed.map((entry) => entry.post.essay?.slug)).toEqual(["zweiter-essay", "ueber-maschinen"]);
     expect(feed[0]!.post.href).toBe("/essay/zweiter-essay");
     expect(feed[0]!.updatedAt).toBeGreaterThanOrEqual(feed[0]!.post.publishedAt);
+  });
+
+  it("der Feed bleibt gültiges XML, auch wenn Titel und Namen verbotene Zeichen tragen", async () => {
+    // So etwas lässt die Eingabe heute nicht mehr durch – ältere Einträge können es aber enthalten.
+    // (Ein einzelnes Surrogat speichert die Datenbank als U+FFFD; das ist in XML erlaubt.)
+    const author = makeUser("stoerung", { displayName: "St\u0001ör \ufffe& <Name>\uffff" });
+    const id = makeEssay(author.id, "xmlprobe", "XMLPROBE T\u0001i\u000bt\ufffee\uffffl \ud800 \"Ende\" \u{1F642}", Date.now() + 5000);
+    db.update(schema.posts).set({ body: "Auszug\u0000 mit \udfff Rest & mehr\u0008" }).where(eq(schema.posts.id, id)).run();
+    db.update(schema.essays).set({ subtitle: "Unter\u001ftitel \ufffe]]>" }).where(eq(schema.essays.postId, id)).run();
+
+    const response = await feedRoute();
+    expect(response.headers.get("Content-Type")).toContain("application/atom+xml");
+    const feed = parseXml(await response.text());
+    expect(feed.name).toBe("feed");
+
+    const entries = findAll(feed, "entry");
+    expect(entries.map((entry) => findAll(entry, "title")[0]?.text)).toEqual(['XMLPROBE Titel \ufffd "Ende" \u{1F642}', "Zweiter Essay", "Über Maschinen & <Zweifel>"]);
+    const probe = entries[0]!;
+    expect(findAll(probe, "name")[0]?.text).toBe("Stör & <Name>");
+    expect(findAll(probe, "summary")[0]?.text).toBe("Untertitel ]]> – Auszug mit \ufffd Rest & mehr");
+    expect(findAll(probe, "link")[0]?.attributes.href).toBe("https://thinkle.example/essay/xmlprobe");
+  });
+
+  it("der XML-Prüfer der Tests erkennt, was Feed-Leser ablehnen", () => {
+    expect(() => parseXml("<a>T\ufffee</a>")).toThrow(/U\+FFFE/);
+    expect(() => parseXml("<a>\u0001</a>")).toThrow(/U\+0001/);
+    expect(() => parseXml("<a>\ud800</a>")).toThrow(/U\+D800/);
+    expect(() => parseXml("<a>Tom & Jerry</a>")).toThrow();
+    expect(() => parseXml("<a><b></a></b>")).toThrow();
+    expect(() => parseXml('<a href="x<y"/>')).toThrow();
+    expect(parseXml('<?xml version="1.0" encoding="utf-8"?>\n<a x="1 &amp; 2"><b/>T&#xE4;&lt;</a>')).toMatchObject({ name: "a", attributes: { x: "1 & 2" }, text: "Tä<" });
   });
 });

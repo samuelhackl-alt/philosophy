@@ -1,11 +1,59 @@
 import { type NextRequest, NextResponse } from "next/server";
 
+import { site } from "@/config/site";
+
+/** Lässt sich der Pfad lesen? „/t/%ff“ und „/koepfe/%E0%A4%A“ sind keine gültige Kodierung. */
+function isReadablePath(pathname: string): boolean {
+  try {
+    decodeURIComponent(pathname);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Antwort auf eine Adresse mit kaputter Prozentkodierung: ein gewöhnliches „400“ mit einer
+ * kurzen Seite. Ohne diese Antwort scheitert Next.js später beim Lesen der Adresse und meldet
+ * im Betrieb einen nackten Serverfehler (500), der im Protokoll wie ein Ausfall aussieht.
+ * Die Seite lädt nichts nach – deshalb genügt die strengste Content-Security-Policy.
+ */
+function badAddress(): NextResponse {
+  const page = [
+    "<!doctype html>",
+    `<html lang="${site.language}">`,
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<meta name="robots" content="noindex">',
+    `<title>Ungültige Adresse – ${site.name}</title>`,
+    "<h1>Diese Adresse gibt es nicht</h1>",
+    "<p>Die Adresse enthält Zeichen, die sich nicht lesen lassen. Prüf den Link noch einmal.</p>",
+    '<p><a href="/">Zum Denkraum</a></p>',
+    "</html>",
+  ].join("\n");
+  return new NextResponse(page, {
+    status: 400,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Content-Security-Policy": "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
 /**
  * Läuft vor jeder Seitenanfrage und setzt die Content-Security-Policy mit einem Zufallswert
  * (Nonce) pro Anfrage. Sie erlaubt nur eigene Skripte, Schriften, Bilder und Aufnahmen – es gibt
  * keine Anfragen an fremde Server. Alle übrigen Sicherheits-Header stehen in next.config.ts.
  */
 export function proxy(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  if (!isReadablePath(pathname)) return badAddress();
+  // Route Handler kommen nur wegen dieser Prüfung hier vorbei (zweiter Eintrag im `matcher`):
+  // sie liefern keine Dokumente und brauchen keine Nonce.
+  if (pathname.startsWith("/api/") || pathname.startsWith("/media/")) return NextResponse.next();
+
   const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(18))).toString("base64");
   const isDev = process.env.NODE_ENV === "development";
 
@@ -53,5 +101,9 @@ export const config = {
         { type: "header", key: "purpose", value: "prefetch" },
       ],
     },
+    // Alles Übrige (Route Handler, vorab geladene Seitenteile) nur dann, wenn der Pfad ein
+    // Prozentzeichen enthält – damit auch dort eine kaputte Kodierung ein „400“ ergibt. Unsere
+    // Kennungen haben keines: gewöhnliche Anfragen (auch große Uploads) laufen weiter am Proxy vorbei.
+    { source: "/((?!_next/).*%.*)" },
   ],
 };

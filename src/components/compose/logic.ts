@@ -1,6 +1,6 @@
 import { remainingChars } from "@/components/post/post-menu-rules";
 import { limits } from "@/config/site";
-import { cleanLine, cleanText, countChars, excerpt } from "@/lib/text";
+import { cleanLine, cleanText, countChars, excerpt, hasVisibleText } from "@/lib/text";
 import type { PostView } from "@/server/posts/types";
 
 /**
@@ -217,16 +217,21 @@ export function initialTopicChoice(suggestion: TopicSuggestion, presetId: string
 
 export type TextCount = { used: number; left: number; show: boolean; over: boolean; empty: boolean };
 
-/** Zählt wie der Server: erst säubern, dann sichtbare Zeichen. Der Zähler erscheint erst nahe der Grenze. */
+/**
+ * Zählt wie der Server: erst säubern, dann sichtbare Zeichen. Der Zähler erscheint erst nahe der
+ * Grenze. `empty` gilt wie auf dem Server auch für Text, der nur aus unsichtbaren Zeichen besteht.
+ */
 export function countThought(raw: string, limit: number = limits.thinkleChars): TextCount {
-  const used = countChars(cleanText(raw));
-  return { used, ...remainingChars(used, limit), empty: used === 0 };
+  const clean = cleanText(raw);
+  const used = countChars(clean);
+  return { used, ...remainingChars(used, limit), empty: !hasVisibleText(clean) };
 }
 
 /** Dasselbe für die Beschreibung einer Aufnahme (eine Zeile). */
 export function countCaption(raw: string, limit: number = limits.captionChars): TextCount {
-  const used = countChars(cleanLine(raw));
-  return { used, ...remainingChars(used, limit), empty: used === 0 };
+  const clean = cleanLine(raw);
+  const used = countChars(clean);
+  return { used, ...remainingChars(used, limit), empty: !hasVisibleText(clean) };
 }
 
 /** Stand einer Aufnahme, wie ihn die Rekorder melden (`RecorderStatus`). */

@@ -3,7 +3,7 @@
 import { type FormState, formText } from "@/lib/form-state";
 import { aiEnabled, requestModerationReview } from "@/server/ai";
 import { getViewer } from "@/server/auth/viewer";
-import { createReport, type CreateReportInput } from "@/server/moderation";
+import { createReport, type CreateReportInput, REPORT_DETAILS_RAW_MAX } from "@/server/moderation";
 
 export type ReportField = "reason" | "details";
 
@@ -13,7 +13,8 @@ export type ReportField = "reason" | "details";
  * „sonstiges“). Eine Meldung blendet nichts aus: darüber entscheidet ein Mensch.
  */
 export async function reportAction(_previous: FormState<ReportField>, formData: FormData): Promise<FormState<ReportField>> {
-  const values = { reason: formText(formData, "reason"), details: formText(formData, "details") };
+  // Abschneiden, bevor irgendetwas mit dem Text geschieht: ein Feld kann sonst bis zu 2 MB groß sein.
+  const values = { reason: formText(formData, "reason"), details: formText(formData, "details").slice(0, REPORT_DETAILS_RAW_MAX) };
   const viewer = await getViewer();
   if (!viewer) return { ok: false, message: "Melde dich an, um etwas zu melden.", values };
 

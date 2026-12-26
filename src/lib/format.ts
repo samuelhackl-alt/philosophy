@@ -62,8 +62,12 @@ function dayKey(timestamp: number): string {
   return dayKeyFormat.format(timestamp);
 }
 
-/** Wie viele Kalendertage (in der Zeitzone der Plattform) liegen zwischen zwei Zeitpunkten? */
-function calendarDaysBetween(earlier: number, later: number): number {
+/**
+ * Wie viele Kalendertage (in der Zeitzone der Plattform) liegen zwischen zwei Zeitpunkten?
+ * 0 = derselbe Tag, 1 = gestern. Gerechnet wird mit dem Datum, nicht mit 24 Stunden: am Tag der
+ * Zeitumstellung hat ein Tag 23 oder 25 Stunden.
+ */
+export function calendarDaysBetween(earlier: number, later: number): number {
   const from = Date.parse(`${dayKey(earlier)}T00:00:00Z`);
   const to = Date.parse(`${dayKey(later)}T00:00:00Z`);
   return Math.round((to - from) / (24 * 60 * 60 * 1000));
@@ -75,13 +79,11 @@ export function relativeTime(timestamp: number, now: number = Date.now()): strin
   if (seconds < 60) return "gerade eben";
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return `vor ${minutes}${NBSP}Min.`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24 && dayKey(timestamp) === dayKey(now)) return `vor ${hours}${NBSP}Std.`;
-  if (dayKey(timestamp) === dayKey(now - 24 * 60 * 60 * 1000)) return "gestern";
-  if (hours < 24) return `vor ${hours}${NBSP}Std.`;
-  // Nach Kalendertagen zählen, nicht nach Stunden: „gestern“ ist vergeben, also geht es hier bei
-  // zwei Tagen los – und „vor 1 Tagen“ kann nicht entstehen.
-  const days = Math.max(2, calendarDaysBetween(timestamp, now));
+  // Ab hier entscheidet der Kalendertag: „gestern“ ist der Tag davor, auch wenn es erst eine
+  // Stunde her ist, und heute bleibt heute, auch kurz vor Mitternacht.
+  const days = calendarDaysBetween(timestamp, now);
+  if (days <= 0) return `vor ${Math.min(23, Math.round(minutes / 60))}${NBSP}Std.`;
+  if (days === 1) return "gestern";
   if (days < 7) return `vor ${days}${NBSP}Tagen`;
   if (dayKey(timestamp).slice(0, 4) === dayKey(now).slice(0, 4)) return shortDateFormat.format(timestamp);
   return dateFormat.format(timestamp);

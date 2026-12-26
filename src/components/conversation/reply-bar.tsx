@@ -13,7 +13,7 @@ import { Icon } from "@/components/ui/icon";
 import { limits } from "@/config/site";
 import { initialThinkleFormState } from "@/lib/action-result";
 import { initialFormState } from "@/lib/form-state";
-import { countChars } from "@/lib/text";
+import { cleanText, countChars, hasVisibleText } from "@/lib/text";
 
 type ReplyBarProps = {
   /** Beitrag, auf den geantwortet wird */
@@ -67,9 +67,11 @@ export function ReplyBar({ postId, toName, viewer, toEssay = false }: ReplyBarPr
   const counterId = useId();
   const messageId = useId();
 
-  const used = countChars(text.trim());
+  // Zählen wie der Server: erst säubern. Nur unsichtbare Zeichen gelten als leer.
+  const clean = cleanText(text);
+  const used = countChars(clean);
   const remaining = remainingChars(used, limits.thinkleChars);
-  const empty = used === 0;
+  const empty = !hasVisibleText(clean);
 
   // Das Feld wächst mit dem Text (bis zur Höchsthöhe aus dem Stylesheet, dann rollt es).
   useEffect(() => {

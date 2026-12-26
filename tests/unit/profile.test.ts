@@ -43,4 +43,32 @@ describe("Profil: Eingaben", () => {
     const fields = new Set(tooLong.error.issues.map((issue) => issue.path[0]));
     expect(fields).toEqual(new Set(["tagline", "bio", "website"]));
   });
+
+  it("prüft den Anzeigenamen in den Einstellungen wie bei der Registrierung", () => {
+    const withName = (displayName: string) => profileSchema.safeParse({ displayName, tagline: "", bio: "", website: "" });
+    const flipped = withName("\u202eAda\u200b  Austin\u202c");
+    expect(flipped.success && flipped.data.displayName).toBe("Ada Austin");
+    for (const name of ["\u3164\u3164", "Thinkle Moderation", "Anna \u202egnureif\u202c Mod\u200beration", "KI-Agent", "??"]) {
+      const result = withName(name);
+      expect(result.success, name).toBe(false);
+      if (!result.success) expect(new Set(result.error.issues.map((issue) => issue.path[0]))).toEqual(new Set(["displayName"]));
+    }
+  });
+
+  it("begrenzt die Länge, bevor gereinigt und gezählt wird", () => {
+    const started = performance.now();
+    const huge = profileSchema.safeParse({
+      displayName: `A${" ".repeat(500_000)}B`,
+      tagline: `${" ".repeat(500_000)}x`,
+      bio: `${" \n".repeat(250_000)}x`,
+      website: "",
+    });
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(huge.success).toBe(false);
+    if (huge.success) return;
+    expect(new Set(huge.error.issues.map((issue) => issue.path[0]))).toEqual(new Set(["displayName", "tagline", "bio"]));
+    // Viel Leerraum in vernünftiger Länge wird weiter aufgeräumt, nicht abgelehnt.
+    const padded = profileSchema.safeParse({ displayName: "Helene   Brandt", tagline: `Philosophin${" ".repeat(300)}`, bio: `Erste Zeile.${"\n".repeat(400)}Zweite.`, website: "" });
+    expect(padded.success && padded.data).toMatchObject({ displayName: "Helene Brandt", tagline: "Philosophin", bio: "Erste Zeile.\n\nZweite." });
+  });
 });

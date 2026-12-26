@@ -53,7 +53,7 @@ export function bubbleLabel(post: PostView): string {
   const kind = post.kind;
   let what = KIND_WORD[kind];
   if ((kind === "audio" || kind === "video") && post.media && post.media.durationMs > 0) what += `, ${spokenDuration(post.media.durationMs)}`;
-  if (kind === "essay" && post.essay) what += `, ${post.essay.readingMinutes} Minuten Lesezeit`;
+  if (kind === "essay" && post.essay) what += `, ${plural(post.essay.readingMinutes, "Minute", "Minuten")} Lesezeit`;
   const text = excerpt(bubbleText(post), 160);
   const closed = /[.!?…“"]$/.test(text) ? text : `${text}.`;
   const counts = [`${formatNumber(post.resonanceCount)} Resonanz`];

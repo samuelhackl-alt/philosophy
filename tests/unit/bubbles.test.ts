@@ -362,7 +362,10 @@ describe("Vom Beitrag zur Blase", () => {
     const audio = post({ kind: "audio", body: "Über das Zögern", media: { id: "m1", kind: "audio", durationMs: 102_000, width: null, height: null, peaks: [0.2, 0.8], hasPoster: false, status: "ready" }, replyCount: 1, resonanceCount: 96 });
     expect(bubbleLabel(audio)).toBe("Helene Brandt, Audio, 1 Minute 42 Sekunden: Über das Zögern. 96 Resonanz, 1\u00a0Antwort.");
     const essay = post({ kind: "essay", body: "Auszug", essay: { slug: "die-maschine", title: "Die Maschine, die nicht zweifelt", subtitle: "", readingMinutes: 9 }, replyCount: 0, href: "/essay/die-maschine" });
-    expect(bubbleLabel(essay)).toBe("Helene Brandt, Essay, 9 Minuten Lesezeit: Die Maschine, die nicht zweifelt. 248 Resonanz.");
+    expect(bubbleLabel(essay)).toBe("Helene Brandt, Essay, 9\u00a0Minuten Lesezeit: Die Maschine, die nicht zweifelt. 248 Resonanz.");
+    // Ein Essay mit der Mindestlänge: Einzahl, nicht „1 Minuten“.
+    const short = post({ kind: "essay", body: "Auszug", essay: { slug: "kurz", title: "Kurz gedacht", subtitle: "", readingMinutes: 1 }, replyCount: 0, href: "/essay/kurz" });
+    expect(bubbleLabel(short)).toBe("Helene Brandt, Essay, 1\u00a0Minute Lesezeit: Kurz gedacht. 248 Resonanz.");
   });
 
   it("gibt dem Feld, was es braucht: Farbton, Wellenform, Standbild", () => {

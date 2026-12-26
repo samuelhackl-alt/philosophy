@@ -100,7 +100,7 @@ test("Meldung mit KI-Empfehlung: Veto bestätigen, Beitrag ist weg, wieder einbl
 
   // die Moderation sieht die Meldung mit der Empfehlung
   await context.clearCookies();
-  await signInAs(context, uniqueName("moderation"), { admin: true });
+  await signInAs(context, uniqueName("leitung"), { admin: true });
   await page.goto("/admin");
   await expect(page.getByRole("heading", { level: 1, name: "Moderation" })).toBeVisible();
   await expect(page.locator(".pagehead")).toContainText(/offene Meldung/);
@@ -161,7 +161,7 @@ test("eine Meldung verwerfen und eine KI-Prüfung von Hand anfordern", async ({ 
   await reportPost(page, postId, "Spam oder Werbung");
 
   await context.clearCookies();
-  await signInAs(context, uniqueName("moderation"), { admin: true });
+  await signInAs(context, uniqueName("leitung"), { admin: true });
   await page.goto("/admin");
   const entry = page.locator(".modreport").filter({ hasText: mark });
   const recommendation = entry.getByRole("region", { name: "Empfehlung der KI-Moderation" });
@@ -183,7 +183,7 @@ test("eine Meldung verwerfen und eine KI-Prüfung von Hand anfordern", async ({ 
 test("ein Konto sperren und entsperren", async ({ page, context, browser }) => {
   const problems = watchForProblems(page);
   const member = uniqueName("stoerer");
-  const admin = uniqueName("moderation");
+  const admin = uniqueName("leitung");
 
   // das Mitglied ist in einem eigenen Browser angemeldet
   const memberContext = await browser.newContext();
@@ -236,7 +236,7 @@ test("ein Thema anlegen, umbenennen und entfernen", async ({ page, context }) =>
   const problems = watchForProblems(page);
   const name = `Probe ${uniqueName("t").slice(2)}`;
   const renamed = `${name} neu`;
-  await signInAs(context, uniqueName("moderation"), { admin: true });
+  await signInAs(context, uniqueName("leitung"), { admin: true });
   await page.goto("/admin?bereich=themen");
 
   await page.getByRole("button", { name: "Thema anlegen" }).click();
@@ -279,7 +279,7 @@ test("ein Thema anlegen, umbenennen und entfernen", async ({ page, context }) =>
 test("Betrieb: Beispielinhalte entfernen und wieder einspielen", async ({ page, context }) => {
   test.setTimeout(180_000);
   const problems = watchForProblems(page);
-  await signInAs(context, uniqueName("moderation"), { admin: true });
+  await signInAs(context, uniqueName("leitung"), { admin: true });
   await page.goto("/admin?bereich=betrieb");
 
   await expect(page.getByRole("heading", { level: 2, name: "KI" })).toBeVisible();

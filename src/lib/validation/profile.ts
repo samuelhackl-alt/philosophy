@@ -26,12 +26,15 @@ export function normalizeWebsite(input: string): string | null {
 
 export const profileSchema = z.object({
   displayName: displayNameSchema,
+  // Die Länge wird vor dem Reinigen begrenzt (grob, in Code-Einheiten), danach genau gezählt.
   tagline: z
     .string()
+    .max(limits.taglineChars * 10, `Höchstens ${limits.taglineChars} Zeichen.`)
     .transform(cleanLine)
     .refine((value) => countChars(value) <= limits.taglineChars, `Höchstens ${limits.taglineChars} Zeichen.`),
   bio: z
     .string()
+    .max(limits.bioChars * 10, `Höchstens ${limits.bioChars} Zeichen.`)
     .transform(cleanText)
     .refine((value) => countChars(value) <= limits.bioChars, `Höchstens ${limits.bioChars} Zeichen.`),
   website: z

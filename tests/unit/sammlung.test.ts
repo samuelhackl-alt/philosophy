@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { describeNotification, groupByDay, notificationsHref, parseNotificationsPage, postQuote, type NotificationPost, type NotificationSource } from "@/components/notifications/logic";
+import { dayLabel, describeNotification, groupByDay, notificationsHref, parseNotificationsPage, postQuote, type NotificationPost, type NotificationSource } from "@/components/notifications/logic";
 import {
   buildOptions,
   chooseKind,
@@ -172,6 +172,18 @@ describe("Mitteilungen", () => {
     expect(groups.map((group) => group.label)).toEqual(["Heute", "Gestern", "16. Dezember 2026"]);
     expect(groups[0]?.entries).toHaveLength(2);
     expect(groupByDay([], now)).toEqual([]);
+  });
+
+  it("nennt den Kalendertag davor „Gestern“ – auch an den Tagen der Zeitumstellung", () => {
+    // Herbst: Sonntag, der 25. Oktober 2026, hat 25 Stunden. „Jetzt minus 24 Stunden“ wäre noch Sonntag.
+    const sundayNight = Date.parse("2026-10-25T23:30:00+01:00");
+    expect(dayLabel(Date.parse("2026-10-24T22:00:00+02:00"), sundayNight)).toBe("Gestern");
+    expect(dayLabel(Date.parse("2026-10-25T00:10:00+02:00"), sundayNight)).toBe("Heute");
+    expect(dayLabel(Date.parse("2026-10-23T22:00:00+02:00"), sundayNight)).toBe("23. Oktober 2026");
+    // Frühjahr: Sonntag, der 29. März 2026, hat 23 Stunden.
+    const mondayEarly = Date.parse("2026-03-30T00:20:00+02:00");
+    expect(dayLabel(Date.parse("2026-03-29T00:30:00+01:00"), mondayEarly)).toBe("Gestern");
+    expect(dayLabel(Date.parse("2026-03-28T23:50:00+01:00"), mondayEarly)).toBe("28. März 2026");
   });
 
   it("liest die Seite von „Mehr laden“", () => {

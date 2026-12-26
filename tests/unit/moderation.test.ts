@@ -17,6 +17,7 @@ import {
   listReports,
   listTopicsForAdmin,
   reinstateAccount,
+  REPORT_DETAILS_RAW_MAX,
   resolveReport,
   suspendAccount,
   unhidePostAsAdmin,
@@ -130,9 +131,39 @@ describe("Melden", () => {
     const posts = Array.from({ length: RATE.reportPerUser.limit + 1 }, (_, index) => thinkle(helene.id, `Gedanke Nummer ${index}.`));
     for (const post of posts.slice(0, RATE.reportPerUser.limit)) must(report(tariq.id, post));
     expect(error(report(tariq.id, posts[RATE.reportPerUser.limit]!))).toContain("Versuch es");
-    // Abgelehnte Versuche (doppelt, eigenes) verbrauchen nichts: Emil kann weiter melden.
-    for (let index = 0; index < 20; index++) report(emil.id, emil.id, "user");
-    must(report(emil.id, posts[0]!));
+  });
+
+  it("zählt auch abgelehnte Versuche – die Grenze greift vor aller Arbeit", () => {
+    const post = thinkle(helene.id, "Ein Gedanke, um den es geht.");
+    // Zehn Versuche, die alle scheitern (Ziel gibt es nicht, eigenes Konto, ungültiger Grund) …
+    for (let index = 0; index < RATE.reportPerUser.limit; index++) {
+      const attempt =
+        index % 3 === 0
+          ? report(emil.id, "gibtesnicht234")
+          : index % 3 === 1
+            ? report(emil.id, emil.id, "user")
+            : createReport({ reporterId: emil.id, targetType: "post", targetId: post, reason: "unsinn" as never });
+      expect(error(attempt)).not.toContain("Versuch es");
+    }
+    // … verbrauchen die Grenze: der elfte wird nicht mehr geprüft, auch wenn er in Ordnung wäre.
+    expect(error(report(emil.id, post))).toContain("Versuch es");
+    expect(db.select().from(schema.reports).all()).toHaveLength(0);
+    // Andere Mitglieder sind davon nicht betroffen; wer nicht angemeldet ist, verbraucht nichts.
+    for (let index = 0; index < 20; index++) expect(error(report("unbekannt12345", post))).toContain("Melde dich an");
+    must(report(tariq.id, post));
+  });
+
+  it("sieht sich eine riesige Erläuterung gar nicht erst an", () => {
+    const post = thinkle(helene.id, "Ein Gedanke mit langer Meldung.");
+    const started = performance.now();
+    // 200 000 Leerzeichen und ein Buchstabe: früher stand der Server dafür viele Sekunden still.
+    expect(error(createReport({ reporterId: tariq.id, targetType: "post", targetId: post, reason: "spam", details: `${" ".repeat(200_000)}x` }))).toContain(String(limits.reportDetailsChars));
+    expect(error(createReport({ reporterId: tariq.id, targetType: "post", targetId: post, reason: "spam", details: "ä".repeat(1_900_000) }))).toContain(String(limits.reportDetailsChars));
+    // Gerade noch angesehen: viel Leerraum, wenig Text – das ist nach dem Aufräumen kurz genug.
+    const padded = must(createReport({ reporterId: tariq.id, targetType: "post", targetId: post, reason: "spam", details: `Kurz.${" \n".repeat(1500)}Ende.` }));
+    expect(statusOf(padded.id).details).toBe("Kurz.\n\nEnde.");
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(REPORT_DETAILS_RAW_MAX).toBeLessThanOrEqual(limits.reportDetailsChars * 4);
   });
 });
 

@@ -1,5 +1,5 @@
 import { site } from "@/config/site";
-import { formatDate, formatDateTime, isoDate, relativeTime } from "@/lib/format";
+import { calendarDaysBetween, formatDate, formatDateTime, isoDate, relativeTime } from "@/lib/format";
 import { excerpt } from "@/lib/text";
 
 /**
@@ -131,9 +131,10 @@ const dayKeyFormat = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: 
 
 /** Überschrift eines Tages: „Heute“, „Gestern“, sonst das Datum. */
 export function dayLabel(timestamp: number, now: number = Date.now()): string {
-  const key = dayKeyFormat.format(timestamp);
-  if (key === dayKeyFormat.format(now)) return "Heute";
-  if (key === dayKeyFormat.format(now - 24 * 60 * 60 * 1000)) return "Gestern";
+  // Nach Kalendertagen, nicht nach 24 Stunden: sonst stimmt „Gestern“ am Tag der Zeitumstellung nicht.
+  const days = calendarDaysBetween(timestamp, now);
+  if (days === 0) return "Heute";
+  if (days === 1) return "Gestern";
   return formatDate(timestamp);
 }
 

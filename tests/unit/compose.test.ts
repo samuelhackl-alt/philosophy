@@ -181,6 +181,22 @@ describe("Zählen und Teilen", () => {
     expect(countCaption("Eine\nZeile")).toMatchObject({ used: 10 });
   });
 
+  it("hält nur Unsichtbares für leer – wie der Server", () => {
+    for (const invisible of ["\u3164", "\u3164\u3164 \u200b", "\u200d", "\u2060\u2800", "\u202e\u202c", "\ufe0f", "\u00ad\u00ad"]) {
+      expect(countThought(invisible).empty).toBe(true);
+      expect(countCaption(invisible).empty).toBe(true);
+      expect(checkShare({ mode: "text", text: invisible, caption: "", recording: "idle" })).toMatchObject({ ok: false, wait: false, focus: "text" });
+      expect(checkShare({ mode: "audio", text: "", caption: invisible, recording: "ready" })).toMatchObject({ ok: false, wait: false, focus: "caption" });
+    }
+    // Ein Emoji oder ein Fragezeichen ist ein Gedanke.
+    expect(countThought("\u{1F914}")).toMatchObject({ used: 1, empty: false });
+    expect(countThought("?")).toMatchObject({ used: 1, empty: false });
+    expect(checkShare({ mode: "text", text: "\u{1F469}\u200d\u{1F469}\u200d\u{1F467}", caption: "", recording: "idle" })).toEqual({ ok: true });
+    // Unsichtbares zählt nicht mit: der Zähler stimmt mit dem des Servers überein.
+    expect(countThought("a\u200b\u202eb\u3164")).toMatchObject({ used: 2 });
+    expect(countThought(`Z${"\u0335".repeat(3000)}`)).toMatchObject({ used: 1 });
+  });
+
   it("zeigt den Zähler erst nahe der Grenze", () => {
     expect(countThought("a".repeat(limits.thinkleChars - 200)).show).toBe(false);
     expect(countThought("a".repeat(limits.thinkleChars - 20))).toMatchObject({ show: true, over: false, left: 20 });

@@ -20,6 +20,9 @@ const { reports, posts, users, userAvatars, moderationReviews } = schema;
 
 /* ─────────────────────────────── Melden ─────────────────────────────── */
 
+/** Mehr wird von einer Erläuterung nicht angesehen: die Grenze gilt VOR dem Reinigen und Zählen. */
+export const REPORT_DETAILS_RAW_MAX = limits.reportDetailsChars * 4;
+
 const reportSchema = z.object({
   reporterId: z.string().min(1),
   targetType: z.enum(["post", "user"], { error: "Gemeldet werden können Beiträge und Konten." }),
@@ -27,6 +30,7 @@ const reportSchema = z.object({
   reason: z.enum(REPORT_REASONS, { error: "Wähle einen Grund für die Meldung." }),
   details: z
     .string()
+    .max(REPORT_DETAILS_RAW_MAX, `Die Erläuterung hat höchstens ${limits.reportDetailsChars} Zeichen.`)
     .default("")
     .transform(cleanText)
     .refine((value) => countChars(value) <= limits.reportDetailsChars, `Die Erläuterung hat höchstens ${limits.reportDetailsChars} Zeichen.`),
@@ -42,17 +46,23 @@ export type CreateReportInput = {
 
 /**
  * Nimmt eine Meldung entgegen. Regeln: nur aktive Mitglieder, nichts Eigenes, nur öffentlich
- * Sichtbares, je Mitglied und Ziel höchstens eine offene Meldung, begrenzte Zahl pro Stunde.
- * Eine Meldung blendet nichts aus – darüber entscheidet die Moderation.
+ * Sichtbares, je Mitglied und Ziel höchstens eine offene Meldung, begrenzte Zahl von Versuchen
+ * pro Stunde. Eine Meldung blendet nichts aus – darüber entscheidet die Moderation.
  */
 export function createReport(input: CreateReportInput): Result<{ id: string }> {
+  const sender = typeof input?.reporterId === "string" ? input.reporterId.slice(0, 64) : "";
+  const reporter = sender ? db.select({ status: users.status }).from(users).where(eq(users.id, sender)).get() : undefined;
+  if (!reporter || reporter.status !== "active") return fail("Melde dich an, um etwas zu melden.");
+
+  // Gezählt wird jeder Versuch, noch vor aller Arbeit: auch einer, der danach abgelehnt wird.
+  // Sonst ließe sich die Prüfung beliebig oft anstoßen, ohne dass die Grenze je greift.
+  const limited = rateLimit(`report:${sender}`, RATE.reportPerUser.limit, RATE.reportPerUser.windowMs);
+  if (!limited.ok) return fail(`Du hast in kurzer Zeit viel gemeldet. Versuch es ${retryText(limited.retryAfterSeconds)} noch einmal.`);
+
   const parsed = reportSchema.safeParse(input);
   if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Die Meldung ist unvollständig.");
   const { reporterId, targetType, targetId, reason, details } = parsed.data;
   if (reason === "sonstiges" && details === "") return fail("Beschreib bitte kurz, worum es geht.");
-
-  const reporter = db.select({ status: users.status }).from(users).where(eq(users.id, reporterId)).get();
-  if (!reporter || reporter.status !== "active") return fail("Melde dich an, um etwas zu melden.");
 
   if (targetType === "post") {
     const post = db
@@ -73,9 +83,6 @@ export function createReport(input: CreateReportInput): Result<{ id: string }> {
   if (db.select({ id: reports.id }).from(reports).where(sameOpen).get()) {
     return fail("Das hast du bereits gemeldet. Die Moderation sieht es sich an.");
   }
-
-  const limited = rateLimit(`report:${reporterId}`, RATE.reportPerUser.limit, RATE.reportPerUser.windowMs);
-  if (!limited.ok) return fail(`Du hast in kurzer Zeit viel gemeldet. Versuch es ${retryText(limited.retryAfterSeconds)} noch einmal.`);
 
   const id = newId();
   db.insert(reports).values({ id, reporterId, targetType, targetId, reason, details, status: "open", createdAt: Date.now() }).run();

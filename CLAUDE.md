@@ -180,7 +180,10 @@ auf den Mailserver; `mailCanBeSent()` entscheidet, was die Oberfläche über E-M
 unter /admin; Arbeiten beim Start des Servers: `register()` in `src/instrumentation.ts`). Richtlinien als Daten:
 `@/lib/guidelines`. Essay-Dokument und Renderer: `@/lib/essay`.
 
-**Kleine Hilfen (`src/lib/*`).** `format.ts` (Zahlen, Daten, „vor 12 Min.“), `share.ts`
+**Kleine Hilfen (`src/lib/*`).** `text.ts` (`cleanText` / `cleanLine` / `cleanName` reinigen jede
+Eingabe von Mitgliedern: keine Steuer-, Richtungs- und Füllzeichen; `hasVisibleText` statt „Länge 0“;
+in zod-Schemas steht `.max()` vor `.transform()`; Anzeigenamen nur über `displayNameSchema`),
+`format.ts` (Zahlen, Daten, „vor 12 Min.“; Tage zählt `calendarDaysBetween`), `share.ts`
 (`openGraphBase`: eine Seite mit eigenem `openGraph` nimmt es mit, sonst fehlt das Vorschaubild),
 `fetch.ts` (`discardBody(response)`: jede Antwort verwerfen, deren Inhalt nicht gelesen wird –
 sonst bleibt die Verbindung im Browser offen). `zod-config.ts`: jedes Modul unter `src/lib`, das zod-Schemas

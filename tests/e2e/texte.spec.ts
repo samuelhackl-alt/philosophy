@@ -93,3 +93,16 @@ test("den Hinweis auf die Vorlage sieht nur die Moderation", async ({ page, cont
     await expect(note).toBeVisible();
   }
 });
+
+test("eine Adresse mit kaputter Prozentkodierung ergibt eine gewöhnliche Fehlerantwort, keinen Serverfehler", async ({ request }) => {
+  for (const path of ["/t/%ff", "/koepfe/%E0%A4%A", "/essay/%E0%A4%A", "/themen/%ff", "/api/media/%ff", "/media/%ff"]) {
+    const response = await request.get(path);
+    expect(response.status(), path).toBe(400);
+    expect(response.headers()["content-type"], path).toContain("text/html");
+    expect(response.headers()["x-content-type-options"], path).toBe("nosniff");
+    expect(response.headers()["x-frame-options"], path).toBe("DENY");
+    expect(await response.text(), path).toContain("Diese Adresse gibt es nicht");
+  }
+  // Eine lesbare, aber unbekannte Adresse bekommt weiter die gewöhnliche 404-Seite.
+  expect((await request.get("/koepfe/J%C3%B6rg")).status()).toBe(404);
+});

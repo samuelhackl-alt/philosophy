@@ -170,6 +170,29 @@ test.describe("Thinkle erstellen", () => {
     expectNoProblems(problems);
   });
 
+  test("Unsichtbare Zeichen sind kein Gedanke – ein Emoji schon", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("leer"));
+    await page.goto("/neu");
+    const field = page.getByRole("textbox", { name: "Dein Gedanke" });
+    const share = page.getByRole("button", { name: "Teilen" });
+
+    // Hangul-Füllzeichen, breitenloses Leerzeichen, Richtungszeichen: nichts davon ist zu sehen.
+    await field.fill("\u3164\u3164 \u200b\u202e");
+    await expect(share).toHaveAttribute("aria-disabled", "true");
+    // Der Knopf ist matt; wer mit Strg + Eingabe trotzdem teilt, erfährt, was fehlt.
+    await field.press("Control+Enter");
+    await expect(page.getByText("Schreib zuerst einen Gedanken – eine leere Thinkle lässt sich nicht teilen.")).toBeVisible();
+    await expect(page).toHaveURL(/\/neu$/);
+
+    await field.fill("\u{1F914}");
+    await expect(share).not.toHaveAttribute("aria-disabled", "true");
+    await share.click();
+    await page.waitForURL(/\/t\/[A-Za-z0-9_-]+$/);
+    await expect(page.locator("main")).toContainText("\u{1F914}");
+    expectNoProblems(problems);
+  });
+
   test("Gäste: „+“ führt zur Anmeldung und danach zurück zum Composer", async ({ page }) => {
     const problems = watchForProblems(page);
     await page.goto("/");
