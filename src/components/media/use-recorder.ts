@@ -4,7 +4,7 @@ import { type RefObject, useCallback, useEffect, useImperativeHandle, useRef, us
 
 import { toMediaView } from "@/lib/media/api";
 import { readDurationSeconds } from "@/lib/media/duration";
-import { exceedsMaxDuration, holdsRecording, maxBytes, maxBytesText, type MediaKind, tooLongMessage } from "@/lib/media/rules";
+import { exceedsMaxDuration, holdsRecording, isCapturing, maxBytes, maxBytesText, type MediaKind, tooLongMessage } from "@/lib/media/rules";
 import { discardRecording, UploadError, uploadRecording, waitUntilProcessed } from "@/lib/media/upload";
 import type { MediaView } from "@/server/posts/types";
 
@@ -41,10 +41,11 @@ export type RecorderState = {
 
 /**
  * Über `ref` erreichbar: `reset()` verwirft die Aufnahme und stellt den Anfang wieder her.
- * `busy()` sagt, ob gerade aufgenommen wird oder eine Aufnahme vorliegt (auch eine gescheiterte) –
- * und zwar sofort: `onChange` meldet dasselbe erst einen Durchlauf später nach oben.
+ * `busy()` sagt, ob gerade aufgenommen wird oder eine Aufnahme vorliegt (auch eine gescheiterte),
+ * `capturing()`, ob in diesem Augenblick aufgenommen wird – beide sofort: `onChange` meldet dasselbe
+ * erst einen Durchlauf später nach oben.
  */
-export type RecorderHandle = { reset(): void; busy(): boolean };
+export type RecorderHandle = { reset(): void; busy(): boolean; capturing(): boolean };
 
 export type RecorderProps = {
   /** wird bei jeder Änderung von Stand, Kennung oder Fehler aufgerufen */
@@ -246,7 +247,8 @@ export function useRecorder(kind: MediaKind, { onChange, ref, previewRef }: { on
 
   const { currentPhase } = capture;
   const busy = useCallback(() => holdsRecording(currentPhase(), uploadRef.current.status), [currentPhase]);
-  useImperativeHandle(ref, () => ({ reset, busy }), [reset, busy]);
+  const capturing = useCallback(() => isCapturing(currentPhase()), [currentPhase]);
+  useImperativeHandle(ref, () => ({ reset, busy, capturing }), [reset, busy, capturing]);
 
   // Nach oben melden – nur, wenn sich wirklich etwas geändert hat.
   const status: RecorderStatus = capture.phase === "recording" || capture.phase === "finishing" ? "recording" : upload.status;

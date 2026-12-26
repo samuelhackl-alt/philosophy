@@ -180,6 +180,11 @@ dialog.overlay[open] .sheet {
 dialog.overlay[open] .overlay__scrim {
   animation: fade-in 0.22s ease both;
 }
+/* Vom Browser gegen unseren Willen geschlossen und sofort wieder gezeigt (dialog.tsx): kein zweites Hereinfahren. */
+dialog.overlay[data-reshown] .sheet,
+dialog.overlay[data-reshown] .overlay__scrim {
+  animation: none;
+}
 
 @media (min-width: 700px) {
   dialog.overlay {

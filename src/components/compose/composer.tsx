@@ -42,6 +42,8 @@ import { ThoughtBubble } from "./thought-bubble";
 export type ComposerHandle = {
   /** "recording": es gibt eine Aufnahme (läuft, lädt oder liegt bereit) · "text": nur Geschriebenes */
   content(): "none" | "text" | "recording";
+  /** Läuft in diesem Augenblick eine Aufnahme? Stimmt sofort – `onRecordingChange` meldet es erst einen Durchlauf später. */
+  capturing(): boolean;
   /** Leert alles und setzt die Rekorder zurück – eine schon hochgeladene Aufnahme wird damit entfernt. */
   discard(): void;
 };
@@ -176,6 +178,7 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
         if (audio.status !== "idle" || video.status !== "idle") return "recording";
         return text.trim() !== "" || caption.trim() !== "" ? "text" : "none";
       },
+      capturing: () => Boolean(audioRecorder.current?.capturing() || videoRecorder.current?.capturing()),
       discard: () => {
         audioRecorder.current?.reset();
         videoRecorder.current?.reset();

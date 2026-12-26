@@ -38,6 +38,12 @@ export function ComposeScreen({ initialMode, topics, ownTopicIds, replyTo, reply
   const [leaveTo, setLeaveTo] = useState<string | null>(null);
   const suggestion = useMemo<TopicSuggestion>(() => ({ matched: [], own: ownTopicIds }), [ownTopicIds]);
 
+  // Die Form wechselt nicht, solange eine Aufnahme läuft. Der Umschalter erfährt davon erst einen
+  // Durchlauf nach dem Start (`recording`); darum fragt der Wechsel selbst noch einmal die Rekorder.
+  const changeMode = useCallback((next: ComposeMode) => {
+    if (!handle.current?.capturing()) setMode(next);
+  }, []);
+
   // Zurück führt danach dorthin, wo man vorher war – nicht in einen leeren Composer.
   const onShared = useCallback((shared: SharedThinkle) => router.replace(shared.href), [router]);
 
@@ -85,7 +91,7 @@ export function ComposeScreen({ initialMode, topics, ownTopicIds, replyTo, reply
   return (
     <div className="composepage" style={vars({ "--kb": `${keyboard}px` })}>
       <div className="composepage__modes">
-        <ModeSwitch mode={mode} onChange={setMode} locked={recording} />
+        <ModeSwitch mode={mode} onChange={changeMode} locked={recording} />
       </div>
       <Composer
         variant="page"

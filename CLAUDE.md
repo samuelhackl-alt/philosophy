@@ -135,6 +135,8 @@ unten, ab 700 px Dialog), `Dialog`, `Menu` mit `MenuLink` / `MenuButton`, `useTo
 `LoadMore`, `LoginPrompt`, `Waveform`, `cx()`, `vars()`. `Button` und `IconButton` nehmen `ref`
 (z. B. für `initialFocus` eines Dialogs). Ein Fenster darf gleich offen eingehängt werden; sein Inhalt
 darf im eigenen Effekt den Fokus setzen (`Sheet` und `Dialog` öffnen sich vor den Effekten ihres Inhalts).
+`onClose` darf ablehnen (nichts tun oder eine Rückfrage öffnen): Schließt der Browser das Fenster dann doch von
+sich aus (Chromium nach mehrmals Escape ohne Klick dazwischen, „Zurück“ unter Android), zeigt es sich sofort wieder.
 
 **Beiträge.** `@/components/post/*`: `PostCard({ post, guest })` (mit Menü „Mehr“), `PostMenu({ post,
 guest })`, `PostActions` (`layout="row" | "grid"`), `PostList({ initial, loadMore, pageHref, guest,
@@ -156,6 +158,9 @@ Browser ohne Skript landen auf der Seite `/neu` bzw. bei der Anmeldung. `@/compo
 Teil des Links legt die Form fest. Das offene Blatt hat einen eigenen Eintrag im Verlauf des Browsers
 (`sheet-history.ts`): „Zurück“ schließt es wie X und Escape und fragt bei einer Aufnahme „Verwerfen?“
 (`DiscardQuestion`); auf `/neu` fragt dieselbe Rückfrage vor jedem Klick auf einen eigenen Link.
+Der Code des Composers wird nachgeladen und nach 2,5 s vorgewärmt (`loadedComposer` in `compose-provider.tsx`);
+ist er da, zeichnet ihn das Blatt im selben Zug wie der Tipp, der es öffnet – nur ein Fokus innerhalb der
+Berührung holt in Safari am iPhone auch die Tastatur.
 
 **Essays.** Schreiben `@/components/editor/*`: `EssayEditor`, `StartEssayForm` („Neuen Essay
 beginnen“ – legt erst beim Absenden etwas an), `EssayRow`, `DeleteEssayButton`. Lesen
@@ -186,7 +191,8 @@ nie geteilte Aufnahme auf dem Server; `discardRecording` lässt nur stehen, was 
 Tauscht ein Schritt das gedrückte Bedienelement aus, geht der Fokus auf seinen Nachfolger (`useStepFocus` in den
 Rekordern, im Videoplayer auf das Video) – nie auf die Seite. Ein Finger spult auf der Wellenform nur waagrecht.
 Ob ein Rekorder gerade etwas hält, das beim Schließen verloren ginge, sagt sein `ref` sofort: `busy()` (Regel
-`holdsRecording()` in `@/lib/media/rules`) – `onChange` meldet dasselbe erst einen Durchlauf später.
+`holdsRecording()` in `@/lib/media/rules`); ob er in diesem Augenblick aufnimmt – dann wechselt die Form nicht –:
+`capturing()` (`isCapturing()`). `onChange` meldet beides erst einen Durchlauf später.
 
 **Server Actions (`src/app/_actions/*`).** `auth`, `posts` (createThinkle, setResonance,
 setBookmark, deletePost), `social` (setFollow, setTopicFollow), `settings`, `notifications`,

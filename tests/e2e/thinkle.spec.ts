@@ -50,6 +50,56 @@ function watchDeletedMedia(page: Page): string[] {
   return deleted;
 }
 
+/**
+ * Misst in der Seite, ob das Textfeld des Blatts seinen Fokus im selben Zug bekommt wie der Klick, der
+ * das Blatt öffnet: Jeder Klick setzt ein Zeichen, das der nächste Zug (setTimeout 0) wieder löscht.
+ * Safari am iPhone zeigt die Tastatur nur für einen Fokus, der so – innerhalb der Berührung – kommt.
+ * Vor `page.goto` aufrufen; `focusLog` liefert je Fokus im Blatt `true` (im selben Zug) oder `false`.
+ */
+async function watchFocusTiming(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const probe = { inClick: false, log: [] as boolean[] };
+    (window as unknown as { focusProbe: typeof probe }).focusProbe = probe;
+    window.addEventListener(
+      "click",
+      () => {
+        probe.inClick = true;
+        setTimeout(() => {
+          probe.inClick = false;
+        }, 0);
+      },
+      true,
+    );
+    window.addEventListener(
+      "focusin",
+      (event) => {
+        if (event.target instanceof HTMLTextAreaElement && event.target.closest("dialog")) probe.log.push(probe.inClick);
+      },
+      true,
+    );
+  });
+}
+
+function focusLog(page: Page): Promise<boolean[]> {
+  return page.evaluate(() => (window as unknown as { focusProbe: { log: boolean[] } }).focusProbe.log);
+}
+
+/**
+ * Lässt die Seite im selben Augenblick etwas tun, in dem eine Aufnahme beginnt: gleich nachdem der
+ * Rekorder des Browsers gestartet ist – bevor die Oberfläche das nächste Mal gezeichnet hat. So genau
+ * trifft kein Finger; ein voll ausgelasteter Rechner aber schon (daher kam der Fehler).
+ * Vor `page.goto` aufrufen; danach `window.atRecordingStart = () => …` in der Seite setzen.
+ */
+async function hookRecordingStart(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const start = MediaRecorder.prototype.start;
+    MediaRecorder.prototype.start = function (this: MediaRecorder, ...args: [number?]) {
+      start.apply(this, args);
+      queueMicrotask(() => (window as unknown as { atRecordingStart?: () => void }).atRecordingStart?.());
+    };
+  });
+}
+
 /** Teilt auf /neu eine Text-Thinkle und liefert ihre Kennung. */
 async function shareText(page: Page, text: string): Promise<string> {
   await page.goto("/neu");
@@ -240,6 +290,74 @@ test.describe("Thinkle erstellen", () => {
     expectNoProblems(problems);
   });
 
+  test("Blatt: Ist der Composer vorgewärmt, kommt der Fokus im selben Zug wie der Tipp – beim ersten Öffnen wie bei jedem weiteren", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("sofort"));
+    await watchFocusTiming(page);
+    await openPage(page, "/");
+    // Vorwärmen: 2,5 Sekunden nach dem Start lädt die Seite den Code des Composers. Danach ist das Netz still.
+    await page.waitForTimeout(3000);
+    await page.waitForLoadState("networkidle");
+
+    const opener = createLink(page);
+    const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
+    const field = sheet.getByRole("textbox", { name: "Dein Gedanke" });
+
+    // Erstes Öffnen: kein Platzhalter mehr dazwischen, das Feld hat den Fokus noch im Klick.
+    await opener.click();
+    await expect(field).toBeFocused();
+    expect(await focusLog(page)).toEqual([true]);
+    await sheet.getByRole("button", { name: "Schließen" }).click();
+    await expect(sheet).toBeHidden();
+    await expect(opener).toBeFocused();
+
+    // Und jedes weitere.
+    await opener.click();
+    await expect(field).toBeFocused();
+    expect(await focusLog(page)).toEqual([true, true]);
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+    await opener.click();
+    await expect(field).toBeFocused();
+    expect(await focusLog(page)).toEqual([true, true, true]);
+    expectNoProblems(problems);
+  });
+
+  test("Blatt: Vor dem Vorwärmen zeigt es den Platzhalter, dann den Composer – mit Fokus im Feld", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("frueh"));
+    await watchFocusTiming(page);
+    await openPage(page, "/");
+    // Der Code des Composers ist noch nicht geladen (das Vorwärmen beginnt erst nach 2,5 Sekunden) – und kommt hier langsam.
+    await page.route("**/_next/static/**/*.js", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      return route.continue();
+    });
+
+    const opener = createLink(page);
+    const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
+    const field = sheet.getByRole("textbox", { name: "Dein Gedanke" });
+
+    await opener.click();
+    await expect(sheet.getByRole("status").filter({ hasText: "Der Composer wird geladen" })).toBeAttached();
+    await expect(field).toBeFocused();
+    // Der Fokus kam nach dem Laden, also nach dem Klick – das Feld hat ihn trotzdem.
+    expect(await focusLog(page)).toEqual([false]);
+    await page.unroute("**/_next/static/**/*.js");
+    await field.fill("Früh getippt");
+    await expect(field).toHaveValue("Früh getippt");
+
+    // Geschlossen und wieder geöffnet: Jetzt ist der Code da, der Fokus kommt im Klick.
+    await sheet.getByRole("button", { name: "Schließen" }).click();
+    await page.getByRole("dialog", { name: "Verwerfen?" }).getByRole("button", { name: "Später weiterschreiben" }).click();
+    await expect(sheet).toBeHidden();
+    await opener.click();
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("Früh getippt");
+    expect(await focusLog(page)).toEqual([false, true]);
+    expectNoProblems(problems);
+  });
+
   test("Blatt: „Zurück“ schließt das Blatt, nicht die Seite – Geschriebenes bleibt gemerkt", async ({ page, context }) => {
     const problems = watchForProblems(page);
     await signInAs(context, uniqueName("wischend"));
@@ -342,6 +460,141 @@ test.describe("Thinkle erstellen", () => {
     await expect.poll(() => historyIndex(page)).toBe(onPage);
     await page.goBack();
     await expect(page).toHaveURL(/\/$/);
+    expectNoProblems(problems);
+  });
+
+  test("Blatt: Im selben Augenblick wie der Start der Aufnahme – „Zurück“ und X fragen nach, die Form lässt sich nicht mehr wechseln", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("zeitgleich"));
+    const deleted = watchDeletedMedia(page);
+    await hookRecordingStart(page);
+    await openPage(page, "/");
+    await goToTopics(page);
+
+    const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
+    const question = page.getByRole("dialog", { name: "Verwerfen?" });
+    const running = sheet.getByText("Aufnahme läuft", { exact: true });
+    const startRecording = async (atStart: () => void) => {
+      await page.evaluate(`window.atRecordingStart = ${atStart.toString()}`);
+      await sheet.getByRole("button", { name: "Aufnahme starten" }).click();
+    };
+    const stay = async () => {
+      await expect(question).toBeVisible();
+      await expect(question).toContainText("Deine Aufnahme ist noch nicht geteilt.");
+      await question.getByRole("button", { name: "Zurück zur Aufnahme" }).click();
+      await expect(question).toBeHidden();
+      await expect(running).toBeVisible();
+    };
+    const discard = async () => {
+      await sheet.getByRole("button", { name: "Schließen" }).click();
+      await question.getByRole("button", { name: "Verwerfen" }).click();
+      await expect(sheet).toBeHidden();
+    };
+
+    // „Zurück“, bevor die Oberfläche vom Start weiß: Das Blatt bleibt und fragt.
+    await createLink(page).click();
+    await sheet.getByRole("button", { name: "Audio", exact: true }).click();
+    await startRecording(() => history.back());
+    await stay();
+    await expect(page).toHaveURL(/\/themen$/);
+    await discard();
+
+    // X im selben Augenblick: dieselbe Frage.
+    await createLink(page).click();
+    await sheet.getByRole("button", { name: "Audio", exact: true }).click();
+    await startRecording(() => document.querySelector<HTMLButtonElement>("dialog[open] .sheet__head button")?.click());
+    await stay();
+    await discard();
+
+    // Der Umschalter im selben Augenblick: Die Form bleibt Audio, die Aufnahme läuft sichtbar weiter.
+    await createLink(page).click();
+    await sheet.getByRole("button", { name: "Audio", exact: true }).click();
+    await startRecording(() =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>("dialog[open] .seg__opt"))
+        .find((option) => option.textContent?.trim() === "Text")
+        ?.click(),
+    );
+    await expect(running).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "Audio", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(sheet.getByRole("button", { name: "Aufnahme stoppen" })).toBeVisible();
+    await discard();
+
+    // Nichts davon lag je auf dem Server.
+    expect(deleted).toEqual([]);
+    expectNoProblems(problems);
+  });
+
+  test("Blatt: Escape lässt sich beliebig oft drücken – das Blatt bleibt, die Aufnahme läuft sichtbar weiter", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("escape"));
+    await openPage(page, "/");
+
+    const opener = createLink(page);
+    await opener.click();
+    const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
+    const question = page.getByRole("dialog", { name: "Verwerfen?" });
+    await sheet.getByRole("button", { name: "Audio", exact: true }).click();
+    await sheet.getByRole("button", { name: "Aufnahme starten" }).click();
+    const running = sheet.getByText("Aufnahme läuft", { exact: true });
+    await expect(running).toBeVisible();
+
+    // Escape öffnet die Rückfrage, das nächste schließt sie wieder („hier bleiben“). Chromium lässt
+    // sich das Schließen eines Fensters aber nur wenige Male hintereinander aufhalten, wenn dazwischen
+    // nichts geklickt wird (unter Android gilt dasselbe für „Zurück“) – danach schloss es das Blatt
+    // selbst: Die Aufnahme lief unsichtbar weiter, und „+“ öffnete nichts mehr.
+    for (let press = 1; press <= 6; press += 1) {
+      await page.keyboard.press("Escape");
+      if (press % 2 === 1) await expect(question).toBeVisible();
+      else await expect(question).toBeHidden();
+      await expect(sheet).toBeVisible();
+      await expect(running).toBeVisible();
+    }
+
+    // Das Blatt lässt sich weiter bedienen – und am Ende schließen; danach rollt die Seite wieder.
+    await sheet.getByRole("button", { name: "Aufnahme stoppen" }).click();
+    await expect(sheet.getByText("Bereit zum Teilen")).toBeVisible({ timeout: 60_000 });
+    await sheet.getByRole("button", { name: "Schließen" }).click();
+    await question.getByRole("button", { name: "Verwerfen" }).click();
+    await expect(sheet).toBeHidden();
+    await expect(question).toBeHidden();
+    await expect(page.locator("html")).not.toHaveClass(/is-locked/);
+    await expect(opener).toBeFocused();
+    await opener.click();
+    await expect(sheet.getByRole("textbox", { name: "Dein Gedanke" })).toBeFocused();
+    expectNoProblems(problems);
+  });
+
+  test("Blatt: Die Dateiwahl ohne Datei zu schließen, schließt nicht das Blatt", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("dateiwahl"));
+    await openPage(page, "/");
+
+    await createLink(page).click();
+    const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
+    const question = page.getByRole("dialog", { name: "Verwerfen?" });
+    await sheet.getByRole("textbox", { name: "Dein Gedanke" }).fill("Erst schreiben, dann doch eine Datei suchen");
+    await sheet.getByRole("button", { name: "Audio", exact: true }).click();
+    await expect(sheet.getByRole("button", { name: "Aufnahme starten" })).toBeVisible();
+
+    // Was der Browser meldet, wenn die Dateiwahl ohne Datei zugeht: „cancel“ am Dateifeld, aufsteigend.
+    // Das Fenster hielt das für sein eigenes Schließen – leer ging das Blatt zu, mit Text kam „Verwerfen?“.
+    // (Die echte Dateiwahl lässt sich im Test nicht abbrechen; das Ereignis ist dasselbe.)
+    const cancelFileChoice = () =>
+      sheet.locator(".mrec--audio input[type=file]").evaluate((input) => {
+        input.dispatchEvent(new Event("cancel", { bubbles: true }));
+      });
+    await cancelFileChoice();
+    await expect(sheet.getByRole("button", { name: "Aufnahme starten" })).toBeVisible();
+    await expect(question).toBeHidden();
+
+    // Auch ohne Text bleibt das Blatt offen – und Escape schließt es wie immer.
+    await sheet.getByRole("button", { name: "Text", exact: true }).click();
+    await sheet.getByRole("textbox", { name: "Dein Gedanke" }).fill("");
+    await sheet.getByRole("button", { name: "Audio", exact: true }).click();
+    await cancelFileChoice();
+    await expect(sheet.getByRole("button", { name: "Aufnahme starten" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
     expectNoProblems(problems);
   });
 

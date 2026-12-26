@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useId, useLayoutEffect, useRef, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 
 import { IconButton } from "./button";
 import { cx } from "./cx";
@@ -57,7 +57,7 @@ function useModal(
   open: boolean,
   onClose: () => void,
   initialFocus?: RefObject<HTMLElement | null>,
-): { ref: RefObject<HTMLDialogElement | null>; handleClose: () => void } {
+): { ref: RefObject<HTMLDialogElement | null>; handleCancel: (event: SyntheticEvent<HTMLDialogElement>) => void; handleClose: () => void } {
   const ref = useRef<HTMLDialogElement>(null);
   // Wie oft wir das Fenster gerade selbst geschlossen haben: der Browser meldet jedes Schließen
   // nachträglich mit einem close-Ereignis, und das ist dann keine Entscheidung des Nutzers.
@@ -95,6 +95,7 @@ function useModal(
       viewport?.removeEventListener("resize", onViewport);
       viewport?.removeEventListener("scroll", onViewport);
       dialog.style.removeProperty("--kb");
+      dialog.removeAttribute("data-reshown");
       unlock();
       if (dialog.open) {
         if (typeof dialog.close === "function") {
@@ -107,25 +108,52 @@ function useModal(
     };
   }, [open, initialFocus]);
 
-  // Das close-Ereignis des Browsers: nur weitergeben, wenn der Browser von sich aus geschlossen
-  // hat (z. B. ein Formular mit method="dialog") und das Fenster nach unserem Zustand noch offen ist.
+  // Wo der Fokus stand, als der Browser das Fenster gegen unseren Willen schloss (siehe handleCancel).
+  const focusBeforeForcedClose = useRef<HTMLElement | null>(null);
+
+  // Escape (unter Android auch „Zurück“): Der Browser will schließen – über den Zustand entscheidet
+  // die aufrufende Komponente. Chromium lässt sich das aber nur wenige Male hintereinander aufhalten,
+  // wenn dazwischen nichts geklickt oder getippt wird; danach schließt es das Fenster, was immer wir
+  // antworten. Dann meldet sich gleich das close-Ereignis, und gefragt wird erst dort (handleClose).
+  const handleCancel = (event: SyntheticEvent<HTMLDialogElement>) => {
+    // Nur das Fenster selbst ist gemeint. Auch ein Dateifeld meldet „cancel“, wenn die Dateiwahl ohne
+    // Datei geschlossen wird, und dieses Ereignis steigt bis hierher auf – es schlösse sonst das Fenster.
+    if (event.target !== event.currentTarget) return;
+    if (!event.cancelable) {
+      const active = document.activeElement;
+      focusBeforeForcedClose.current = active instanceof HTMLElement && event.currentTarget.contains(active) ? active : null;
+      return;
+    }
+    event.preventDefault();
+    onClose();
+  };
+
+  // Das close-Ereignis des Browsers. Unser eigenes Schließen ist keine Entscheidung des Nutzers. Hat
+  // der Browser von sich aus geschlossen, obwohl das Fenster nach unserem Zustand offen ist (Escape,
+  // das sich nicht mehr aufhalten ließ; ein Formular mit method="dialog"), zeigen wir es zuerst wieder
+  // und fragen dann wie bei jedem Schließen: Sagt die aufrufende Komponente Ja, geht es im selben Zug
+  // zu; öffnet sie eine Rückfrage, liegt die darüber; lehnt sie ab, bleibt es offen. Sonst wäre das
+  // Fenster fort, sein Inhalt aber noch da – eine laufende Aufnahme liefe unsichtbar weiter, die Seite
+  // bliebe gesperrt, und das Fenster ließe sich nicht mehr öffnen.
   const handleClose = () => {
     if (ownCloses.current > 0) {
       ownCloses.current -= 1;
       return;
     }
-    if (open) onClose();
-  };
-
-  return { ref, handleClose };
-}
-
-/** Escape: der Browser will schließen – über den Zustand entscheidet die aufrufende Komponente. */
-function cancelHandler(onClose: () => void) {
-  return (event: React.SyntheticEvent<HTMLDialogElement>) => {
-    event.preventDefault();
+    if (!open) return;
+    const dialog = ref.current;
+    if (dialog && !dialog.open && typeof dialog.showModal === "function") {
+      // ohne erneutes Hereinfahren (overlays.css): Für die Person war das Fenster nie fort
+      dialog.setAttribute("data-reshown", "");
+      dialog.showModal();
+      const before = focusBeforeForcedClose.current;
+      if (before?.isConnected) before.focus({ preventScroll: true });
+    }
+    focusBeforeForcedClose.current = null;
     onClose();
   };
+
+  return { ref, handleCancel, handleClose };
 }
 
 /**
@@ -134,11 +162,11 @@ function cancelHandler(onClose: () => void) {
  * Kopf: Schließen links, Überschrift (oder `headCenter`) in der Mitte, `headEnd` rechts.
  */
 export function Sheet({ open, onClose, title, titleHidden, children, footer, size = "m", tall, headCenter, headEnd, bare, initialFocus, keepMounted, className }: SheetProps) {
-  const { ref: dialogRef, handleClose } = useModal(open, onClose, initialFocus);
+  const { ref: dialogRef, handleCancel, handleClose } = useModal(open, onClose, initialFocus);
   const titleId = useId();
   const mounted = open || keepMounted;
   return (
-    <dialog ref={dialogRef} className="overlay" aria-labelledby={titleId} onCancel={cancelHandler(onClose)} onClose={handleClose}>
+    <dialog ref={dialogRef} className="overlay" aria-labelledby={titleId} onCancel={handleCancel} onClose={handleClose}>
       <div className="overlay__scrim" onClick={onClose} aria-hidden="true" />
       <div className={cx("sheet", size !== "m" && `sheet--${size}`, tall && "sheet--tall", className)}>
         <div className="sheet__grab" aria-hidden="true" />
@@ -162,11 +190,11 @@ export function Sheet({ open, onClose, title, titleHidden, children, footer, siz
  * („Thinkle löschen?“). Überschrift links, Schließen rechts, Knöpfe im Fuß.
  */
 export function Dialog({ open, onClose, title, titleHidden, children, footer, size = "s", initialFocus, keepMounted, className }: OverlayProps) {
-  const { ref: dialogRef, handleClose } = useModal(open, onClose, initialFocus);
+  const { ref: dialogRef, handleCancel, handleClose } = useModal(open, onClose, initialFocus);
   const titleId = useId();
   const mounted = open || keepMounted;
   return (
-    <dialog ref={dialogRef} className="overlay overlay--dialog" aria-labelledby={titleId} onCancel={cancelHandler(onClose)} onClose={handleClose}>
+    <dialog ref={dialogRef} className="overlay overlay--dialog" aria-labelledby={titleId} onCancel={handleCancel} onClose={handleClose}>
       <div className="overlay__scrim" onClick={onClose} aria-hidden="true" />
       <div className={cx("sheet", size !== "m" && `sheet--${size}`, className)}>
         <header className="sheet__head">

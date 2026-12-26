@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentType, createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { loadReplyTargetAction } from "@/app/_actions/compose";
@@ -16,7 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import type { TopicRef } from "@/server/posts/types";
 
-import type { ComposerHandle, SharedThinkle } from "./composer";
+import type { ComposerHandle, ComposerProps, SharedThinkle } from "./composer";
 import { DiscardQuestion } from "./discard-question";
 import { createDraftStore, DraftContext } from "./drafts";
 import { COMPOSE_MODES, COMPOSE_PATH, type ComposeMode, type ComposeQuery, composeLinkQuery, isPlainClick, modeFromHint, type ReplyTarget, type TopicSuggestion } from "./logic";
@@ -69,7 +69,19 @@ function ComposerPlaceholder() {
 
 // Rekorder und Player gehören nicht auf jede Seite: der Composer wird erst geladen, wenn er
 // gebraucht wird (und kurz nach dem Laden der Seite schon einmal vorgewärmt).
-const loadComposer = () => import("./composer").then((module) => module.Composer);
+//
+// Ist sein Code da, steht er in `loadedComposer` – gefüllt vom Vorwärmen wie vom ersten Laden –, und
+// das Blatt zeichnet ihn beim Öffnen direkt. Über next/dynamic allein erschiene beim ersten Öffnen
+// zuerst der Platzhalter, auch wenn der Code längst geladen ist: Der Fokus ins Textfeld käme dann
+// einen Takt nach dem Tipp, der das Blatt öffnet – und Safari am iPhone zeigt für einen Fokus
+// außerhalb einer Berührung keine Tastatur. `LazyComposer` bleibt für die Zeit, in der wirklich
+// geladen wird.
+let loadedComposer: ComponentType<ComposerProps> | null = null;
+const loadComposer = () =>
+  import("./composer").then((module) => {
+    loadedComposer = module.Composer;
+    return module.Composer;
+  });
 const LazyComposer = dynamic(loadComposer, { ssr: false, loading: ComposerPlaceholder });
 
 /**
@@ -85,7 +97,17 @@ function hintedMode(target: Element, anchor: HTMLAnchorElement): ComposeMode | n
 }
 
 type ReplyState = { state: "none" } | { state: "loading" } | { state: "ready"; target: ReplyTarget } | { state: "missing" } | { state: "failed" };
-type Opening = { id: number; query: ComposeQuery; reply: ReplyState };
+type Opening = {
+  id: number;
+  query: ComposeQuery;
+  reply: ReplyState;
+  /**
+   * Der Composer, wenn sein Code beim Öffnen schon geladen war; sonst `null`, dann lädt
+   * `LazyComposer` ihn nach. Die Wahl gilt, solange das Blatt offen ist – ein Wechsel mittendrin
+   * baute den Composer samt Aufnahme neu auf.
+   */
+  ready: ComponentType<ComposerProps> | null;
+};
 
 type ComposeProviderProps = {
   /** `null` bei Gästen: dann bleiben Links auf /neu einfach Links (und führen zur Anmeldung) */
@@ -179,7 +201,7 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
       setMode(query.mode);
       setRecording(false);
       setQuestion(null);
-      setOpening({ id, query, reply: query.replyToId ? { state: "loading" } : { state: "none" } });
+      setOpening({ id, query, reply: query.replyToId ? { state: "loading" } : { state: "none" }, ready: loadedComposer });
       if (query.replyToId) loadReply(id, query.replyToId);
     },
     [signedIn, askLogin, loadReply],
@@ -210,6 +232,13 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
     const timer = window.setTimeout(() => void loadComposer().catch(() => {}), 2500);
     return () => window.clearTimeout(timer);
   }, [signedIn]);
+
+  // Die Form wechselt nicht, solange eine Aufnahme läuft. Der Umschalter erfährt davon erst einen
+  // Durchlauf nach dem Start (`recording`); ein Wechsel genau dazwischen nähme dem Rekorder die
+  // Aufnahme weg oder ließe sie verborgen weiterlaufen. Darum fragt der Wechsel selbst die Rekorder.
+  const changeMode = useCallback((next: ComposeMode) => {
+    if (!handle.current?.capturing()) setMode(next);
+  }, []);
 
   const requestClose = useCallback(() => {
     const content = handle.current?.content() ?? "none";
@@ -288,8 +317,9 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
       );
     } else {
       const replyTo = reply.state === "ready" ? reply.target : null;
+      const ComposerView = opening.ready ?? LazyComposer;
       body = (
-        <LazyComposer
+        <ComposerView
           key={opening.id}
           variant="sheet"
           mode={mode}
@@ -320,7 +350,7 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
               tall
               bare
               className="sheet--compose"
-              headCenter={<ModeSwitch mode={mode} onChange={setMode} locked={recording} />}
+              headCenter={<ModeSwitch mode={mode} onChange={changeMode} locked={recording} />}
               headEnd={<Avatar className="sheet__me" name={viewer.displayName} userId={viewer.id} avatarVersion={viewer.avatarVersion} size={28} label={`Du teilst als ${viewer.displayName}`} />}
             >
               {body}

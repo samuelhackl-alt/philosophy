@@ -11,7 +11,7 @@ import { limits } from "@/config/site";
 import { cleanPeaks, normalizePeaks, PEAK_COUNT, peaksFromLevels, peaksFromPcm16, resamplePeaks } from "@/lib/media/peaks";
 import { blobTypeFor, pickRecordingFormat } from "@/lib/media/recording-format";
 import { readDurationSeconds } from "@/lib/media/duration";
-import { DURATION_TOLERANCE_MS, exceedsMaxDuration, holdsRecording, isMediaId, isMediaKind, maxBytes, maxBytesText, maxDurationText, maxSeconds, tooLongMessage } from "@/lib/media/rules";
+import { DURATION_TOLERANCE_MS, exceedsMaxDuration, holdsRecording, isCapturing, isMediaId, isMediaKind, maxBytes, maxBytesText, maxDurationText, maxSeconds, tooLongMessage } from "@/lib/media/rules";
 import { SEEK_SLOP_PX, swipeIntent } from "@/lib/media/seek-gesture";
 import { discardRecording, keepRecording, releaseRecording, UploadError } from "@/lib/media/upload";
 import { mediaStatusUrl, mediaUrl, posterUrl, uploadUrl } from "@/lib/media/urls";
@@ -738,5 +738,24 @@ describe("Hält der Rekorder etwas, das beim Schließen verloren ginge?", () => 
     expect(holdsRecording("idle", "idle")).toBe(false);
     expect(holdsRecording("requesting", "idle")).toBe(false);
     expect(holdsRecording("ready", "idle")).toBe(false);
+  });
+});
+
+describe("Läuft gerade eine Aufnahme? Solange bleibt die Form (Text, Audio, Video), wie sie ist", () => {
+  it("ja, während aufgenommen wird und im Augenblick des Stoppens", () => {
+    expect(isCapturing("recording")).toBe(true);
+    expect(isCapturing("finishing")).toBe(true);
+  });
+
+  it("nein davor und danach: am Anfang, bei der Frage nach der Erlaubnis, mit eingeschalteter Kamera", () => {
+    expect(isCapturing("idle")).toBe(false);
+    expect(isCapturing("requesting")).toBe(false);
+    expect(isCapturing("ready")).toBe(false);
+  });
+
+  it("was läuft, ginge beim Schließen auch verloren", () => {
+    for (const phase of ["idle", "requesting", "ready", "recording", "finishing"] as const) {
+      if (isCapturing(phase)) expect(holdsRecording(phase, "idle")).toBe(true);
+    }
   });
 });
