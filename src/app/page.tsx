@@ -24,7 +24,7 @@ import { TopicList } from "@/components/ui/topic";
 import { site } from "@/config/site";
 import { getViewer } from "@/server/auth/viewer";
 import { suggestPeople } from "@/server/people";
-import { getFeaturedEssay, listStream } from "@/server/posts/queries";
+import { getFeaturedEssay, listOwnRecent, listStream, withOwnFirst } from "@/server/posts/queries";
 import type { StreamTab } from "@/server/posts/types";
 import { listTopics } from "@/server/topics";
 
@@ -81,7 +81,11 @@ export default async function HomePage({ searchParams }: HomeProps) {
   // was gerade Resonanz findet.
   const quietHome = tab === "fuer-dich" && !cursor && own.posts.length === 0;
   const shownTab: StreamTab = quietHome ? "resonanz" : tab;
-  const page = quietHome ? listStream({ tab: "resonanz", viewer }) : own;
+  // Nach dem Teilen wächst die neue Blase ins Feld: auf „Für dich“ steht Eigenes aus den letzten
+  // 24 Stunden vorn – auch vor dem Ersatz nach Resonanz. Ob der Denkraum noch still ist, entscheidet
+  // weiter die Auswahl ohne Eigenes, damit ein neues Mitglied die Einladung behält.
+  const mine = viewer && tab === "fuer-dich" && !cursor ? listOwnRecent({ viewer }) : [];
+  const page = withOwnFirst(quietHome ? listStream({ tab: "resonanz", viewer }) : own, mine);
 
   const topics = listTopics(viewer?.id ?? null);
   const activeTopics = [...topics]

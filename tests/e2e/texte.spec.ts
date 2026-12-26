@@ -106,3 +106,27 @@ test("eine Adresse mit kaputter Prozentkodierung ergibt eine gewöhnliche Fehler
   // Eine lesbare, aber unbekannte Adresse bekommt weiter die gewöhnliche 404-Seite.
   expect((await request.get("/koepfe/J%C3%B6rg")).status()).toBe(404);
 });
+
+test("Datenschutz, Anwesenheit: „online“ zählt Menschen, nicht Seitenaufrufe – Neuladen ändert die Zahl nicht", async ({ browser, baseURL, viewport, userAgent, isMobile, hasTouch, deviceScaleFactor }) => {
+  // Ein Gast an einem eigenen Anschluss: neue Gastwerte zählen je Anschluss nur begrenzt mit.
+  const context = await browser.newContext({ baseURL, viewport, userAgent, isMobile, hasTouch, deviceScaleFactor, extraHTTPHeaders: { "x-forwarded-for": "203.0.113.77" } });
+  const page = await context.newPage();
+  const problems = watchForProblems(page);
+  const online = page.locator(".live").filter({ visible: true }).first();
+  const count = async () => Number((await online.innerText()).replace(/\D+/g, ""));
+
+  await page.goto("/datenschutz");
+  await expect(page.getByText("ist nach dem Neuladen ein anderer")).toBeVisible();
+  await expect(online).toContainText(/\d+\sonline/);
+  // Wer sonst noch da ist (Tests davor), fällt mit der Zeit heraus – mehr werden es durch Neuladen nie.
+  const first = await count();
+  expect(first).toBeGreaterThanOrEqual(1);
+  for (let reload = 0; reload < 5; reload += 1) {
+    await page.reload();
+    await expect(online).toContainText(/\d+\sonline/);
+    expect(await count()).toBeLessThanOrEqual(first);
+    expect(await count()).toBeGreaterThanOrEqual(1);
+  }
+  expect(relevant(problems)).toEqual([]);
+  await context.close();
+});

@@ -39,7 +39,10 @@ type PageProps = {
   asideLabel?: string;
   /**
    * Die Seitenspalte auf iPhone und iPad: "below" unter dem Inhalt (Standard) · "above"
-   * darüber (Blasenfeld im Denkraum) · "desktop" gar nicht.
+   * darüber (Blasenfeld im Denkraum) · "desktop" gar nicht. Bei "above" steht der Seitenkopf
+   * (Titel, `meta`, `tools`) im Dokument vor der Seitenspalte, damit Überschrift und Fokus in
+   * jeder Breite mit ihm beginnen; am Mac setzt ihn das Raster über die Hauptspalte. Gedacht für
+   * `titleMode="desktop"` – ein am iPhone sichtbarer Kopf stünde dort über der Seitenspalte.
    */
   asideOn?: "below" | "above" | "desktop";
   /** Seitenspalte ohne Seitenrand (für das Blasenfeld, das bis an den Rand reicht) */
@@ -98,6 +101,20 @@ export function Page({
       {aside}
     </aside>
   ) : null;
+  // Seitenspalte über dem Inhalt: der Kopf geht ihr im Dokument voraus (Überschriften in
+  // Reihenfolge, der Sprunglink landet bei Titel und Suche statt in der rechten Spalte).
+  const headFirst = Boolean(side) && asideOn === "above";
+  const head =
+    title && titleMode === "hidden" && !meta && !tools && !lead ? (
+      <h1 className="visually-hidden">{title}</h1>
+    ) : title ? (
+      <header className={cx("pagehead", titleMode === "desktop" && "pagehead--desk")}>
+        <h1 className={cx("pagehead__title", titleMode === "hidden" && "visually-hidden")}>{title}</h1>
+        {meta}
+        {tools ? <div className="pagehead__tools">{tools}</div> : null}
+        {lead ? <p className="pagehead__lead">{lead}</p> : null}
+      </header>
+    ) : null;
 
   return (
     <div className={cx("page", `page--${chrome}`, aside ? "page--split" : `page--${width}`, Boolean(aside) && split === "home" && "page--home", className)}>
@@ -111,20 +128,13 @@ export function Page({
         </header>
       ) : null}
       <div className="page__grid">
-        {asideOn === "above" ? side : null}
+        {headFirst ? head : null}
+        {headFirst ? side : null}
         <div className="maincol">
-          {title && titleMode === "hidden" && !meta && !tools && !lead ? <h1 className="visually-hidden">{title}</h1> : null}
-          {title && (titleMode !== "hidden" || meta || tools || lead) ? (
-            <header className={cx("pagehead", titleMode === "desktop" && "pagehead--desk")}>
-              <h1 className={cx("pagehead__title", titleMode === "hidden" && "visually-hidden")}>{title}</h1>
-              {meta}
-              {tools ? <div className="pagehead__tools">{tools}</div> : null}
-              {lead ? <p className="pagehead__lead">{lead}</p> : null}
-            </header>
-          ) : null}
+          {headFirst ? null : head}
           {bleed ? children : <div className="page__body">{children}</div>}
         </div>
-        {asideOn === "above" ? null : side}
+        {headFirst ? null : side}
       </div>
     </div>
   );

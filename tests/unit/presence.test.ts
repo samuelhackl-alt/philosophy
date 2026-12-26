@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { db, schema } from "@/db";
 import { whenMaintenanceIdle } from "@/server/maintenance";
 import { notify } from "@/server/notifications";
-import { clearPresence, countHere, countOnline, isGuestId, ONLINE_WINDOW_MS, presenceKey, prunePresence, recordPulse } from "@/server/presence";
+import { clearPresence, countHere, countOnline, isGuestId, leavePresence, ONLINE_WINDOW_MS, presenceKey, prunePresence, PULSE_RATE, recordPulse } from "@/server/presence";
+import { resetAllRateLimits } from "@/server/rate-limit";
 
 import { makeUser } from "../helpers/factories";
 
@@ -16,8 +17,14 @@ const T0 = 1_800_000_000_000;
 const helene = makeUser("helene");
 const tariq = makeUser("tariq");
 
+/** Ein Gastwert in der vereinbarten Form, für jede Nummer ein anderer. */
+function guestValue(n: number): string {
+  return `gast${String(n).padStart(4, "0")}abcdefghijkl`;
+}
+
 beforeEach(() => {
   db.delete(schema.presence).run();
+  resetAllRateLimits();
 });
 
 // Ein Herzschlag kann die stündliche Hausarbeit anstoßen; sie soll nicht in den nächsten Test ragen.
@@ -114,9 +121,96 @@ describe("Anwesenheit", () => {
   });
 
   it("speichert weder Adresse noch Gerät", () => {
-    recordPulse({ guest: GUEST_A, postId: POST }, T0);
+    recordPulse({ guest: GUEST_A, postId: POST, client: "203.0.113.7" }, T0);
     const row = db.select().from(schema.presence).get()!;
     expect(Object.keys(row).sort()).toEqual(["key", "lastSeen", "postId", "userId"]);
     expect(row.userId).toBeNull();
+    expect(JSON.stringify(row)).not.toContain("203.0.113.7");
+  });
+});
+
+describe("Abschied: wer die Seite schließt oder neu lädt, zählt sofort nicht mehr", () => {
+  it("nimmt den Gast aus „online“ und aus „hier“", () => {
+    recordPulse({ userId: helene.id, postId: POST }, T0);
+    expect(recordPulse({ guest: GUEST_A, postId: POST }, T0)).toMatchObject({ online: 2, here: 2 });
+    expect(leavePresence({ guest: GUEST_A })).toBe(true);
+    expect(countOnline(T0)).toBe(1);
+    expect(countHere(POST, T0)).toBe(1);
+    expect(db.select().from(schema.presence).all().map((row) => row.key)).toEqual([`u:${helene.id}`]);
+  });
+
+  it("zählt ein Neuladen nicht doppelt: alter Wert geht, neuer kommt", () => {
+    for (let reload = 0; reload < 5; reload += 1) {
+      expect(recordPulse({ guest: guestValue(reload) }, T0 + reload * 1000).online).toBe(1);
+      leavePresence({ guest: guestValue(reload) });
+    }
+    expect(recordPulse({ guest: guestValue(5) }, T0 + 5000).online).toBe(1);
+  });
+
+  it("entfernt nur die Zeile zum eigenen Gastwert", () => {
+    recordPulse({ userId: helene.id }, T0);
+    recordPulse({ guest: GUEST_A }, T0);
+    // Ein fremder, ein unbekannter oder ein ungültiger Wert trifft niemanden …
+    expect(leavePresence({ guest: GUEST_B })).toBe(false);
+    expect(leavePresence({ guest: "zu-kurz" })).toBe(false);
+    expect(leavePresence({})).toBe(false);
+    // … und über den Gastwert ist kein Konto zu erreichen, auch nicht mit dessen Kennung oder Schlüssel.
+    expect(leavePresence({ guest: helene.id })).toBe(false);
+    expect(leavePresence({ guest: `u:${helene.id}` })).toBe(false);
+    expect(leavePresence({ guest: presenceKey({ guest: GUEST_A })!.slice(2) })).toBe(false);
+    expect(countOnline(T0)).toBe(2);
+  });
+});
+
+describe("neue Gastwerte je Anschluss", () => {
+  const CLIENT = "203.0.113.7";
+  const LIMIT = PULSE_RATE.newGuestsPerClient.limit;
+
+  it("zählt höchstens fünf neue Gastwerte pro Minute von einem Anschluss, antwortet aber weiter", () => {
+    expect(LIMIT).toBe(5);
+    for (let n = 0; n < 40; n += 1) {
+      const answer = recordPulse({ guest: guestValue(n), postId: POST, client: CLIENT }, T0 + n);
+      expect(answer).toEqual({ online: Math.min(n + 1, LIMIT), here: Math.min(n + 1, LIMIT), unread: null });
+    }
+    expect(db.select().from(schema.presence).all()).toHaveLength(LIMIT);
+    // Wer schon zählt, zählt weiter – auch wenn die Grenze erreicht ist.
+    expect(recordPulse({ guest: guestValue(0), client: CLIENT }, T0 + 30_000).online).toBe(LIMIT);
+    expect(db.select().from(schema.presence).where(eq(schema.presence.key, presenceKey({ guest: guestValue(0) })!)).get()!.lastSeen).toBe(T0 + 30_000);
+  });
+
+  it("lässt andere Anschlüsse und Mitglieder unberührt", () => {
+    for (let n = 0; n < 10; n += 1) recordPulse({ guest: guestValue(n), client: CLIENT }, T0);
+    expect(recordPulse({ guest: GUEST_A, client: "198.51.100.20" }, T0).online).toBe(LIMIT + 1);
+    expect(recordPulse({ userId: helene.id, client: CLIENT }, T0).online).toBe(LIMIT + 2);
+    expect(recordPulse({ userId: tariq.id, client: CLIENT }, T0).online).toBe(LIMIT + 3);
+  });
+
+  it("zählt einen zunächst nicht gezählten Gast, sobald die Minute um ist", () => {
+    for (let n = 0; n < LIMIT; n += 1) recordPulse({ guest: guestValue(n), client: CLIENT }, T0);
+    expect(recordPulse({ guest: GUEST_A, client: CLIENT }, T0 + 1000).online).toBe(LIMIT);
+    // Der nächste Herzschlag desselben Gastes, eine halbe Minute später: noch dieselbe Minute.
+    expect(recordPulse({ guest: GUEST_A, client: CLIENT }, T0 + 31_000).online).toBe(LIMIT);
+    expect(recordPulse({ guest: GUEST_A, client: CLIENT }, T0 + 61_000).online).toBe(LIMIT + 1);
+  });
+
+  it("rechnet Neuladen nicht an: der Abschied gibt den Platz zurück", () => {
+    for (let reload = 0; reload < 12; reload += 1) {
+      expect(recordPulse({ guest: guestValue(reload), client: CLIENT }, T0 + reload * 100).online).toBe(1);
+      expect(leavePresence({ guest: guestValue(reload), client: CLIENT })).toBe(true);
+    }
+    expect(recordPulse({ guest: guestValue(99), client: CLIENT }, T0 + 2000).online).toBe(1);
+  });
+
+  it("gibt keinen Platz zurück, wenn der Abschied niemanden trifft", () => {
+    for (let n = 0; n < LIMIT; n += 1) recordPulse({ guest: guestValue(n), client: CLIENT }, T0);
+    for (let n = 0; n < 20; n += 1) leavePresence({ guest: guestValue(500 + n), client: CLIENT });
+    expect(recordPulse({ guest: GUEST_A, client: CLIENT }, T0 + 1000).online).toBe(LIMIT);
+    // Erfundene Besucher lassen sich so auch nicht schneller anhäufen: weg und neu bleibt gleich viel.
+    for (let n = 0; n < 20; n += 1) {
+      leavePresence({ guest: guestValue(n % LIMIT), client: CLIENT });
+      recordPulse({ guest: guestValue(600 + n), client: CLIENT }, T0 + 2000 + n);
+      recordPulse({ guest: guestValue(n % LIMIT), client: CLIENT }, T0 + 2000 + n);
+    }
+    expect(countOnline(T0 + 3000)).toBeLessThanOrEqual(LIMIT);
   });
 });

@@ -1,13 +1,14 @@
 import { eq } from "drizzle-orm";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { GET as avatarRoute } from "@/app/api/avatar/[userId]/route";
 
+import { forgetAllPosts, recallPosts, rememberPosts } from "@/components/post/post-list-memory";
 import { db, getSqlite, schema } from "@/db";
 import { listNotifications, unreadNotificationCount } from "@/server/notifications";
 import { getProfile, listFollowers, listPeople, setAvatar, setFollow, suggestPeople } from "@/server/people";
 import { createThinkle, deletePost, hidePost, setBookmark, setResonance, unhidePost } from "@/server/posts/mutations";
-import { getPost, getThread, listBookmarks, listByAuthor, listByTopic, listStream } from "@/server/posts/queries";
+import { getPost, getThread, listBookmarks, listByAuthor, listByTopic, listOwnRecent, listStream, withOwnFirst } from "@/server/posts/queries";
 import { searchPeople } from "@/server/search/query";
 import { getTopicBySlug, listTopicRefs, listTopics, mostActiveInTopic, relatedTopics, replaceTopicFollows, setTopicFollow, suggestTopicIds } from "@/server/topics";
 
@@ -474,5 +475,142 @@ describe("Blättern nach Resonanz und in der Bibliothek", () => {
     } while (cursor);
     expect([...seen].sort()).toEqual([...ids].sort());
     expect(seen[seen.length - 1]).toBe(ids[4]);
+  });
+});
+
+describe("Denkraum nach dem Teilen: Eigenes steht vorn", () => {
+  const HOUR = 60 * 60 * 1000;
+
+  it("lädt nur eigene, öffentliche Beiträge der obersten Ebene aus den letzten 24 Stunden", () => {
+    const me = makeUser("frischgeteilt");
+    const other = makeUser("nachbarin");
+    const now = Date.now();
+    const yesterday = must(createThinkle({ authorId: me.id, kind: "text", body: "Von vorgestern", publishedAt: now - 25 * HOUR })).id;
+    const morning = must(createThinkle({ authorId: me.id, kind: "text", body: "Von heute früh", publishedAt: now - 5 * HOUR })).id;
+    const fresh = must(createThinkle({ authorId: me.id, kind: "text", body: "Gerade geteilt", publishedAt: now - 1000 })).id;
+    const foreign = must(createThinkle({ authorId: other.id, kind: "text", body: "Von nebenan", publishedAt: now - 500 })).id;
+    const answer = must(createThinkle({ authorId: me.id, kind: "text", body: "Eine Antwort", replyToId: foreign })).id;
+    const hidden = must(createThinkle({ authorId: me.id, kind: "text", body: "Ausgeblendet", publishedAt: now - 2000 })).id;
+    must(hidePost(hidden, "Verstoß gegen die Richtlinien"));
+
+    const mine = listOwnRecent({ viewer: me });
+    expect(mine.map((post) => post.id)).toEqual([fresh, morning]);
+    expect(mine.every((post) => post.viewer.isAuthor)).toBe(true);
+    for (const absent of [yesterday, foreign, answer, hidden]) expect(mine.map((post) => post.id)).not.toContain(absent);
+    expect(listOwnRecent({ viewer: other }).map((post) => post.id)).toEqual([foreign]);
+    // Wer viel teilt, füllt den Anfang des Stroms trotzdem nicht allein.
+    for (let index = 0; index < 8; index += 1) must(createThinkle({ authorId: me.id, kind: "text", body: `Noch einer ${index}`, publishedAt: now - 100 + index }));
+    expect(listOwnRecent({ viewer: me })).toHaveLength(5);
+    expect(listOwnRecent({ viewer: me })[0]!.body).toBe("Noch einer 7");
+  });
+
+  it("stellt Eigenes voran, ohne etwas doppelt zu zeigen – „Für dich“ selbst bleibt ohne Eigenes", () => {
+    const me = makeUser("teilerin");
+    const friend = makeUser("freundin");
+    must(setFollow(me.id, friend.id));
+    const now = Date.now();
+    const theirs = Array.from({ length: 3 }, (_, index) => must(createThinkle({ authorId: friend.id, kind: "text", body: `Von der Freundin ${index}`, publishedAt: now - 10_000 - index })).id);
+    const own = must(createThinkle({ authorId: me.id, kind: "text", body: "Mein neuer Gedanke" })).id;
+
+    const forMe = listStream({ tab: "fuer-dich", viewer: me, limit: 2 });
+    expect(forMe.posts.map((post) => post.id)).toEqual(theirs.slice(0, 2));
+    const shown = withOwnFirst(forMe, listOwnRecent({ viewer: me }));
+    expect(shown.posts.map((post) => post.id)).toEqual([own, ...theirs.slice(0, 2)]);
+    expect(shown.nextCursor).toBe(forMe.nextCursor);
+    // „Mehr laden“ geht mit dem Cursor der Auswahl weiter und bringt das Vorangestellte nicht noch einmal.
+    const next = listStream({ tab: "fuer-dich", viewer: me, limit: 2, cursor: shown.nextCursor });
+    expect(next.posts.map((post) => post.id)).toEqual([theirs[2]]);
+
+    // Steht der eigene Beitrag ohnehin in der Auswahl (Ersatz „Resonanz“, Reiter „Neu“), erscheint er nur vorn.
+    const newest = listStream({ tab: "neu", viewer: me, limit: 4 });
+    expect(newest.posts.map((post) => post.id)).toContain(own);
+    const merged = withOwnFirst(newest, listOwnRecent({ viewer: me })).posts.map((post) => post.id);
+    expect(merged[0]).toBe(own);
+    expect(merged.filter((id) => id === own)).toHaveLength(1);
+    expect(merged).toHaveLength(newest.posts.length);
+    // Ohne Eigenes bleibt die Auswahl, wie sie ist.
+    expect(withOwnFirst(forMe, [])).toBe(forMe);
+  });
+});
+
+describe("Gedächtnis der Listen: Mehr laden, Beitrag öffnen, zurück", () => {
+  const KEY = "/?tab=neu";
+  let pages: ReturnType<typeof listStream>[];
+
+  beforeAll(() => {
+    const writer = makeUser("stromschreiber");
+    for (let index = 0; index < 7; index += 1) must(createThinkle({ authorId: writer.id, kind: "text", body: `Strom ${index}`, publishedAt: Date.now() + 60_000 + index }));
+    const first = listStream({ tab: "neu", viewer: null, limit: 3 });
+    const second = listStream({ tab: "neu", viewer: null, limit: 3, cursor: first.nextCursor });
+    pages = [first, second];
+    expect(second.nextCursor).not.toBeNull();
+  });
+
+  afterEach(() => {
+    forgetAllPosts();
+    vi.unstubAllGlobals();
+  });
+
+  /** Im Browser: das Gedächtnis lebt im Arbeitsspeicher der Seite. */
+  const inBrowser = () => vi.stubGlobal("window", {});
+
+  it("gibt die nachgeladenen Seiten zurück, wenn die erste Seite noch dieselbe ist", () => {
+    inBrowser();
+    const [first, second] = pages as [ReturnType<typeof listStream>, ReturnType<typeof listStream>];
+    expect(recallPosts(KEY, first)).toBeNull();
+    rememberPosts(KEY, [...first.posts, ...second.posts], second.nextCursor);
+
+    // Zurück auf der Seite: der Server liefert die erste Seite neu (andere Objekte, dieselben Beiträge).
+    const again = listStream({ tab: "neu", viewer: null, limit: 3 });
+    const back = recallPosts(KEY, again)!;
+    expect(back.posts.map((post) => post.id)).toEqual([...first.posts, ...second.posts].map((post) => post.id));
+    expect(back.nextCursor).toBe(second.nextCursor);
+    // Die erste Seite kommt frisch vom Server, nur der Rest aus dem Gedächtnis.
+    again.posts.forEach((post, index) => expect(back.posts[index]).toBe(post));
+    expect(back.posts[3]).toBe(second.posts[0]);
+  });
+
+  it("vergisst alles bei einer anderen ersten Seite, einer anderen Liste oder einem anderen Konto", () => {
+    inBrowser();
+    const [first, second] = pages as [ReturnType<typeof listStream>, ReturnType<typeof listStream>];
+    const all = [...first.posts, ...second.posts];
+    rememberPosts(KEY, all, second.nextCursor);
+    // Ein neuer Beitrag steht vorn, einer wurde gelöscht, die Reihenfolge ist eine andere: nichts wird zusammengeführt.
+    expect(recallPosts(KEY, { posts: [second.posts[0]!, ...first.posts], nextCursor: first.nextCursor })).toBeNull();
+    expect(recallPosts(KEY, { posts: first.posts.slice(1), nextCursor: first.nextCursor })).toBeNull();
+    expect(recallPosts(KEY, { posts: [...first.posts].reverse(), nextCursor: first.nextCursor })).toBeNull();
+    expect(recallPosts(KEY, { posts: [], nextCursor: null })).toBeNull();
+    // Anderer Reiter, andere Liste.
+    expect(recallPosts("/?tab=resonanz", first)).toBeNull();
+    // Wurde nichts nachgeladen, gibt es nichts zurückzugeben.
+    rememberPosts("/themen/zeit", first.posts, first.nextCursor);
+    expect(recallPosts("/themen/zeit", first)).toBeNull();
+    // Nach einer halben Stunde beginnt die Liste von vorn.
+    expect(recallPosts(KEY, first, Date.now() + 29 * 60_000)).not.toBeNull();
+    expect(recallPosts(KEY, first, Date.now() + 31 * 60_000)).toBeNull();
+    // Die Rückkehr selbst verlängert die Frist nicht: die Liste wird dabei nur noch einmal gemerkt.
+    const back = recallPosts(KEY, first, Date.now() + 20 * 60_000)!;
+    rememberPosts(KEY, back.posts, back.nextCursor, Date.now() + 20 * 60_000);
+    expect(recallPosts(KEY, first, Date.now() + 31 * 60_000)).toBeNull();
+    // Kontowechsel: die Karten tragen, was die vorige Person gesehen hat (Resonanz, Bibliothek).
+    forgetAllPosts();
+    expect(recallPosts(KEY, first)).toBeNull();
+  });
+
+  it("merkt sich nur eine Handvoll Listen", () => {
+    inBrowser();
+    const [first, second] = pages as [ReturnType<typeof listStream>, ReturnType<typeof listStream>];
+    const all = [...first.posts, ...second.posts];
+    for (let index = 0; index < 9; index += 1) rememberPosts(`/themen/thema-${index}`, all, null);
+    expect(recallPosts("/themen/thema-0", first)).toBeNull();
+    expect(recallPosts("/themen/thema-8", first)).not.toBeNull();
+    expect(Array.from({ length: 9 }, (_, index) => recallPosts(`/themen/thema-${index}`, first)).filter(Boolean).length).toBeLessThanOrEqual(6);
+  });
+
+  it("merkt sich auf dem Server nichts – dort teilen sich alle denselben Arbeitsspeicher", () => {
+    const [first, second] = pages as [ReturnType<typeof listStream>, ReturnType<typeof listStream>];
+    rememberPosts(KEY, [...first.posts, ...second.posts], second.nextCursor);
+    inBrowser();
+    expect(recallPosts(KEY, first)).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { buttonClass } from "@/components/ui/button";
 import { cx } from "@/components/ui/cx";
@@ -11,6 +11,7 @@ import { plural } from "@/lib/format";
 import type { PostPage } from "@/server/posts/types";
 
 import { PostCard } from "./post-card";
+import { recallPosts, rememberPosts } from "./post-list-memory";
 
 type PostListProps = {
   /** Die erste Seite, vom Server geladen. */
@@ -39,12 +40,41 @@ type PostListProps = {
 const OFFLINE = "Mehr ließ sich gerade nicht laden. Prüf deine Verbindung und versuch es noch einmal.";
 
 /**
+ * Zurück an der alten Stelle einer wiederhergestellten Liste: der Browser stellt die Position
+ * gleich nach dem ersten Zeichnen wieder her. Über eine lange Liste soll er dorthin springen,
+ * nicht sekundenlang gleiten (base.css lässt Sprünge sonst gleiten) – wie Next.js es bei jedem
+ * Seitenwechsel hält. `restored`: die Liste begann mit Gemerktem (post-list-memory.ts).
+ */
+export function useJumpToRestoredPosition(restored: boolean): void {
+  useLayoutEffect(() => {
+    if (!restored) return;
+    const root = document.documentElement;
+    root.style.scrollBehavior = "auto";
+    const release = () => root.style.removeProperty("scroll-behavior");
+    const timer = window.setTimeout(release, 500);
+    return () => {
+      window.clearTimeout(timer);
+      release();
+    };
+  }, [restored]);
+}
+
+/**
  * Beiträge untereinander, mit „Mehr laden“: die nächste Seite kommt über eine Server Action
  * und wird angehängt – ohne Doppelte, ohne dass die Seite springt. Dieselbe Liste dient dem
  * Denkraum, Themenseiten, Profilen und der Bibliothek; nur der Lader ist ein anderer.
+ *
+ * Nachgeladenes bleibt gemerkt (post-list-memory.ts): wer einen Beitrag öffnet und zurückgeht,
+ * findet die Liste so lang wie zuvor und landet wieder an seiner Stelle.
  */
 export function PostList({ initial, loadMore, pageHref, guest = false, label = "Strom", empty, className }: PostListProps) {
-  const [state, setState] = useState({ posts: initial.posts, cursor: initial.nextCursor, from: initial });
+  const memoryKey = pageHref ?? label;
+  const [state, setState] = useState(() => {
+    // Zurück auf der Seite: beginnt die erste Seite wie zuvor, stehen die nachgeladenen Karten
+    // schon beim ersten Zeichnen wieder da.
+    const known = recallPosts(memoryKey, initial);
+    return { posts: known?.posts ?? initial.posts, cursor: known ? known.nextCursor : initial.nextCursor, from: initial, restored: known !== null };
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
@@ -54,10 +84,18 @@ export function PostList({ initial, loadMore, pageHref, guest = false, label = "
 
   // Eine neue erste Seite vom Server (anderer Reiter, neu geladen) ersetzt alles Nachgeladene.
   if (state.from !== initial) {
-    setState({ posts: initial.posts, cursor: initial.nextCursor, from: initial });
+    setState({ posts: initial.posts, cursor: initial.nextCursor, from: initial, restored: false });
     setError(null);
     setStatus("");
   }
+
+  useJumpToRestoredPosition(state.restored);
+
+  // Was die Liste zeigt, bleibt für die Rückkehr gemerkt – auch die frische erste Seite: sie
+  // überschreibt, was zu einer früheren gehörte.
+  useEffect(() => {
+    rememberPosts(memoryKey, state.posts, state.cursor);
+  }, [memoryKey, state.posts, state.cursor]);
 
   // Gibt es nach dem Nachladen keinen Knopf mehr, geht der Fokus zum ersten neuen Beitrag.
   useEffect(() => {

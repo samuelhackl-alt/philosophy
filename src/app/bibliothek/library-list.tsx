@@ -3,7 +3,8 @@
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { setBookmarkAction } from "@/app/_actions/posts";
-import { PostList } from "@/components/post/post-list";
+import { PostList, useJumpToRestoredPosition } from "@/components/post/post-list";
+import { recallPosts } from "@/components/post/post-list-memory";
 import { buttonClass } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { useLoginPrompt } from "@/components/ui/login-prompt-dialog";
@@ -24,6 +25,9 @@ type Removed = { post: PostView; index: number };
 
 const OFFLINE = "Das hat gerade nicht geklappt. Prüf deine Verbindung und versuch es noch einmal.";
 
+/** Adresse der Liste – unter ihr merkt sich <PostList>, was nachgeladen wurde. */
+const LIBRARY_HREF = "/bibliothek";
+
 /**
  * Die Bibliothek als Liste. Sie benutzt <PostList> und ergänzt, was nur hier gilt: wer das
  * Lesezeichen eines Beitrags löst, nimmt ihn aus der Liste – mit „Rückgängig“, falls es ein
@@ -34,12 +38,16 @@ const OFFLINE = "Das hat gerade nicht geklappt. Prüf deine Verbindung und versu
  * über alle geladenen Beiträge: <PostList> bekommt sie nach jeder Änderung als neue erste Seite.
  */
 export function LibraryList({ initial, loadMore, empty }: LibraryListProps) {
-  const [page, setPage] = useState<{ view: PostPage; from: PostPage }>({ view: initial, from: initial });
+  // Zurück in der Bibliothek (nach „Mehr laden“ und dem Öffnen eines Beitrags): die Liste ist so
+  // lang wie zuvor – und das Buch über alle geladenen Beiträge beginnt mit demselben Stand.
+  const [page, setPage] = useState<{ view: PostPage; from: PostPage }>(() => ({ view: recallPosts(LIBRARY_HREF, initial) ?? initial, from: initial }));
   const [removed, setRemoved] = useState<Removed | null>(null);
   const [undoing, setUndoing] = useState(false);
   // Entfernen und Zurückholen laufen nacheinander, nie durcheinander.
   const queue = useRef<Promise<void>>(Promise.resolve());
-  const known = useRef<PostPage>(initial);
+  const known = useRef<PostPage>(page.view);
+  const [restored] = useState(() => page.view !== initial);
+  useJumpToRestoredPosition(restored);
   const undoRef = useRef<HTMLButtonElement>(null);
   const focusUndo = useRef(false);
   const toast = useToast();
@@ -166,7 +174,7 @@ export function LibraryList({ initial, loadMore, empty }: LibraryListProps) {
           </p>
         ) : null}
       </div>
-      <PostList initial={page.view} loadMore={more} pageHref="/bibliothek" label="Deine Bibliothek" empty={empty} />
+      <PostList initial={page.view} loadMore={more} pageHref={LIBRARY_HREF} label="Deine Bibliothek" empty={empty} />
     </div>
   );
 }

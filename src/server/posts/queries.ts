@@ -196,6 +196,34 @@ export function listStream({ tab, viewer, limit, cursor }: StreamOptions): PostP
   return pageByTime(base, viewer, size, cursor);
 }
 
+/** So viel Eigenes steht höchstens vorn. */
+const OWN_RECENT_LIMIT = 5;
+
+/**
+ * Eigene Beiträge der obersten Ebene aus den letzten 24 Stunden, Neuestes zuerst (höchstens fünf).
+ * Der Denkraum stellt sie auf „Für dich“ der Auswahl voran: wer gerade etwas geteilt hat, sieht
+ * es dort als Blase und im Strom. `listStream` selbst bleibt ohne Eigenes.
+ */
+export function listOwnRecent(options: { viewer: NonNullable<ViewerRef>; now?: number }): PostView[] {
+  const since = (options.now ?? Date.now()) - DAY;
+  const rows = selectPosts()
+    .where(and(isPublic, isTopLevel, eq(posts.authorId, options.viewer.id), gt(posts.publishedAt, since)))
+    .orderBy(desc(posts.publishedAt), desc(posts.id))
+    .limit(OWN_RECENT_LIMIT)
+    .all();
+  return hydratePosts(rows, options.viewer);
+}
+
+/**
+ * Stellt Eigenes einer Seite voran, ohne etwas doppelt zu zeigen. Der Cursor bleibt der der Seite:
+ * „Mehr laden“ geht dort weiter, wo die Auswahl endet.
+ */
+export function withOwnFirst(page: PostPage, own: PostView[]): PostPage {
+  if (own.length === 0) return page;
+  const ownIds = new Set(own.map((post) => post.id));
+  return { posts: [...own, ...page.posts.filter((post) => !ownIds.has(post.id))], nextCursor: page.nextCursor };
+}
+
 export type AuthorTab = "thinkles" | "essays" | "antworten";
 
 export function listByAuthor(options: { authorId: string; tab: AuthorTab; viewer: ViewerRef; limit?: number; cursor?: string | null }): PostPage {

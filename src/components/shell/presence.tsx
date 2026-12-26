@@ -13,7 +13,9 @@ import { formatNumber } from "@/lib/format";
  * bleibt leer oder beim letzten Stand.
  *
  * Gäste bekommen eine zufällige Kennung, die nur im Arbeitsspeicher dieses Tabs lebt – kein
- * Cookie, kein Speicher, nach dem Schließen ist sie weg.
+ * Cookie, kein Speicher, nach dem Schließen ist sie weg. Damit ein Neuladen nicht als weiterer
+ * Mensch zählt (die neue Seite hat eine neue Kennung), verabschiedet sich die alte Seite beim
+ * Verlassen (`pagehide`): der Server streicht ihren Eintrag sofort, statt 75 Sekunden zu warten.
  */
 type PresenceValue = {
   /** Menschen, die gerade da sind; `null`, solange noch keine Antwort kam */
@@ -82,12 +84,15 @@ export function PresenceProvider({ signedIn, initialUnread, children }: Presence
     let pause = BEAT_MS;
     let running = false;
     let again = false;
+    let inFlight: AbortController | null = null;
 
     async function beat(): Promise<boolean> {
       const watched = postId.current;
       const body: { guest?: string; postId?: string } = {};
       if (!signedIn) body.guest = guestId.current ??= randomGuestId();
       if (watched) body.postId = watched;
+      const request = new AbortController();
+      inFlight = request;
       try {
         const response = await fetch("/api/pulse", {
           method: "POST",
@@ -95,6 +100,7 @@ export function PresenceProvider({ signedIn, initialUnread, children }: Presence
           body: JSON.stringify(body),
           credentials: "same-origin",
           cache: "no-store",
+          signal: request.signal,
         });
         if (!response.ok) {
           discardBody(response);
@@ -113,6 +119,8 @@ export function PresenceProvider({ signedIn, initialUnread, children }: Presence
         return true;
       } catch {
         return false; // offline, Endpunkt nicht erreichbar: still bleiben
+      } finally {
+        if (inFlight === request) inFlight = null;
       }
     }
 
@@ -146,13 +154,36 @@ export function PresenceProvider({ signedIn, initialUnread, children }: Presence
       else clearTimeout(timer);
     }
 
+    // Die Seite geht (schließen, neu laden, fremde Adresse): der Gast meldet sich ab. sendBeacon
+    // übersteht das Entladen der Seite. Ein Herzschlag, der gerade unterwegs ist, wird abgebrochen,
+    // damit er den Eintrag nicht nach dem Abschied wieder anlegt.
+    function onPageHide() {
+      clearTimeout(timer);
+      const guest = signedIn ? null : guestId.current;
+      if (!guest) return;
+      inFlight?.abort();
+      try {
+        navigator.sendBeacon("/api/pulse", JSON.stringify({ guest, leave: true }));
+      } catch {
+        // ohne sendBeacon gilt wie bisher das Fenster von 75 Sekunden
+      }
+    }
+    // Aus dem Zwischenspeicher des Browsers zurück (Zurück-Taste): dieselbe Seite, dieselbe Kennung – gleich wieder melden.
+    function onPageShow(event: PageTransitionEvent) {
+      if (event.persisted) void run();
+    }
+
     beatNow.current = () => void run();
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
     void run();
     return () => {
       stopped = true;
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
       beatNow.current = () => {};
     };
   }, [signedIn]);

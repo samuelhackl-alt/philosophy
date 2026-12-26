@@ -161,8 +161,9 @@ export default async function PrivacyPage() {
             davon nur einen Prüfwert.
           </p>
           <p>
-            „Gerade da“ heißt: in den letzten 75 Sekunden gemeldet. Einträge, die älter als zehn Minuten sind, werden gelöscht. Ein
-            Verlauf deiner Besuche entsteht nicht.
+            „Gerade da“ heißt: in den letzten 75 Sekunden gemeldet. Schließt du als Gast die Seite oder lädst sie neu, meldet dein
+            Browser das, und dein Eintrag wird sofort gelöscht. Alle übrigen Einträge werden gelöscht, sobald sie älter als zehn
+            Minuten sind. Ein Verlauf deiner Besuche entsteht nicht.
           </p>
         </TextSection>
 

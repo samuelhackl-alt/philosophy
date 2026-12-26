@@ -6,6 +6,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import { flushSync } from "react-dom";
 
 import { loadReplyTargetAction } from "@/app/_actions/compose";
+import { forgetAllPosts } from "@/components/post/post-list-memory";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/dialog";
@@ -144,6 +145,8 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
   if (seenViewer !== viewerId) {
     setSeenViewer(viewerId);
     setDrafts(createDraftStore());
+    // Auch die gemerkten Listen: ihre Karten zeigen Resonanz und Bibliothek der vorigen Person.
+    forgetAllPosts();
     if (opening) close();
   }
 

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { getViewer } from "@/server/auth/viewer";
-import { isGuestId, isPresencePostId, presenceKey, PULSE_RATE, recordPulse } from "@/server/presence";
+import { isGuestId, isPresencePostId, leavePresence, presenceKey, PULSE_RATE, recordPulse } from "@/server/presence";
 import { rateLimit } from "@/server/rate-limit";
 import { clientKey, verifyOrigin } from "@/server/request";
 
@@ -15,6 +15,8 @@ const baseHeaders = { "Cache-Control": "no-store", "X-Content-Type-Options": "no
 const bodySchema = z.object({
   guest: z.string().refine(isGuestId).optional(),
   postId: z.string().refine(isPresencePostId).optional(),
+  /** Abschied: die Seite mit diesem Gastwert wird geschlossen oder neu geladen */
+  leave: z.literal(true).optional(),
 });
 
 function refuse(status: number, error: string, extra: Record<string, string> = {}): Response {
@@ -45,6 +47,10 @@ async function readSmallBody(request: Request): Promise<string | null> {
 /**
  * Herzschlag der Anwesenheit. Antwort: `{ online, here, unread }` – `here` nur mit `postId`,
  * `unread` (ungelesene Mitteilungen) nur für Mitglieder.
+ *
+ * Mit `{ guest, leave: true }` verabschiedet sich die Seite eines Gastes (navigator.sendBeacon
+ * bei `pagehide`): die Zeile zu genau diesem Gastwert wird entfernt, die Antwort ist leer (204).
+ * Der Abschied geht durch dieselbe Herkunftsprüfung und dieselbe Grenze je Anschluss.
  */
 export async function POST(request: Request): Promise<Response> {
   if (!verifyOrigin(request)) return refuse(403, "Diese Anfrage kam nicht von dieser Seite.");
@@ -67,6 +73,12 @@ export async function POST(request: Request): Promise<Response> {
   const parsed = bodySchema.safeParse(json);
   if (!parsed.success) return refuse(400, "Die Anfrage hat nicht die erwartete Form.");
 
+  if (parsed.data.leave) {
+    // Gilt dem Gastwert, nicht der Sitzung: die Zeile eines Kontos bleibt unberührt.
+    leavePresence({ guest: parsed.data.guest ?? null, client });
+    return new Response(null, { status: 204, headers: baseHeaders });
+  }
+
   const viewer = await getViewer();
   const who = { userId: viewer?.id ?? null, guest: viewer ? null : (parsed.data.guest ?? null) };
   const key = presenceKey(who);
@@ -75,6 +87,6 @@ export async function POST(request: Request): Promise<Response> {
     if (!perPresence.ok) return refuse(429, "Zu viele Anfragen. Bitte später erneut.", { "Retry-After": String(perPresence.retryAfterSeconds) });
   }
 
-  const answer = recordPulse({ ...who, postId: parsed.data.postId ?? null });
+  const answer = recordPulse({ ...who, postId: parsed.data.postId ?? null, client });
   return Response.json(answer, { headers: baseHeaders });
 }

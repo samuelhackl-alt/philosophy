@@ -6,7 +6,8 @@ import { dataDir, seedDemoContent, signInAs, uniqueName, watchForProblems } from
 
 /**
  * Themen und Köpfe: einem Thema folgen und es zuerst finden, Beiträge nach Resonanz ordnen,
- * einem Kopf folgen, die Reiter eines Profils, ein Profil melden, „Mehr laden“ bei den Köpfen.
+ * einem Kopf folgen, die Reiter eines Profils, ein Profil melden, „Mehr laden“ bei den Köpfen –
+ * und der Strom (dieselbe Liste wie auf Themenseiten und Profilen) nach „Mehr laden“ und „Zurück“.
  */
 
 /** Ein Beispielprofil mit Thinkles, einem Essay und Antworten (aus den Beispielinhalten). */
@@ -219,5 +220,43 @@ test("„Mehr laden“ bei den Köpfen", async ({ page, context }) => {
   await tabs.getByRole("link", { name: "Folgende" }).click();
   await expect(page).toHaveURL(/\/koepfe\?sort=folgende$/);
   await expect(rows).toHaveCount(20);
+  expectNoProblems(problems);
+});
+
+test("Strom: „Mehr laden“, einen Beitrag öffnen, zurück – die Liste ist so lang wie zuvor, der Beitrag steht im Bild", async ({ page }) => {
+  const problems = watchForProblems(page);
+  // Eine Seite fasst 20 Beiträge; die Beispielinhalte füllen mehr als zwei.
+  expect(Number(readFromDb("select count(*) from posts where status = 'published' and is_reply = 0"))).toBeGreaterThan(40);
+
+  await page.goto("/?tab=neu&ansicht=strom");
+  const cards = page.locator(".stream > article");
+  await expect(cards).toHaveCount(20);
+  const more = page.getByRole("link", { name: "Mehr laden" });
+  await more.click();
+  await expect(cards).toHaveCount(40);
+  await more.click();
+  await expect.poll(() => cards.count()).toBeGreaterThan(40);
+  const loaded = await cards.count();
+  const ids = await cards.evaluateAll((nodes) => nodes.map((node) => node.id));
+
+  // Ein Beitrag kurz vor dem Ende: öffnen …
+  const target = cards.nth(loaded - 3);
+  const targetId = await target.getAttribute("id");
+  const link = target.locator('a[href^="/t/"], a[href^="/essay/"]').first();
+  const href = (await link.getAttribute("href")) ?? "";
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`${href.split("#")[0]}$`));
+  await expect(page.locator("h1")).toHaveCount(1);
+
+  // … und zurück: alles Nachgeladene ist wieder da, in derselben Reihenfolge, und der Beitrag ist zu sehen.
+  await page.goBack();
+  await expect(page).toHaveURL(/\?tab=neu&ansicht=strom$/);
+  await expect(cards).toHaveCount(loaded);
+  expect(await cards.evaluateAll((nodes) => nodes.map((node) => node.id))).toEqual(ids);
+  await expect(page.locator(`#${targetId}`)).toBeInViewport();
+
+  // Ein anderer Reiter beginnt mit seiner ersten Seite, nicht mit der gemerkten Liste.
+  await page.goto("/?tab=resonanz&ansicht=strom");
+  await expect(cards).toHaveCount(20);
   expectNoProblems(problems);
 });

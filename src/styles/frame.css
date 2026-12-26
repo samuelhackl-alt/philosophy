@@ -629,6 +629,23 @@ body:has(.page--bare) .topbar--app,
   .sidecol > .sideblock:first-child {
     margin-top: 0;
   }
+  /* Seitenspalte über dem Inhalt (asideOn="above"): der Seitenkopf steht im Dokument vor ihr und
+     hier über der Hauptspalte; die Seitenspalte läuft rechts an beiden Zeilen entlang. Die zweite
+     Zeile nimmt, was eine höhere Seitenspalte an Platz braucht – der Kopf bleibt so hoch, wie er ist. */
+  .page--split > .page__grid:has(> .pagehead) {
+    grid-template-rows: auto 1fr;
+  }
+  .page--split > .page__grid > .pagehead {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+  .page--split > .page__grid > .pagehead ~ .maincol {
+    grid-row: 2;
+  }
+  .page--split > .page__grid > .pagehead ~ .sidecol {
+    grid-row: 1 / span 2;
+  }
   .page--sub .sidecol {
     padding-top: 22px;
   }

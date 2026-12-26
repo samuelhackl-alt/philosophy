@@ -95,26 +95,42 @@ async function shareAudioFile(page: Page, caption: string, seconds: number): Pro
 }
 
 test.describe("Thinkle erstellen", () => {
-  test("Text aus dem Blatt teilen und unter „Neu“ finden", async ({ page, context }) => {
+  test("Text aus dem Blatt teilen: die neue Blase wächst ins Feld, der Strom beginnt mit ihr – auch unter „Neu“", async ({ page, context }) => {
     const problems = watchForProblems(page);
     await signInAs(context, uniqueName("texterin"));
-    const text = `Ein Gedanke braucht Widerspruch, sonst bleibt er eine Meinung. ${uniqueName("t")}`;
+    const mark = uniqueName("t");
+    const text = `Widerspruch ${mark} braucht ein Gedanke, sonst bleibt er eine Meinung.`;
 
+    // Der Denkraum eines neuen Mitglieds: Reiter „Für dich“, noch still.
     await openPage(page, "/");
+    await expect(page.getByRole("navigation", { name: "Auswahl im Denkraum" }).filter({ visible: true }).getByRole("link", { name: "Für dich" })).toHaveAttribute("aria-current", "page");
+    const field = page.getByRole("list", { name: /Thinkles als Blasen/ });
+    await expect(field.getByRole("link", { name: new RegExp(mark) })).toHaveCount(0);
+
     await createLink(page).click();
     const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
     await expect(sheet).toBeVisible();
     await expect(page).toHaveURL(/\/$/);
 
-    const field = sheet.getByRole("textbox", { name: "Dein Gedanke" });
-    await expect(field).toBeFocused();
-    await field.fill(text);
+    const input = sheet.getByRole("textbox", { name: "Dein Gedanke" });
+    await expect(input).toBeFocused();
+    await input.fill(text);
     await sheet.getByRole("button", { name: "Teilen" }).click();
 
     await expect(sheet).toBeHidden();
     const toast = page.locator(".toast").filter({ hasText: "Geteilt" });
     await expect(toast).toBeVisible();
     await expect(toast.getByRole("link", { name: "Ansehen" })).toHaveAttribute("href", /^\/t\/[A-Za-z0-9_-]+$/);
+
+    // Ohne Neuladen, auf dem Reiter, auf dem man ist: die eigene Thinkle steht als Blase im Feld …
+    await expect(field.getByRole("link", { name: new RegExp(mark) })).toBeVisible();
+    // … und der Strom beginnt mit ihr (am iPhone liegt er hinter „Strom“).
+    await page.goto("/?ansicht=strom");
+    const stream = page.locator(".stream > article");
+    await expect(stream.first()).toContainText(text);
+    await expect(stream.filter({ hasText: mark })).toHaveCount(1);
+    // Wer noch niemandem folgt, behält die Einladung, Themen und Köpfe zu wählen.
+    await expect(page.getByRole("heading", { name: "Dein Denkraum ist noch still." })).toBeVisible();
 
     await page.goto("/?tab=neu&ansicht=strom");
     await expect(page.locator("article").filter({ hasText: text }).first()).toBeVisible();
