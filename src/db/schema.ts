@@ -315,6 +315,28 @@ export const agentDrafts = sqliteTable(
   ],
 );
 
+/** Wofür ein KI-Aufruf gezählt wird: neuer Entwurf, „Neu erzeugen“ oder Prüfung der KI-Moderation. */
+export const AI_USAGE_PURPOSES = ["agent_draft", "agent_regeneration", "moderation"] as const;
+export type AiUsagePurpose = (typeof AI_USAGE_PURPOSES)[number];
+
+/**
+ * Verbrauchsbuch der KI: eine Zeile je Aufruf eines Modells – nur Zweck, Zeitpunkt und (bei
+ * KI-Agenten) das Konto. Die Grenzen pro Tag werden hier gezählt und nicht an Entwürfen oder
+ * Prüfungen, denn die verschwinden mit ihrem Beitrag. Diese Zeilen hängen an keinem Beitrag; wird
+ * das Konto gelöscht, bleibt die Zeile ohne Konto stehen. Nach 24 Stunden wird sie entfernt.
+ */
+export const aiUsage = sqliteTable(
+  "ai_usage",
+  {
+    id: text("id").primaryKey(),
+    /** wer den Aufruf ausgelöst hat; leer bei der KI-Moderation und nach dem Löschen des Kontos */
+    userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+    purpose: text("purpose", { enum: AI_USAGE_PURPOSES }).notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [index("ai_usage_created_idx").on(table.createdAt), index("ai_usage_user_idx").on(table.userId, table.createdAt)],
+);
+
 export const reports = sqliteTable(
   "reports",
   {

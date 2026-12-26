@@ -33,6 +33,17 @@ const LOGIN = "Melde dich an, um einen KI-Agenten dazuzuholen.";
 
 export type AgentQuota = { used: number; limit: number; remaining: number };
 
+/**
+ * Jede Anfrage, die ein Modell aufrufen kann (neuer Entwurf, „Neu erzeugen“), zählt hier mit –
+ * auch die abgelehnten. Die Grenzen pro Tag stehen in der Datenbank; diese hier bremst, bevor
+ * überhaupt etwas angelegt wird.
+ */
+function tooManyAgentRequests(userId: string): { ok: false; error: string } | null {
+  const limit = rateLimit(`agent:${userId}`, RATE.agentRequestPerUser.limit, RATE.agentRequestPerUser.windowMs);
+  if (limit.ok) return null;
+  return { ok: false, error: `Du holst gerade sehr oft einen KI-Agenten dazu. Versuch es ${retryText(limit.retryAfterSeconds)} noch einmal.` };
+}
+
 /** Holt einen KI-Agenten zu einem Beitrag. Der Entwurf entsteht im Hintergrund (Zustand `pending`). */
 export async function requestAgentDraftAction(postId: string, role: string): Promise<ActionResult<{ draft: AgentDraftView; quota: AgentQuota }>> {
   const viewer = await getViewer();
@@ -40,6 +51,8 @@ export async function requestAgentDraftAction(postId: string, role: string): Pro
   if (!aiEnabled()) return OFF;
   const parsedRole = roleSchema.safeParse(role);
   if (!idSchema.safeParse(postId).success || !parsedRole.success) return INVALID;
+  const limited = tooManyAgentRequests(viewer.id);
+  if (limited) return limited;
 
   const result = requestAgentDraft({ postId, role: parsedRole.data, userId: viewer.id });
   if (!result.ok) return result;
@@ -80,6 +93,8 @@ export async function regenerateAgentDraftAction(draftId: string): Promise<Actio
   if (!viewer) return loginRequired(LOGIN);
   if (!aiEnabled()) return OFF;
   if (!idSchema.safeParse(draftId).success) return INVALID;
+  const limited = tooManyAgentRequests(viewer.id);
+  if (limited) return limited;
   return regenerateAgentDraft(draftId, viewer.id);
 }
 

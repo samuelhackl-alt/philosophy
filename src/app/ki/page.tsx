@@ -176,7 +176,17 @@ export default function AiTransparencyPage() {
           <p>
             Zu einem Entwurf speichert die Plattform: wer ihn angefordert hat, zu welchem Beitrag, die Rolle, den Text, den Stand,
             den Zeitpunkt, das Modell, das geantwortet hat, und die Zahl der verbrauchten Token. Verwirfst du einen Entwurf, wird sein
-            Text gelöscht; der Eintrag selbst bleibt, damit die Grenze pro Tag gezählt werden kann.
+            Text gelöscht; der Eintrag bleibt ohne Text. Wird der Beitrag gelöscht, zu dem ein Entwurf gehört, oder dein Konto,
+            verschwinden auch die Einträge dazu.
+          </p>
+          <p>
+            Für die Grenzen pro Tag führt die Plattform daneben ein Verbrauchsbuch: je Aufruf eines Modells – neuer Entwurf, neuer
+            Versuch oder Prüfung der KI-Moderation – eine Zeile mit Zweck und Zeitpunkt. Bei KI-Agenten steht das Konto dabei, das
+            den Agenten dazugeholt hat; bei der KI-Moderation steht kein Konto dabei. Text und Beitrag stehen nie darin. Eine Zeile
+            zählt 24 Stunden lang und bleibt so lange auch dann, wenn du den Entwurf verwirfst oder den Beitrag löschst – sonst
+            ließe sich die Grenze durch Löschen umgehen. Löschst du dein Konto, bleibt die Zeile ohne Konto stehen und zählt nur
+            noch für die Grenze der ganzen Plattform. Zeilen, die älter als 24 Stunden sind, löscht der Server beim nächsten
+            KI-Aufruf.
           </p>
           <p>
             Die Anfrage an das Modell wird auf dem Server nicht gespeichert und nicht protokolliert. Im Protokoll des Servers steht je
@@ -188,9 +198,16 @@ export default function AiTransparencyPage() {
           <TextFacts
             machine
             items={[
-              { term: `${n(RATE.agentPerUserPerDay)} Entwürfe`, text: "kann ein Mitglied in 24 Stunden anfordern." },
+              {
+                term: `${n(RATE.agentPerUserPerDay)} Entwürfe`,
+                text: "kann ein Mitglied in 24 Stunden anfordern. Verworfene Entwürfe und Entwürfe zu gelöschten Beiträgen zählen mit.",
+              },
               { term: `${n(RATE.agentGlobalPerDay)} Entwürfe`, text: "entstehen in 24 Stunden höchstens auf der ganzen Plattform." },
               { term: `${n(RATE.agentRegenerations)} neue Versuche`, text: "gibt es je Entwurf." },
+              {
+                term: `${n(RATE.agentRequestPerUser.limit)} Anfragen`,
+                text: `an KI-Agenten nimmt die Plattform von einem Mitglied in ${n(RATE.agentRequestPerUser.windowMs / 60_000)} Minuten an – neue Entwürfe und neue Versuche zusammen.`,
+              },
               { term: "1 offener Entwurf", text: "je Mitglied und Beitrag: erst freigeben oder verwerfen, dann der nächste." },
               {
                 term: `${n(MODERATION_REVIEWS_PER_DAY)} Prüfungen`,
@@ -220,7 +237,9 @@ export default function AiTransparencyPage() {
           </p>
           <p>
             Gespeichert werden die Empfehlung mit Regel und Begründung, das Modell, die Zahl der Token und die Entscheidung der
-            Moderation mit Zeitpunkt.
+            Moderation mit Zeitpunkt. Wird der geprüfte Beitrag gelöscht, verschwindet auch die Empfehlung; im{" "}
+            <a href="#gespeichert">Verbrauchsbuch</a> bleibt für 24 Stunden die Zeile, dass geprüft wurde – ohne Beitrag und ohne
+            Konto.
           </p>
         </TextSection>
       </TextBody>

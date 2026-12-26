@@ -25,7 +25,8 @@ import {
 } from "@/server/ai";
 import { moderationSystemPrompt } from "@/server/ai/prompt";
 import { listNotifications } from "@/server/notifications";
-import { createThinkle, hidePost } from "@/server/posts/mutations";
+import { deleteAccount } from "@/server/auth/accounts";
+import { createThinkle, deletePost, hidePost } from "@/server/posts/mutations";
 import { getPost } from "@/server/posts/queries";
 
 import { makeUser } from "../helpers/factories";
@@ -54,6 +55,11 @@ function report(postId: string, reporter: Person, details = ""): string {
   return id;
 }
 
+/** Trägt eine frühere Prüfung ins Verbrauchsbuch ein. */
+function logUsage(createdAt: number): void {
+  db.insert(schema.aiUsage).values({ id: newId(), userId: null, purpose: "moderation", createdAt }).run();
+}
+
 /** Anbieter, der ein beliebiges Objekt als „Empfehlung“ liefert. */
 function fakeProvider(answer: unknown): AiProvider & { requests: AiRequest[] } {
   const requests: AiRequest[] = [];
@@ -78,6 +84,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  db.delete(schema.aiUsage).run();
   db.delete(schema.moderationReviews).run();
   db.delete(schema.reports).run();
   db.delete(schema.notifications).run();
@@ -155,15 +162,38 @@ describe("Empfehlung der KI-Moderation", () => {
     expect(errorOf(requestModerationReview({ postId: rootId, trigger: "laune" as never }))).toMatch(/Unbekannter Anlass/);
 
     const now = Date.now();
-    const many = Array.from({ length: MODERATION_REVIEWS_PER_DAY }, (_, index) => ({
-      id: newId(),
-      postId: insultId,
-      trigger: "report" as const,
-      status: "failed" as const,
-      createdAt: now - index,
-    }));
-    for (let index = 0; index < many.length; index += 50) db.insert(schema.moderationReviews).values(many.slice(index, index + 50)).run();
+    for (let index = 0; index < MODERATION_REVIEWS_PER_DAY; index++) logUsage(now - index);
     expect(errorOf(requestModerationReview({ postId: rootId, trigger: "report" }))).toMatch(/sehr viele Beiträge geprüft/);
+  });
+
+  it("zählt die Tagesgrenze weiter, wenn geprüfte Beiträge oder Konten gelöscht werden", async () => {
+    const now = Date.now();
+    for (let index = 0; index < MODERATION_REVIEWS_PER_DAY - 2; index++) logUsage(now - index);
+
+    // Zwei echte Prüfungen füllen die Grenze: eine zu einem Beitrag, der gleich gelöscht wird,
+    // eine zu einem Beitrag, dessen Konto gleich gelöscht wird.
+    const gast = makeUser(`geht${newId(6)}`);
+    const vonGast = thinkle(gast, "Ein Beitrag von jemandem, der gleich wieder geht.", rootId);
+    must(requestModerationReview({ postId: insultId, trigger: "report" }, { start: false }));
+    must(requestModerationReview({ postId: vonGast, trigger: "manual" }, { start: false }));
+    expect(errorOf(requestModerationReview({ postId: fineId, trigger: "report" }))).toMatch(/sehr viele Beiträge geprüft/);
+
+    must(await deletePost(insultId, tariq));
+    await deleteAccount(gast.id);
+    expect(db.select().from(schema.moderationReviews).all()).toHaveLength(0);
+
+    expect(errorOf(requestModerationReview({ postId: fineId, trigger: "report" }))).toMatch(/sehr viele Beiträge geprüft/);
+    // Im Verbrauchsbuch steht bei der KI-Moderation kein Konto.
+    const rows = db.select({ userId: schema.aiUsage.userId, purpose: schema.aiUsage.purpose }).from(schema.aiUsage).all();
+    expect(rows).toHaveLength(MODERATION_REVIEWS_PER_DAY);
+    expect(rows.every((row) => row.userId === null && row.purpose === "moderation")).toBe(true);
+  });
+
+  it("zählt eine wiederverwendete Empfehlung nicht noch einmal", async () => {
+    const first = must(requestModerationReview({ postId: insultId, trigger: "report" }, { start: false }));
+    await runModerationReview(first.id);
+    expect(must(requestModerationReview({ postId: insultId, trigger: "report" }, { start: false })).reused).toBe(true);
+    expect(db.select().from(schema.aiUsage).all()).toHaveLength(1);
   });
 
   it("verknüpft nur Meldungen, die zu dem Beitrag gehören", async () => {

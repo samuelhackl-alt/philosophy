@@ -4,15 +4,13 @@ import { gt, sql } from "drizzle-orm";
 
 import { db, schema } from "@/db";
 import { env, isProduction } from "@/lib/env";
-import { aiEnabled, getAiProvider, MODERATION_REVIEWS_PER_DAY } from "@/server/ai";
+import { AI_USAGE_WINDOW_MS, aiEnabled, countAiUsage, getAiProvider, MODERATION_REVIEWS_PER_DAY } from "@/server/ai";
 import { DEFAULT_AI_MODEL } from "@/server/ai/anthropic";
 import { MOCK_MODEL } from "@/server/ai/mock";
 import { type DemoStats, demoStats } from "@/server/demo";
 import { mailIsConfigured } from "@/server/mail";
 
 const { moderationReviews, agentDrafts } = schema;
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type OperationsView = {
   ai:
@@ -23,7 +21,7 @@ export type OperationsView = {
         provider: string;
         isMock: boolean;
         model: string;
-        /** Verbrauch der letzten 24 Stunden */
+        /** Verbrauch der letzten 24 Stunden; die Zahlen kommen aus dem Verbrauchsbuch, wie die Grenzen */
         reviews: number;
         reviewLimit: number;
         agentDrafts: number;
@@ -41,17 +39,17 @@ export function getOperations(now: number = Date.now()): OperationsView {
   const demo = demoStats();
   if (!aiEnabled()) return { ai: { enabled: false }, mail, demo };
 
-  const since = now - DAY_MS;
+  const since = now - AI_USAGE_WINDOW_MS;
+  // Token stehen nur an Entwürfen und Prüfungen; ist deren Beitrag gelöscht, fehlen sie hier.
   const usage = (table: typeof moderationReviews | typeof agentDrafts) =>
     db
       .select({
-        total: sql<number>`count(*)`,
         input: sql<number>`coalesce(sum(${table.inputTokens}), 0)`,
         output: sql<number>`coalesce(sum(${table.outputTokens}), 0)`,
       })
       .from(table)
       .where(gt(table.createdAt, since))
-      .get() ?? { total: 0, input: 0, output: 0 };
+      .get() ?? { input: 0, output: 0 };
   const reviews = usage(moderationReviews);
   const drafts = usage(agentDrafts);
 
@@ -63,9 +61,9 @@ export function getOperations(now: number = Date.now()): OperationsView {
       provider,
       isMock,
       model: isMock ? MOCK_MODEL : (env.AI_MODEL ?? DEFAULT_AI_MODEL),
-      reviews: reviews.total,
+      reviews: countAiUsage("moderation", since),
       reviewLimit: MODERATION_REVIEWS_PER_DAY,
-      agentDrafts: drafts.total,
+      agentDrafts: countAiUsage("agent_draft", since),
       inputTokens: reviews.input + drafts.input,
       outputTokens: reviews.output + drafts.output,
     },

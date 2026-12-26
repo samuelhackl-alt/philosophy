@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, count, desc, eq, gt, inArray, isNotNull, isNull, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, type SQL } from "drizzle-orm";
 
 import { reportReasonLabels } from "@/config/site";
 import { db, schema } from "@/db";
@@ -15,6 +15,7 @@ import { buildModerationPrompt, checkModerationOutput, MODERATION_JSON_SCHEMA, t
 import { aiEnabled, getAiProvider, logAiCall } from "./provider";
 import { forgetRun, isRunActive, markScheduled, runningWork, startRun, trackRun } from "./runs";
 import { toAiError } from "./types";
+import { AI_USAGE_WINDOW_MS, countAiUsage, recordAiUsage } from "./usage";
 
 /**
  * KI-Moderation: Die KI prüft einen Beitrag gegen die Richtlinien und gibt eine Empfehlung ab –
@@ -27,8 +28,6 @@ import { toAiError } from "./types";
  */
 
 const { moderationReviews, posts, reports, users, essays } = schema;
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Obergrenze für Prüfungen am Tag – schützt vor Kosten, wenn sehr viel gemeldet wird. */
 export const MODERATION_REVIEWS_PER_DAY = 200;
@@ -162,8 +161,8 @@ export function requestModerationReview(input: RequestModerationReviewInput, opt
     );
     if (reusable) return { ok: true, id: reusable.id, reused: true };
 
-    const today = tx.select({ total: count() }).from(moderationReviews).where(gt(moderationReviews.createdAt, now - DAY_MS)).get();
-    if ((today?.total ?? 0) >= MODERATION_REVIEWS_PER_DAY) {
+    // Gezählt wird im Verbrauchsbuch: eine Prüfung verschwindet mit ihrem Beitrag, der Aufruf nicht.
+    if (countAiUsage("moderation", now - AI_USAGE_WINDOW_MS, { executor: tx }) >= MODERATION_REVIEWS_PER_DAY) {
       return fail("Die KI-Moderation hat heute schon sehr viele Beiträge geprüft. Bitte sieh dir diesen Beitrag selbst an.");
     }
 
@@ -175,6 +174,8 @@ export function requestModerationReview(input: RequestModerationReviewInput, opt
 
     const id = newId();
     tx.insert(moderationReviews).values({ id, postId: input.postId, reportId, trigger: input.trigger, status: "pending", createdAt: now }).run();
+    // ohne Konto: für diese Grenze zählt nur, dass geprüft wurde – nicht, wer gemeldet hat
+    recordAiUsage(tx, { purpose: "moderation", now });
     return { ok: true, id, reused: false };
   });
   if (!outcome.ok || outcome.reused) return outcome;

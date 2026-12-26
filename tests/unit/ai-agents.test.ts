@@ -7,6 +7,11 @@ vi.hoisted(() => {
   delete process.env.ANTHROPIC_API_KEY;
 });
 
+/** Wer angemeldet ist, wenn eine Server Action fragt – die Tests der Actions setzen das selbst. */
+const session = vi.hoisted(() => ({ viewer: null as { id: string } | null }));
+vi.mock("@/server/auth/viewer", () => ({ getViewer: async () => session.viewer }));
+
+import { regenerateAgentDraftAction, requestAgentDraftAction } from "@/app/_actions/agents";
 import { limits } from "@/config/site";
 import { db, schema } from "@/db";
 import { newId } from "@/lib/ids";
@@ -29,9 +34,10 @@ import {
 } from "@/server/ai";
 import { agentSystemPrompt } from "@/server/ai/prompt";
 import { listNotifications, markNotificationsRead, unreadNotificationCount } from "@/server/notifications";
-import { createThinkle, hidePost } from "@/server/posts/mutations";
+import { deleteAccount } from "@/server/auth/accounts";
+import { createThinkle, deletePost, hidePost } from "@/server/posts/mutations";
 import { getPost, getThread } from "@/server/posts/queries";
-import { RATE } from "@/server/rate-limit";
+import { RATE, resetAllRateLimits } from "@/server/rate-limit";
 
 import { makeMedia, makeUser } from "../helpers/factories";
 
@@ -51,6 +57,11 @@ function errorOf(result: { ok: boolean; error?: string }): string {
 
 function thinkle(author: Person, body: string, replyToId?: string): string {
   return must(createThinkle({ authorId: author.id, kind: "text", body, replyToId })).id;
+}
+
+/** Trägt einen früheren Aufruf ins Verbrauchsbuch ein, als hätte das Mitglied einen Entwurf angefordert. */
+function logUsage(userId: string, createdAt: number): void {
+  db.insert(schema.aiUsage).values({ id: newId(), userId, purpose: "agent_draft", createdAt }).run();
 }
 
 /** Anbieter, der eine feste Antwort gibt und sich merkt, was er gefragt wurde. */
@@ -75,6 +86,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  db.delete(schema.aiUsage).run();
   db.delete(schema.agentDrafts).run();
   db.delete(schema.notifications).run();
   db.delete(schema.posts).run();
@@ -305,14 +317,11 @@ describe("Regeln für die Anfrage", () => {
     expect(db.select().from(schema.agentDrafts).all()).toHaveLength(0);
   });
 
-  it("begrenzt die Entwürfe je Mitglied und Tag – gezählt aus der Tabelle", () => {
+  it("begrenzt die Entwürfe je Mitglied und Tag – gezählt im Verbrauchsbuch", () => {
     const now = Date.now();
-    const insert = (userId: string, createdAt: number) =>
-      db.insert(schema.agentDrafts).values({ id: newId(), postId: rootId, requestedBy: userId, role: "rueckfrage", status: "discarded", createdAt }).run();
-
-    for (let index = 0; index < RATE.agentPerUserPerDay - 1; index++) insert(emil.id, now - index * 1000);
+    for (let index = 0; index < RATE.agentPerUserPerDay - 1; index++) logUsage(emil.id, now - index * 1000);
     // Was älter als 24 Stunden ist, zählt nicht mehr.
-    insert(emil.id, now - 25 * 60 * 60 * 1000);
+    logUsage(emil.id, now - 25 * 60 * 60 * 1000);
     expect(agentQuota(emil.id)).toEqual({ used: RATE.agentPerUserPerDay - 1, limit: RATE.agentPerUserPerDay, remaining: 1 });
 
     must(requestAgentDraft({ postId: replyId, role: "rueckfrage", userId: emil.id }, { start: false }));
@@ -325,16 +334,98 @@ describe("Regeln für die Anfrage", () => {
 
   it("begrenzt die Entwürfe aller Mitglieder zusammen", () => {
     const now = Date.now();
-    const many = Array.from({ length: RATE.agentGlobalPerDay }, (_, index) => ({
-      id: newId(),
-      postId: rootId,
-      requestedBy: index % 2 === 0 ? helene.id : tariq.id,
-      role: "gegenrede" as const,
-      status: "discarded" as const,
-      createdAt: now - index,
-    }));
-    for (let index = 0; index < many.length; index += 50) db.insert(schema.agentDrafts).values(many.slice(index, index + 50)).run();
+    for (let index = 0; index < RATE.agentGlobalPerDay; index++) logUsage(index % 2 === 0 ? helene.id : tariq.id, now - index);
     expect(errorOf(requestAgentDraft({ postId: replyId, role: "rueckfrage", userId: emil.id }, { start: false }))).toMatch(/machen eine Pause/);
+  });
+
+  it("gibt keine Versuche zurück, wenn der Beitrag gelöscht wird", async () => {
+    // Zwölf Entwürfe zu eigenen Beiträgen, jeder gleich wieder verworfen.
+    const own: string[] = [];
+    for (let index = 0; index < RATE.agentPerUserPerDay; index++) {
+      const postId = thinkle(emil, `Gedanke Nummer ${index + 1}, der nur dazu da ist, einen Agenten zu rufen.`);
+      own.push(postId);
+      const { draft } = must(requestAgentDraft({ postId, role: "rueckfrage", userId: emil.id }, { start: false }));
+      must(discardAgentDraft(draft.id, emil.id));
+    }
+    expect(agentQuota(emil.id).remaining).toBe(0);
+    expect(errorOf(requestAgentDraft({ postId: rootId, role: "rueckfrage", userId: emil.id }, { start: false }))).toMatch(/schon 12 KI-Entwürfe/);
+
+    // Mit den Beiträgen verschwinden die Entwürfe – die gezählten Versuche bleiben.
+    for (const postId of own) must(await deletePost(postId, emil));
+    expect(db.select().from(schema.agentDrafts).where(eq(schema.agentDrafts.requestedBy, emil.id)).all()).toHaveLength(0);
+    expect(agentQuota(emil.id)).toEqual({ used: RATE.agentPerUserPerDay, limit: RATE.agentPerUserPerDay, remaining: 0 });
+    expect(errorOf(requestAgentDraft({ postId: rootId, role: "rueckfrage", userId: emil.id }, { start: false }))).toMatch(/schon 12 KI-Entwürfe/);
+  });
+
+  it("hält die Grenze der ganzen Plattform, auch wenn ein Konto gelöscht wird", async () => {
+    const gast = makeUser(`geht${newId(6)}`);
+    const now = Date.now();
+    // Die Plattform steht kurz vor ihrer Grenze; das Konto, das gleich geht, hat seine zwölf Entwürfe verbraucht.
+    for (let index = 0; index < RATE.agentGlobalPerDay - RATE.agentPerUserPerDay; index++) logUsage(index % 2 === 0 ? helene.id : tariq.id, now - index);
+    for (let index = 0; index < RATE.agentPerUserPerDay - 1; index++) logUsage(gast.id, now - index);
+    const eigener = thinkle(gast, "Ein Gedanke von jemandem, der gleich wieder geht.");
+    must(requestAgentDraft({ postId: eigener, role: "gegenrede", userId: gast.id }, { start: false }));
+    expect(errorOf(requestAgentDraft({ postId: replyId, role: "rueckfrage", userId: emil.id }, { start: false }))).toMatch(/machen eine Pause/);
+
+    await deleteAccount(gast.id);
+    // Die Zeilen bleiben ohne Konto stehen und zählen weiter für alle zusammen.
+    const rows = db.select({ userId: schema.aiUsage.userId }).from(schema.aiUsage).all();
+    expect(rows).toHaveLength(RATE.agentGlobalPerDay);
+    expect(rows.filter((row) => row.userId === null)).toHaveLength(RATE.agentPerUserPerDay);
+    expect(db.select().from(schema.agentDrafts).all()).toHaveLength(0);
+    expect(errorOf(requestAgentDraft({ postId: replyId, role: "rueckfrage", userId: emil.id }, { start: false }))).toMatch(/machen eine Pause/);
+  });
+
+  it("schreibt je Aufruf des Modells eine Zeile – auch für „Neu erzeugen“ – und räumt alte Zeilen weg", async () => {
+    logUsage(tariq.id, Date.now() - 25 * 60 * 60 * 1000);
+    const { draft } = must(requestAgentDraft({ postId: replyId, role: "gegenrede", userId: emil.id }, { start: false }));
+    await runAgentDraft(draft.id);
+    must(regenerateAgentDraft(draft.id, emil.id, { start: false }));
+    await runAgentDraft(draft.id);
+
+    const rows = db.select({ userId: schema.aiUsage.userId, purpose: schema.aiUsage.purpose }).from(schema.aiUsage).all();
+    expect(rows.map((row) => row.purpose).sort()).toEqual(["agent_draft", "agent_regeneration"]);
+    expect(rows.every((row) => row.userId === emil.id)).toBe(true);
+    // „Neu erzeugen“ verbraucht keinen der zwölf Entwürfe.
+    expect(agentQuota(emil.id).used).toBe(1);
+
+    // Eine abgelehnte Anfrage hinterlässt keine Zeile.
+    expect(errorOf(requestAgentDraft({ postId: replyId, role: "rueckfrage", userId: emil.id }, { start: false }))).toMatch(/wartet schon ein KI-Entwurf/);
+    expect(db.select().from(schema.aiUsage).all()).toHaveLength(2);
+  });
+});
+
+describe("Bremse in den Server Actions", () => {
+  beforeEach(() => {
+    resetAllRateLimits();
+    session.viewer = null;
+  });
+
+  it("nimmt von einem Mitglied nur wenige Anfragen in zehn Minuten an – neue Entwürfe und „Neu erzeugen“ zusammen", async () => {
+    expect(await requestAgentDraftAction(replyId, "gegenrede")).toMatchObject({ ok: false, needsLogin: true });
+
+    session.viewer = { id: emil.id };
+    const first = must(await requestAgentDraftAction(replyId, "gegenrede"));
+    expect(first.quota).toEqual({ used: 1, limit: RATE.agentPerUserPerDay, remaining: RATE.agentPerUserPerDay - 1 });
+    await settleAiRuns();
+    must(await regenerateAgentDraftAction(first.draft.id));
+    await settleAiRuns();
+
+    // Auch abgelehnte Anfragen zählen mit.
+    for (let index = 2; index < RATE.agentRequestPerUser.limit; index++) {
+      expect(errorOf(await requestAgentDraftAction(replyId, "rueckfrage"))).toMatch(/wartet schon ein KI-Entwurf/);
+    }
+    expect(errorOf(await requestAgentDraftAction(rootId, "rueckfrage"))).toMatch(/sehr oft einen KI-Agenten dazu\. Versuch es in \d+ Minuten noch einmal\./);
+    expect(errorOf(await regenerateAgentDraftAction(first.draft.id))).toMatch(/sehr oft einen KI-Agenten dazu/);
+
+    // Gebremst heißt: nichts angelegt, nichts gezählt, kein Modell gefragt.
+    expect(db.select().from(schema.agentDrafts).all()).toHaveLength(1);
+    expect(db.select().from(schema.aiUsage).all()).toHaveLength(2);
+    expect(getOpenAgentDraft(emil.id, replyId)).toMatchObject({ status: "ready", regenerationsLeft: RATE.agentRegenerations - 1 });
+
+    // Andere Mitglieder sind davon nicht betroffen.
+    session.viewer = { id: tariq.id };
+    must(await requestAgentDraftAction(rootId, "rueckfrage"));
   });
 });
 

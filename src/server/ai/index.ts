@@ -38,4 +38,5 @@ export {
 } from "./moderation";
 export { aiEnabled, getAiProvider, setAiProviderForTests } from "./provider";
 export { settleAiRuns } from "./runs";
+export { AI_USAGE_WINDOW_MS, countAiUsage } from "./usage";
 export { AiError, type AiErrorKind, type AiProvider, type AiPurpose, type AiRequest, type AiResponse } from "./types";

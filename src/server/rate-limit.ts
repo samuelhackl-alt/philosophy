@@ -80,7 +80,16 @@ export const RATE = {
   reactionPerUser: { limit: 240, windowMs: 10 * MINUTE },
   searchPerClient: { limit: 120, windowMs: MINUTE },
   usernameCheckPerClient: { limit: 60, windowMs: MINUTE },
+  /**
+   * KI-Agenten: Anfragen eines Mitglieds, die ein Modell aufrufen können – neue Entwürfe und
+   * „Neu erzeugen“ zusammen. Die zweite Linie neben den Grenzen pro Tag (die im Verbrauchsbuch
+   * `ai_usage` gezählt werden und einen Neustart überstehen).
+   */
+  agentRequestPerUser: { limit: 10, windowMs: 10 * MINUTE },
+  /** Neue Entwürfe je Mitglied in 24 Stunden. */
   agentPerUserPerDay: 12,
+  /** Neue Entwürfe aller Mitglieder zusammen in 24 Stunden. */
   agentGlobalPerDay: 300,
+  /** So oft lässt sich ein Entwurf neu erzeugen. */
   agentRegenerations: 2,
 } as const;

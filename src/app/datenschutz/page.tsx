@@ -215,6 +215,13 @@ export default async function PrivacyPage() {
             Dein Browser nimmt dabei keine Verbindung zu Anthropic auf. Was die Plattform zu Entwürfen und Empfehlungen speichert und
             welche Grenzen gelten, steht auf der Seite <Link href="/ki">KI-Agenten</Link>.
           </p>
+          <p>
+            Damit die Grenzen pro Tag halten, zählt die Plattform jeden Aufruf eines Modells. Gespeichert werden dazu der Zweck
+            (neuer Entwurf, neuer Versuch oder Prüfung der KI-Moderation) und der Zeitpunkt, bei KI-Agenten außerdem das Konto, das
+            den Agenten dazugeholt hat – kein Text und kein Beitrag. Ein solcher Eintrag zählt 24 Stunden lang und bleibt so lange
+            auch bestehen, wenn der Entwurf verworfen oder der Beitrag gelöscht wird. Einträge, die älter als 24 Stunden sind,
+            löscht der Server beim nächsten KI-Aufruf.
+          </p>
         </TextSection>
 
         <TextSection id="dritte" title="Kein Tracking, keine fremden Server">
@@ -251,7 +258,9 @@ export default async function PrivacyPage() {
           </p>
           <p>
             Bestehen bleiben die Antworten anderer auf deine Beiträge – sie gehören denen, die sie geschrieben haben. Meldungen, die
-            du über andere abgegeben hast, bleiben ohne Bezug zu deinem Konto erhalten. Sicherungen der Datenbank, die der Betreiber
+            du über andere abgegeben hast, bleiben ohne Bezug zu deinem Konto erhalten. Hast du in den 24 Stunden vor dem Löschen
+            KI-Agenten dazugeholt, bleibt gezählt, dass es diese Aufrufe gab – nur Zweck und Zeitpunkt, ohne Bezug zu deinem Konto
+            und höchstens, bis der Server nach Ablauf der 24 Stunden den nächsten KI-Aufruf zählt. Sicherungen der Datenbank, die der Betreiber
             anlegt, können gelöschte Daten noch so lange enthalten, bis sie überschrieben werden.
           </p>
         </TextSection>

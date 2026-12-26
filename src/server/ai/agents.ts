@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, count, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 
 import { AGENT_ROLES, type AgentRole, agentRoleLabels } from "@/config/site";
 import { db, schema } from "@/db";
@@ -16,6 +16,7 @@ import { buildAgentPrompt, checkAgentOutput, PROMPT_LIMITS, threadToAgentInput }
 import { aiEnabled, getAiProvider, logAiCall } from "./provider";
 import { forgetRun, isRunActive, markScheduled, runningWork, startRun, trackRun } from "./runs";
 import { type AiPurpose, toAiError } from "./types";
+import { AI_USAGE_WINDOW_MS, countAiUsage, recordAiUsage } from "./usage";
 
 /**
  * KI-Agenten: Ein Mitglied holt einen Agenten in ein Gespräch, der Agent schreibt einen Entwurf,
@@ -30,7 +31,6 @@ import { type AiPurpose, toAiError } from "./types";
 
 const { agentDrafts, users, essays, notifications } = schema;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const OPEN_STATUSES = ["pending", "ready", "failed"] as const;
 
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
@@ -104,19 +104,13 @@ function ownDraft(draftId: string, userId: string): AgentDraft | null {
 
 /* ─────────────────────────────── Grenzen ─────────────────────────────── */
 
-function draftsSince(since: number, userId?: string): number {
-  const recent = gt(agentDrafts.createdAt, since);
-  const row = db
-    .select({ total: count() })
-    .from(agentDrafts)
-    .where(userId ? and(eq(agentDrafts.requestedBy, userId), recent) : recent)
-    .get();
-  return row?.total ?? 0;
-}
-
-/** Wie viele Entwürfe das Mitglied in den letzten 24 Stunden angefordert hat und noch anfordern kann. */
+/**
+ * Wie viele Entwürfe das Mitglied in den letzten 24 Stunden angefordert hat und noch anfordern
+ * kann. Gezählt wird im Verbrauchsbuch (`ai_usage`), nicht an den Entwürfen: die verschwinden,
+ * wenn ihr Beitrag gelöscht wird.
+ */
 export function agentQuota(userId: string, now = Date.now()): { used: number; limit: number; remaining: number } {
-  const used = draftsSince(now - DAY_MS, userId);
+  const used = countAiUsage("agent_draft", now - AI_USAGE_WINDOW_MS, { userId });
   return { used, limit: RATE.agentPerUserPerDay, remaining: Math.max(0, RATE.agentPerUserPerDay - used) };
 }
 
@@ -151,13 +145,11 @@ export function requestAgentDraft(input: RequestAgentDraftInput, options: { star
       return fail("Zu diesem Beitrag wartet schon ein KI-Entwurf auf dich. Gib ihn frei oder verwirf ihn, bevor du einen neuen anforderst.");
     }
 
-    const recent = gt(agentDrafts.createdAt, now - DAY_MS);
-    const mine = tx.select({ total: count() }).from(agentDrafts).where(and(eq(agentDrafts.requestedBy, input.userId), recent)).get();
-    if ((mine?.total ?? 0) >= RATE.agentPerUserPerDay) {
+    const since = now - AI_USAGE_WINDOW_MS;
+    if (countAiUsage("agent_draft", since, { userId: input.userId, executor: tx }) >= RATE.agentPerUserPerDay) {
       return fail(`Du hast in den letzten 24 Stunden schon ${RATE.agentPerUserPerDay} KI-Entwürfe angefordert. Mehr sind pro Tag nicht vorgesehen – morgen geht es weiter.`);
     }
-    const everyone = tx.select({ total: count() }).from(agentDrafts).where(recent).get();
-    if ((everyone?.total ?? 0) >= RATE.agentGlobalPerDay) {
+    if (countAiUsage("agent_draft", since, { executor: tx }) >= RATE.agentGlobalPerDay) {
       return fail("Die KI-Agenten haben heute schon sehr viele Entwürfe geschrieben und machen eine Pause. Morgen stehen sie wieder bereit.");
     }
 
@@ -168,6 +160,7 @@ export function requestAgentDraft(input: RequestAgentDraftInput, options: { star
 
     const id = newId();
     tx.insert(agentDrafts).values({ id, postId: input.postId, requestedBy: input.userId, role: input.role, status: "pending", createdAt: now }).run();
+    recordAiUsage(tx, { purpose: "agent_draft", userId: input.userId, now });
     return { ok: true, id };
   });
   if (!outcome.ok) return outcome;
@@ -324,11 +317,16 @@ export function regenerateAgentDraft(draftId: string, userId: string, options: {
     );
   }
 
-  const changed = db
-    .update(agentDrafts)
-    .set({ status: "pending", attempts: draft.attempts + 1, error: "" })
-    .where(and(eq(agentDrafts.id, draftId), eq(agentDrafts.status, draft.status), eq(agentDrafts.attempts, draft.attempts)))
-    .run().changes;
+  // Auch der neue Versuch ist ein Aufruf des Modells und steht im Verbrauchsbuch.
+  const changed = db.transaction((tx) => {
+    const changes = tx
+      .update(agentDrafts)
+      .set({ status: "pending", attempts: draft.attempts + 1, error: "" })
+      .where(and(eq(agentDrafts.id, draftId), eq(agentDrafts.status, draft.status), eq(agentDrafts.attempts, draft.attempts)))
+      .run().changes;
+    if (changes === 1) recordAiUsage(tx, { purpose: "agent_regeneration", userId, now: Date.now() });
+    return changes;
+  });
   if (changed !== 1) return fail("Der Entwurf wird gerade geschrieben. Einen Moment noch.");
 
   schedule(draftId, options.start !== false);

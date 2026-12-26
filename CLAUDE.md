@@ -174,7 +174,8 @@ erzeugen, verwerfen), `compose` (Themenvorschläge, Antwortziel), `stream` (Mehr
 
 **Server (`src/server/*`).** `posts/queries` und `posts/mutations`, `essays`, `topics`, `people`,
 `notifications`, `search/query`, `presence`, `moderation`, `ai` (`aiEnabled()`; ohne Schlüssel
-blendet die Oberfläche alles zu KI aus), `media/*`, `feeds`, `demo`, `mail` (`sendMail()` wartet nicht
+blendet die Oberfläche alles zu KI aus; jeder Modellaufruf wird in der Transaktion, die ihn anlegt, mit
+`recordAiUsage()` ins Verbrauchsbuch `ai_usage` geschrieben – die Grenzen pro Tag zählen nur dort, `countAiUsage()`), `media/*`, `feeds`, `demo`, `mail` (`sendMail()` wartet nicht
 auf den Mailserver; `mailCanBeSent()` entscheidet, was die Oberfläche über E-Mails sagt), `startup`
 (`configurationWarnings()`: was an der Einrichtung fehlt – steht beim Start im Protokoll und oben
 unter /admin; Arbeiten beim Start des Servers: `register()` in `src/instrumentation.ts`). Richtlinien als Daten:
