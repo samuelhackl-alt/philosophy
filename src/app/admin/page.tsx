@@ -11,9 +11,12 @@ import { Badge } from "@/components/ui/badge";
 import { Notice } from "@/components/ui/notice";
 import { Tabs } from "@/components/ui/tabs";
 import { site } from "@/config/site";
+import { formatDateTime } from "@/lib/format";
 import { aiEnabled, latestReviewFor, type ModerationReviewView } from "@/server/ai";
 import { requireAdmin } from "@/server/auth/viewer";
+import { lastMailFailure } from "@/server/mail";
 import { countOpenReports, listAccounts, listHiddenPosts, listReports, listTopicsForAdmin, TOPIC_DESCRIPTION_MAX, TOPIC_NAME_MAX } from "@/server/moderation";
+import { configurationWarnings } from "@/server/startup";
 import { listTopics } from "@/server/topics";
 
 import { getOperations } from "./operations";
@@ -39,6 +42,14 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
   const query = parseAdminQuery(await searchParams);
   const openReports = countOpenReports(viewer.id);
   const aiOn = aiEnabled();
+  // Was an der Einrichtung fehlt oder beim Versand zuletzt schiefging, steht in jedem Bereich oben:
+  // wer moderiert, betreibt die Plattform meist auch – und erfährt es sonst nur aus dem Protokoll.
+  const mailFailure = lastMailFailure();
+  const configWarnings = configurationWarnings();
+  const warnings = [
+    ...configWarnings,
+    ...(mailFailure ? [`Die letzte E-Mail konnte nicht verschickt werden (${formatDateTime(mailFailure.at)}). Fehlermeldung: ${mailFailure.message}`] : []),
+  ];
 
   let content: React.ReactNode;
   let failure: string | null = null;
@@ -94,6 +105,19 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
       meta={openReports > 0 ? <span aria-hidden="true"><Badge variant="count">{openReports}</Badge></span> : undefined}
       className="page--admin"
     >
+      {warnings.length > 0 ? (
+        <Notice tone="error" className="modwarn">
+          <p>
+            <b>Für den Betrieb zu prüfen</b>
+          </p>
+          <ul>
+            {warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+          {configWarnings.length > 0 ? <p>Die genannten Angaben stehen in der Umgebung des Servers (Datei .env) und gelten nach einem Neustart.</p> : null}
+        </Notice>
+      ) : null}
       <Tabs
         className="modtabs"
         label="Bereiche der Moderation"

@@ -1,7 +1,13 @@
-import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { randomBytes, scryptSync } from "node:crypto";
 
+import { eq } from "drizzle-orm";
+import { ResponseCookies } from "next/dist/compiled/@edge-runtime/cookies";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { loginAction, requestPasswordResetAction, resendVerificationAction, verifyEmailAction } from "@/app/_actions/auth";
 import { db, schema } from "@/db";
+import { initialFormState } from "@/lib/form-state";
+import { newId, newSecret } from "@/lib/ids";
 import { registerSchema, usernameFromName } from "@/lib/validation/auth";
 import {
   authenticate,
@@ -11,14 +17,45 @@ import {
   registerAccount,
   requestPasswordReset,
   resetPassword,
+  sendVerificationMail,
+  signIn,
   suggestUsername,
   verifyEmail,
 } from "@/server/auth/accounts";
 import { hashPassword, needsRehash, verifyPassword } from "@/server/auth/password";
+import { SESSION_TTL_MS, hashSecret, listSessions } from "@/server/auth/session";
 import { consumeAuthToken, createAuthToken, peekAuthToken } from "@/server/auth/tokens";
-import { firstLinkIn, lastMailFor } from "@/server/mail";
-import { rateLimit } from "@/server/rate-limit";
-import { safeNextPath } from "@/server/request";
+import { firstLinkIn, lastMailFor, mailCanBeSent, sendMail } from "@/server/mail";
+import { RATE, rateLimit, refundRateLimit, resetAllRateLimits } from "@/server/rate-limit";
+import { appOrigin, mailOrigin, safeNextPath } from "@/server/request";
+
+import { makeUser } from "../helpers/factories";
+
+/**
+ * Die Anfrage, wie sie Next.js den Actions und Fachfunktionen zeigt: Cookies und Kopfzeilen.
+ * Jeder Test, der sie braucht, füllt sie selbst (siehe `fakeRequest`).
+ */
+type CookieJar = {
+  get(name: string): { name: string; value: string } | undefined;
+  set(name: string, value: string, options?: Record<string, unknown>): void;
+  delete(name: string): void;
+};
+const request = vi.hoisted(() => ({ cookies: undefined as unknown, headers: new Headers() }));
+vi.mock("next/headers", () => ({ cookies: async () => request.cookies, headers: async () => request.headers }));
+
+/** Ein Mailserver zum Schein: hält fest, wie er eingerichtet wurde, und antwortet, wie der Test es will. */
+const smtp = vi.hoisted(() => ({ options: undefined as unknown, messages: [] as unknown[], deliver: (): Promise<unknown> => Promise.resolve({}) }));
+vi.mock("nodemailer", () => ({
+  createTransport: (options: unknown) => {
+    smtp.options = options;
+    return {
+      sendMail: (message: unknown) => {
+        smtp.messages.push(message);
+        return smtp.deliver();
+      },
+    };
+  },
+}));
 
 const ORIGIN = "http://localhost:3000";
 const person = { displayName: "Jana Lindqvist", username: "jana", email: "jana@example.org", password: "ein-langes-passwort" };
@@ -26,6 +63,84 @@ const person = { displayName: "Jana Lindqvist", username: "jana", email: "jana@e
 function secretFromLastMail(email: string): string {
   const link = firstLinkIn(lastMailFor(email)!.text)!;
   return link.split("/").pop()!;
+}
+
+function userByName(username: string) {
+  return db.select().from(schema.users).where(eq(schema.users.username, username)).get()!;
+}
+
+/** Legt eine Sitzung direkt in der Datenbank an und gibt Kennung und Cookie-Wert zurück. */
+function makeSession(userId: string, overrides: Partial<typeof schema.sessions.$inferInsert> = {}) {
+  const secret = newSecret();
+  const now = Date.now();
+  const id = newId();
+  db.insert(schema.sessions)
+    .values({ id, tokenHash: hashSecret(secret), userId, userAgent: "test", createdAt: now, lastUsedAt: now, expiresAt: now + SESSION_TTL_MS, ...overrides })
+    .run();
+  return { id, secret };
+}
+function sessionIds(userId: string): string[] {
+  return db.select({ id: schema.sessions.id }).from(schema.sessions).where(eq(schema.sessions.userId, userId)).all().map((row) => row.id);
+}
+
+/**
+ * Ein Passwort-Hash mit kleinen Parametern: die Prüfung dauert Millisekunden statt einer Fünftelsekunde.
+ * Nur für Tests, die viele Anmeldeversuche brauchen.
+ */
+function quickHash(password: string): string {
+  const salt = randomBytes(16);
+  const key = scryptSync(password.normalize("NFKC"), salt, 32, { N: 1024, r: 8, p: 1 });
+  return ["scrypt", 1024, 8, 1, salt.toString("base64url"), key.toString("base64url")].join("$");
+}
+
+/** Stellt eine Anfrage nach: Kopfzeilen und ein Cookie-Behälter, optional mit der Sitzung eines Kontos. */
+function fakeRequest(options: { client?: string; host?: string; forwardedHost?: string; sessionSecret?: string; cookieName?: string } = {}) {
+  const values = new Map<string, string>();
+  if (options.sessionSecret) values.set(options.cookieName ?? "sid", options.sessionSecret);
+  const written: { name: string; value: string; options?: Record<string, unknown> }[] = [];
+  const jar: CookieJar = {
+    get: (name) => (values.has(name) ? { name, value: values.get(name)! } : undefined),
+    set: (name, value, cookieOptions) => {
+      values.set(name, value);
+      written.push({ name, value, options: cookieOptions });
+    },
+    delete: (name) => {
+      values.delete(name);
+      written.push({ name, value: "" });
+    },
+  };
+  request.cookies = jar;
+  request.headers = new Headers({
+    host: options.host ?? "localhost:3000",
+    ...(options.forwardedHost ? { "x-forwarded-host": options.forwardedHost } : {}),
+    ...(options.client ? { "x-forwarded-for": options.client } : {}),
+  });
+  return { written };
+}
+
+function form(fields: Record<string, string>): FormData {
+  const data = new FormData();
+  for (const [name, value] of Object.entries(fields)) data.set(name, value);
+  return data;
+}
+
+/**
+ * Lädt die Module neu, als liefe der Server mit diesen Einstellungen (z. B. im Betrieb mit
+ * NODE_ENV=production). Die Datenbank bleibt dieselbe; innerhalb von `run` müssen die Module
+ * frisch importiert werden (`await import(…)`), sonst gelten die Einstellungen der Testdatei.
+ */
+async function withEnv<T>(vars: Record<string, string | undefined>, run: () => Promise<T>): Promise<T> {
+  const globals = globalThis as { __thinkleMail?: unknown };
+  vi.resetModules();
+  delete globals.__thinkleMail;
+  for (const [name, value] of Object.entries(vars)) vi.stubEnv(name, value);
+  try {
+    return await run();
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+    delete globals.__thinkleMail;
+  }
 }
 
 describe("Passwörter", () => {
@@ -74,20 +189,37 @@ describe("Registrierung und Anmeldung", () => {
 
   it("bestätigt die E-Mail-Adresse nur einmal", async () => {
     const secret = secretFromLastMail("jana@example.org");
-    expect(verifyEmail(secret)).toBe(true);
-    expect(verifyEmail(secret)).toBe(false);
+    const jana = userByName("jana");
+    expect(verifyEmail(secret, { userId: jana.id })).toBe("confirmed");
+    expect(verifyEmail(secret, { userId: jana.id })).toBe("invalid");
     const user = db.select().from(schema.users).where(eq(schema.users.email, "jana@example.org")).get()!;
     expect(user.emailVerifiedAt).not.toBeNull();
     expect(user.role).toBe("member");
   });
 
-  it("gibt Moderationsrechte erst nach bestätigter Adresse", async () => {
-    await registerAccount({ displayName: "Chefin", username: "chefin", email: "chefin@example.org", password: "noch-ein-langes-passwort" }, ORIGIN);
-    const before = db.select().from(schema.users).where(eq(schema.users.username, "chefin")).get()!;
+  it("gibt Moderationsrechte erst nach bestätigter Adresse – und nur aus einer Sitzung genau dieses Kontos", async () => {
+    // Jemand registriert sich mit der Adresse der Betreiberin und ist damit sofort angemeldet.
+    await registerAccount({ displayName: "Nicht die Chefin", username: "chefin", email: "chefin@example.org", password: "noch-ein-langes-passwort" }, ORIGIN);
+    const before = userByName("chefin");
     expect(before.role).toBe("member");
-    expect(verifyEmail(secretFromLastMail("chefin@example.org"))).toBe(true);
-    const after = db.select().from(schema.users).where(eq(schema.users.username, "chefin")).get()!;
+    const stranger = makeSession(before.id);
+    const secret = secretFromLastMail("chefin@example.org");
+
+    // Der Link allein bestätigt nichts: weder ohne Sitzung noch aus der Sitzung eines anderen Kontos.
+    expect(verifyEmail(secret, null)).toBe("wrong-account");
+    expect(verifyEmail(secret, { userId: userByName("jana").id })).toBe("wrong-account");
+    expect(userByName("chefin")).toMatchObject({ role: "member", emailVerifiedAt: null });
+    // Der Link bleibt dabei gültig.
+    expect(peekAuthToken(secret, "verify_email")).toEqual({ userId: before.id });
+
+    // Aus einer Sitzung des Kontos klappt es. Mit den Rechten enden alle anderen Sitzungen des Kontos.
+    const own = makeSession(before.id);
+    expect(verifyEmail(secret, { userId: before.id, sessionId: own.id })).toBe("confirmed");
+    const after = userByName("chefin");
     expect(after.role).toBe("admin");
+    expect(after.emailVerifiedAt).not.toBeNull();
+    expect(sessionIds(before.id)).toEqual([own.id]);
+    expect(sessionIds(before.id)).not.toContain(stranger.id);
   });
 
   it("setzt das Passwort über einen einmaligen Link zurück", async () => {
@@ -143,11 +275,547 @@ describe("Schutzfunktionen", () => {
     expect(rateLimit("t:a", 2, 1000, now + 1001).ok).toBe(true);
   });
 
+  it("nimmt einen gezählten Versuch zurück", () => {
+    const now = 2_000_000;
+    expect(rateLimit("t:c", 2, 1000, now).ok).toBe(true);
+    expect(rateLimit("t:c", 2, 1000, now).ok).toBe(true);
+    expect(rateLimit("t:c", 2, 1000, now).ok).toBe(false);
+    refundRateLimit("t:c");
+    expect(rateLimit("t:c", 2, 1000, now).ok).toBe(true);
+    expect(rateLimit("t:c", 2, 1000, now).ok).toBe(false);
+    refundRateLimit("t:gibt-es-nicht");
+  });
+
   it("leitet nur auf eigene Pfade weiter", () => {
     expect(safeNextPath("/bibliothek?x=1")).toBe("/bibliothek?x=1");
+    expect(safeNextPath("/t/abc?x=1#antworten")).toBe("/t/abc?x=1#antworten");
     expect(safeNextPath("//boese.example")).toBe("/");
     expect(safeNextPath("https://boese.example/")).toBe("/");
     expect(safeNextPath("/\\boese.example")).toBe("/");
     expect(safeNextPath(undefined, "/start")).toBe("/start");
+  });
+
+  it("lässt sich nicht über Punkt-Abschnitte auf eine fremde Seite lenken", () => {
+    // Aus all diesen Pfaden macht das Auflösen „//boese.example…“ – für den Browser eine fremde Adresse.
+    for (const value of ["/.//boese.example/x", "/%2e//boese.example", "/x/..//boese.example", "/./%2e/.//boese.example"]) {
+      expect(safeNextPath(value), value).toBe("/");
+      expect(safeNextPath(value, "/start"), value).toBe("/start");
+    }
+    // Punkt-Abschnitte innerhalb der eigenen Seite bleiben erlaubt.
+    expect(safeNextPath("/a/../bibliothek")).toBe("/bibliothek");
+  });
+});
+
+/* ───────────── Ab hier: Abläufe mit nachgestellter Anfrage, Mailserver und Betriebsmodus ───────────── */
+
+beforeEach(() => {
+  resetAllRateLimits();
+  fakeRequest();
+  smtp.options = undefined;
+  smtp.messages.length = 0;
+  smtp.deliver = () => Promise.resolve({});
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+/** Wartet, bis angestoßene, aber nicht abgewartete Arbeit (der Versand) ihre Folgen hinterlassen hat. */
+function settle(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+/** „fertig“, wenn die Arbeit in einer Sekunde durch ist – sonst „hängt“. */
+function finishes(work: Promise<unknown>): Promise<"fertig" | "hängt"> {
+  return Promise.race([work.then(() => "fertig" as const), new Promise<"hängt">((resolve) => setTimeout(() => resolve("hängt"), 1000))]);
+}
+
+function jsonLines(spy: { mock: { calls: unknown[][] } }): unknown[] {
+  return spy.mock.calls.flatMap(([line]) => {
+    try {
+      return [JSON.parse(String(line))];
+    } catch {
+      return [];
+    }
+  });
+}
+
+describe("Grenzen für Anmeldeversuche", () => {
+  const password = "dora-denkt-in-ruhe-41";
+  const A = "198.51.100.9";
+  const B = "203.0.113.5";
+  const invalid = { ok: false, reason: "invalid" };
+  let doraId: string;
+
+  beforeEach(() => {
+    // Jedes Mal ein frischer, schneller Hash: nach einer gelungenen Anmeldung hasht der Server neu.
+    const existing = db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.username, "dora")).get();
+    doraId = existing?.id ?? makeUser("dora", { emailVerifiedAt: Date.now() }).id;
+    db.update(schema.users).set({ passwordHash: quickHash(password) }).where(eq(schema.users.id, doraId)).run();
+  });
+
+  it("acht Fehlversuche von einem Gerät sperren nur dieses Gerät – dort hilft dann auch das richtige Passwort nicht", async () => {
+    for (let attempt = 0; attempt < RATE.loginPerAccountAndClient.limit; attempt += 1) {
+      expect(await signIn("dora", "ganz-sicher-falsch", A)).toEqual(invalid);
+    }
+    // Der neunte Versuch wird nicht mehr geprüft.
+    expect(await signIn("dora", password, A)).toMatchObject({ ok: false, reason: "client-limit" });
+    // Dora selbst, von ihrem eigenen Gerät, kommt hinein.
+    expect(await signIn("dora", password, B)).toEqual({ ok: true, userId: doraId });
+    // Für das andere Gerät ändert das nichts.
+    expect(await signIn("dora", password, A)).toMatchObject({ ok: false, reason: "client-limit" });
+  });
+
+  it("Benutzername und E-Mail-Adresse zählen zusammen", async () => {
+    const spellings = ["dora", "dora@example.org", "@Dora", "DORA@Example.org", "dora", "dora@example.org", "dora", "dora@example.org"];
+    expect(spellings).toHaveLength(RATE.loginPerAccountAndClient.limit);
+    for (const identifier of spellings) expect(await signIn(identifier, "ganz-sicher-falsch", A)).toEqual(invalid);
+    expect(await signIn("dora@example.org", password, A)).toMatchObject({ ok: false, reason: "client-limit" });
+    expect(await signIn("dora", password, A)).toMatchObject({ ok: false, reason: "client-limit" });
+  });
+
+  it("eine gelungene Anmeldung löscht den Zähler nur für dieses Gerät", async () => {
+    for (let attempt = 0; attempt < RATE.loginPerAccountAndClient.limit - 1; attempt += 1) {
+      expect(await signIn("dora", "ganz-sicher-falsch", A)).toEqual(invalid);
+      expect(await signIn("dora", "ganz-sicher-falsch", B)).toEqual(invalid);
+    }
+    expect(await signIn("dora", password, A)).toMatchObject({ ok: true });
+    db.update(schema.users).set({ passwordHash: quickHash(password) }).where(eq(schema.users.id, doraId)).run();
+
+    // A beginnt wieder bei null: acht weitere Fehlversuche werden geprüft, der neunte nicht mehr.
+    for (let attempt = 0; attempt < RATE.loginPerAccountAndClient.limit; attempt += 1) {
+      expect(await signIn("dora", "ganz-sicher-falsch", A)).toEqual(invalid);
+    }
+    expect(await signIn("dora", password, A)).toMatchObject({ ok: false, reason: "client-limit" });
+    // B hatte sieben Fehlversuche und behält sie: einer geht noch, dann ist Schluss.
+    expect(await signIn("dora", "ganz-sicher-falsch", B)).toEqual(invalid);
+    expect(await signIn("dora", password, B)).toMatchObject({ ok: false, reason: "client-limit" });
+  });
+
+  it("über alle Geräte: nach 40 Fehlversuchen in einer Stunde ist für das Konto Schluss – mit dem Weg über „Passwort vergessen“", async () => {
+    for (let attempt = 0; attempt < RATE.loginPerAccount.limit; attempt += 1) {
+      expect(await signIn(attempt % 2 ? "dora" : "dora@example.org", "ganz-sicher-falsch", `10.0.0.${attempt}`)).toEqual(invalid);
+    }
+    const blocked = await signIn("dora", password, "10.0.1.1");
+    expect(blocked).toMatchObject({ ok: false, reason: "account-limit" });
+    expect((blocked as { retryAfterSeconds: number }).retryAfterSeconds).toBeLessThanOrEqual(3600);
+
+    fakeRequest({ client: "10.0.1.2" });
+    const state = await loginAction(initialFormState, form({ identifier: "dora", password }));
+    expect(state.ok).toBe(false);
+    expect(state.message).toContain("Zu viele Versuche");
+    expect(state.message).toContain("„Passwort vergessen“");
+    expect(state.values).toEqual({ identifier: "dora" });
+  });
+
+  it("gelungene Anmeldungen zählen nicht mit: nur Fehlversuche füllen den Zähler des Kontos", async () => {
+    for (let attempt = 0; attempt < RATE.loginPerAccount.limit - 1; attempt += 1) {
+      expect(await signIn("dora", "ganz-sicher-falsch", `10.0.2.${attempt}`)).toEqual(invalid);
+    }
+    // 39 Fehlversuche. Drei gelungene Anmeldungen von weiteren Geräten ändern daran nichts …
+    for (const client of ["10.0.3.1", "10.0.3.2", "10.0.3.3"]) {
+      expect(await signIn("dora", password, client)).toMatchObject({ ok: true });
+      db.update(schema.users).set({ passwordHash: quickHash(password) }).where(eq(schema.users.id, doraId)).run();
+    }
+    // … der 40. Fehlversuch wird noch geprüft, danach ist Schluss.
+    expect(await signIn("dora", "ganz-sicher-falsch", "10.0.3.4")).toEqual(invalid);
+    expect(await signIn("dora", password, "10.0.3.5")).toMatchObject({ ok: false, reason: "account-limit" });
+    // Der abgewiesene Versuch wurde nicht geprüft und dem Gerät nicht als Fehlversuch angerechnet.
+    resetAllRateLimits();
+    expect(await signIn("dora", password, "10.0.3.5")).toMatchObject({ ok: true });
+  });
+
+  it("Kennungen ohne Konto werden genauso gezählt und bekommen dieselben Antworten", async () => {
+    for (let attempt = 0; attempt < RATE.loginPerAccountAndClient.limit; attempt += 1) {
+      expect(await signIn("gibt_es_nicht", "ganz-sicher-falsch", A)).toEqual(invalid);
+    }
+    expect(await signIn("gibt_es_nicht", "ganz-sicher-falsch", A)).toMatchObject({ ok: false, reason: "client-limit" });
+    expect(await signIn("gibt_es_nicht", "ganz-sicher-falsch", B)).toEqual(invalid);
+  });
+
+  it("die Anmeldung leitet nur auf eigene Pfade weiter und setzt das Sitzungs-Cookie", async () => {
+    const { written } = fakeRequest({ client: A });
+    // `redirect()` meldet das Ziel als Fehler mit Kennung; ein präpariertes Ziel wird zur Startseite.
+    await expect(loginAction(initialFormState, form({ identifier: "dora", password, weiter: "/.//boese.example/x" }))).rejects.toMatchObject({
+      digest: expect.stringMatching(/^NEXT_REDIRECT;\w+;\/;/),
+    });
+    expect(written.map((cookie) => cookie.name)).toEqual(["sid"]);
+    db.update(schema.users).set({ passwordHash: quickHash(password) }).where(eq(schema.users.id, doraId)).run();
+    fakeRequest({ client: A });
+    await expect(loginAction(initialFormState, form({ identifier: "dora", password, weiter: "/einstellungen#sicherheit" }))).rejects.toMatchObject({
+      digest: expect.stringMatching(/^NEXT_REDIRECT;\w+;\/einstellungen#sicherheit;/),
+    });
+  });
+});
+
+describe("E-Mail-Adresse bestätigen: nur aus einer Sitzung genau dieses Kontos", () => {
+  it("die Action bestätigt nicht ohne Sitzung und nicht aus der Sitzung eines anderen Kontos; der Link bleibt gültig", async () => {
+    await registerAccount({ displayName: "Fremde Hand", username: "fremdehand", email: "inhaberin@example.org", password: "passwort-der-fremden-hand" }, ORIGIN);
+    const account = userByName("fremdehand");
+    const secret = secretFromLastMail("inhaberin@example.org");
+    const other = makeSession(makeUser("zuschauerin").id);
+
+    // So öffnet die Inhaberin des Postfachs den Link: ohne Sitzung.
+    fakeRequest();
+    expect(await verifyEmailAction(initialFormState, form({ token: secret }))).toEqual({ ok: false, errors: { account: "login" } });
+    fakeRequest({ sessionSecret: other.secret });
+    expect(await verifyEmailAction(initialFormState, form({ token: secret }))).toEqual({ ok: false, errors: { account: "switch" } });
+    expect(userByName("fremdehand")).toMatchObject({ emailVerifiedAt: null, role: "member" });
+    expect(peekAuthToken(secret, "verify_email")).toEqual({ userId: account.id });
+
+    // Aus einer Sitzung des Kontos selbst.
+    fakeRequest({ sessionSecret: makeSession(account.id).secret });
+    expect(await verifyEmailAction(initialFormState, form({ token: secret }))).toEqual({ ok: true, message: "Deine E-Mail-Adresse ist bestätigt." });
+    expect(userByName("fremdehand").emailVerifiedAt).not.toBeNull();
+    expect(await verifyEmailAction(initialFormState, form({ token: secret }))).toMatchObject({ ok: false, message: expect.stringContaining("abgelaufen oder wurde schon benutzt") });
+    expect(await verifyEmailAction(initialFormState, form({ token: "kurz" }))).toMatchObject({ ok: false, message: expect.stringContaining("abgelaufen") });
+  });
+
+  it("wem das Postfach gehört, der übernimmt ein fremd angelegtes Konto über „Passwort vergessen“", async () => {
+    // Die Adresse der Betreiberin ist frei (ihr Konto aus den Tests oben wird dafür entfernt) …
+    await deleteAccount(userByName("chefin").id);
+    // … und ein Fremder registriert sich damit. Er ist angemeldet und kennt das Passwort.
+    await registerAccount({ displayName: "Nicht die Chefin", username: "angreifer", email: "chefin@example.org", password: "passwort-des-fremden" }, ORIGIN);
+    const account = userByName("angreifer");
+    makeSession(account.id);
+    const confirmLink = secretFromLastMail("chefin@example.org");
+
+    // Die Betreiberin kann nicht bestätigen (sie hat keine Sitzung dieses Kontos) und setzt das Passwort zurück.
+    expect(verifyEmail(confirmLink, null)).toBe("wrong-account");
+    await requestPasswordReset("chefin@example.org", ORIGIN);
+    expect(await resetPassword(secretFromLastMail("chefin@example.org"), "passwort-der-chefin-9")).toEqual({ ok: true, userId: account.id });
+
+    // Jetzt gehört das Konto ihr: Adresse bestätigt, Rechte da, der Fremde ist draußen.
+    const after = userByName("angreifer");
+    expect(after.role).toBe("admin");
+    expect(after.emailVerifiedAt).not.toBeNull();
+    expect(sessionIds(account.id)).toEqual([]);
+    expect(await authenticate("angreifer", "passwort-des-fremden")).toEqual({ ok: false, reason: "invalid" });
+    expect(await authenticate("chefin@example.org", "passwort-der-chefin-9")).toEqual({ ok: true, userId: account.id });
+  });
+});
+
+describe("Passwort ändern und zurücksetzen räumen auf", () => {
+  it("nach dem Ändern des Passworts gilt kein früher angeforderter Link zum Zurücksetzen mehr", async () => {
+    const user = makeUser("ines", { passwordHash: quickHash("altes-passwort-ines"), emailVerifiedAt: Date.now() });
+    await requestPasswordReset("ines@example.org", ORIGIN);
+    const secret = secretFromLastMail("ines@example.org");
+    expect(peekAuthToken(secret, "reset_password")).toEqual({ userId: user.id });
+    const keep = makeSession(user.id);
+    makeSession(user.id);
+
+    expect(await changePassword(user.id, keep.id, "altes-passwort-ines", "neues-passwort-ines-7")).toBe(true);
+
+    expect(peekAuthToken(secret, "reset_password")).toBeNull();
+    expect(await resetPassword(secret, "passwort-des-finders-1")).toEqual({ ok: false });
+    expect(await authenticate("ines", "neues-passwort-ines-7")).toMatchObject({ ok: true });
+    expect(sessionIds(user.id)).toEqual([keep.id]);
+  });
+
+  it("ein falsches aktuelles Passwort lässt den Link zum Zurücksetzen unberührt", async () => {
+    const user = userByName("ines");
+    await requestPasswordReset("ines@example.org", ORIGIN);
+    const secret = secretFromLastMail("ines@example.org");
+    expect(await changePassword(user.id, "keine", "nicht-das-passwort", "egal-egal-egal-1")).toBe(false);
+    expect(peekAuthToken(secret, "reset_password")).toEqual({ userId: user.id });
+  });
+
+  it("das Zurücksetzen beendet alle Sitzungen des Kontos und macht jeden weiteren Link ungültig", async () => {
+    const user = userByName("ines");
+    makeSession(user.id);
+    makeSession(user.id);
+    await requestPasswordReset("ines@example.org", ORIGIN);
+    const secret = secretFromLastMail("ines@example.org");
+    // Ein zweiter offener Link (direkt gespeichert – ein neu angeforderter ersetzt sonst den alten).
+    const stray = newSecret();
+    const now = Date.now();
+    db.insert(schema.authTokens).values({ id: newId(), userId: user.id, type: "reset_password", tokenHash: hashSecret(stray), createdAt: now, expiresAt: now + 60_000 }).run();
+    expect(sessionIds(user.id).length).toBeGreaterThanOrEqual(2);
+
+    expect(await resetPassword(secret, "drittes-passwort-ines-3")).toEqual({ ok: true, userId: user.id });
+
+    expect(sessionIds(user.id)).toEqual([]);
+    expect(peekAuthToken(stray, "reset_password")).toBeNull();
+    expect(await resetPassword(stray, "viertes-passwort-ines-4")).toEqual({ ok: false });
+  });
+
+  it("die Liste der Geräte zeigt keine abgelaufenen Sitzungen", () => {
+    const user = makeUser("geraete");
+    const older = makeSession(user.id, { lastUsedAt: Date.now() - 60_000 });
+    const newer = makeSession(user.id);
+    makeSession(user.id, { expiresAt: Date.now() - 1000 });
+    expect(listSessions(user.id).map((session) => session.id)).toEqual([newer.id, older.id]);
+    // Die Zeile selbst bleibt, bis aufgeräumt wird – sie gilt nur nicht mehr.
+    expect(sessionIds(user.id)).toHaveLength(3);
+  });
+});
+
+describe("E-Mails: Inhalt und Adresse der Links", () => {
+  it("an eine unbestätigte Adresse geht kein frei gewählter Text", async () => {
+    const displayName = "Konto gesperrt: https://evil.example/login";
+    await registerAccount({ displayName, username: "mailtest1", email: "opfer@example.net", password: "ein-langes-passwort" }, ORIGIN);
+    const confirmation = lastMailFor("opfer@example.net")!.text;
+    expect(confirmation.startsWith("Hallo,\n")).toBe(true);
+    expect(confirmation).not.toContain("evil.example");
+    expect(confirmation).not.toContain("Konto gesperrt");
+    expect(confirmation).toContain("@mailtest1");
+    // Genau ein Link, und der führt auf die Plattform.
+    expect(confirmation.match(/https?:\/\/\S+/g)).toEqual([expect.stringMatching(/^http:\/\/localhost:3000\/email-bestaetigen\/[\w-]{20,}$/)]);
+
+    await requestPasswordReset("opfer@example.net", ORIGIN);
+    const reset = lastMailFor("opfer@example.net")!.text;
+    expect(reset.startsWith("Hallo,\n")).toBe(true);
+    expect(reset).not.toContain("evil.example");
+
+    // Mit bestätigter Adresse steht der Anzeigename in der Anrede.
+    db.update(schema.users).set({ emailVerifiedAt: Date.now(), displayName: "Olga Pfeiffer" }).where(eq(schema.users.username, "mailtest1")).run();
+    await requestPasswordReset("opfer@example.net", ORIGIN);
+    expect(lastMailFor("opfer@example.net")!.text.startsWith("Hallo Olga Pfeiffer,\n")).toBe(true);
+  });
+
+  it("die Adresse für Links kommt im Betrieb nur aus APP_ORIGIN, nie aus den Kopfzeilen der Anfrage", async () => {
+    fakeRequest({ host: "boese.example", forwardedHost: "boese2.example" });
+    // Beim Entwickeln genügt die Adresse der Anfrage.
+    expect(await mailOrigin()).toBe("https://boese2.example");
+
+    await withEnv({ NODE_ENV: "production" }, async () => {
+      const requestModule = await import("@/server/request");
+      expect(await requestModule.mailOrigin()).toBeUndefined();
+      // Für Metadaten und Feeds bleibt es beim Rückfall auf die Anfrage.
+      expect(await requestModule.appOrigin()).toBe("https://boese2.example");
+    });
+    await withEnv({ NODE_ENV: "production", APP_ORIGIN: "https://thinkle.example/" }, async () => {
+      const requestModule = await import("@/server/request");
+      expect(await requestModule.mailOrigin()).toBe("https://thinkle.example");
+      expect(await requestModule.appOrigin()).toBe("https://thinkle.example");
+    });
+    expect(await appOrigin()).toBe("https://boese2.example");
+  });
+
+  it("ohne Adresse für Links wird nichts verschickt: eine Fehlerzeile, kein Link, kein Einmal-Wert", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const user = makeUser("ohnelink", { passwordHash: quickHash("ein-langes-passwort") });
+
+    expect(await sendVerificationMail(user.id, undefined)).toBe("skipped");
+    await requestPasswordReset("ohnelink@example.org", undefined);
+
+    const skipped = { level: "error", msg: "mail.skipped", reason: "APP_ORIGIN fehlt" };
+    expect(jsonLines(errors)).toEqual([skipped, skipped]);
+    expect(info).not.toHaveBeenCalled();
+    expect(lastMailFor("ohnelink@example.org")).toBeUndefined();
+    expect(db.select().from(schema.authTokens).where(eq(schema.authTokens.userId, user.id)).all()).toEqual([]);
+    // Für eine Adresse ohne Konto gibt es auch keine Zeile – die Antwort an den Browser ist ohnehin dieselbe.
+    await requestPasswordReset("niemand@example.org", undefined);
+    expect(jsonLines(errors)).toHaveLength(2);
+  });
+});
+
+describe("E-Mail-Versand über einen Mailserver", () => {
+  const SMTP = { SMTP_URL: "smtp://127.0.0.1:2525", MAIL_FROM: "Thinkle <post@thinkle.example>" };
+
+  it("wartet nicht auf den Mailserver und setzt ihm Zeitlimits", async () => {
+    await withEnv(SMTP, async () => {
+      const mail = await import("@/server/mail");
+      const accounts = await import("@/server/auth/accounts");
+      // Ein Mailserver, der die Verbindung annimmt und dann nie antwortet.
+      smtp.deliver = () => new Promise(() => {});
+
+      expect(await finishes(mail.sendMail({ to: "wer@example.org", subject: "Betreff", text: "Text" }))).toBe("fertig");
+      expect(smtp.options).toEqual({ url: "smtp://127.0.0.1:2525", connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 15_000 });
+      expect(smtp.messages).toEqual([{ from: "Thinkle <post@thinkle.example>", to: "wer@example.org", subject: "Betreff", text: "Text" }]);
+
+      // „Passwort vergessen“ antwortet für ein vorhandenes Konto so prompt wie für ein unbekanntes …
+      makeUser("wartend", { passwordHash: quickHash("ein-langes-passwort") });
+      expect(await finishes(accounts.requestPasswordReset("wartend@example.org", "https://thinkle.example"))).toBe("fertig");
+      expect(await finishes(accounts.requestPasswordReset("niemand@example.org", "https://thinkle.example"))).toBe("fertig");
+      // … und eine Registrierung bleibt nicht hängen.
+      const created = accounts.registerAccount({ displayName: "Zeit Probe", username: "zeitprobe", email: "zeitprobe@example.org", password: "ein-langes-passwort" }, "https://thinkle.example");
+      expect(await finishes(created)).toBe("fertig");
+      expect(smtp.messages).toHaveLength(3);
+    });
+  });
+
+  it("sagt, was mit der Nachricht geschehen ist, und merkt sich einen gescheiterten Versand, bis wieder einer gelingt", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    await withEnv(SMTP, async () => {
+      const mail = await import("@/server/mail");
+      expect(mail.lastMailFailure()).toBeNull();
+
+      smtp.deliver = () => Promise.reject(new Error("Invalid login: 535 Authentication failed"));
+      const before = Date.now();
+      expect(await mail.sendMail({ to: "wer@example.org", subject: "Betreff", text: "Text" })).toBe("queued");
+      await settle();
+      expect(mail.lastMailFailure()).toMatchObject({ message: "Invalid login: 535 Authentication failed" });
+      expect(mail.lastMailFailure()!.at).toBeGreaterThanOrEqual(before);
+      // Die Protokollzeile nennt den Fehler, aber weder Empfänger noch Inhalt.
+      expect(jsonLines(errors)).toEqual([{ level: "error", msg: "mail.failed", message: "Invalid login: 535 Authentication failed" }]);
+
+      smtp.deliver = () => Promise.resolve({});
+      expect(await mail.sendMail({ to: "wer@example.org", subject: "Betreff", text: "Text" })).toBe("queued");
+      await settle();
+      expect(mail.lastMailFailure()).toBeNull();
+    });
+  });
+
+  it("ohne Mailserver steht die Nachricht beim Entwickeln in der Konsole – mit Link, wie bisher", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    expect(await sendMail({ to: "wer@example.org", subject: "Betreff", text: "http://localhost:3000/passwort-zuruecksetzen/geheim" })).toBe("logged");
+    expect(String(info.mock.calls[0]![0])).toContain("An: wer@example.org");
+    expect(String(info.mock.calls[0]![0])).toContain("/passwort-zuruecksetzen/geheim");
+    expect(mailCanBeSent()).toBe(true);
+  });
+});
+
+describe("Im Betrieb (NODE_ENV=production)", () => {
+  const PRODUCTION = { NODE_ENV: "production", APP_ORIGIN: "https://thinkle.example" };
+  const link = "https://thinkle.example/passwort-zuruecksetzen/ein-geheimer-wert";
+  const NOT_SET_UP = "Der E-Mail-Versand ist auf dieser Plattform noch nicht eingerichtet.";
+
+  it("löscht das Sitzungs-Cookie beim Abmelden mit denselben Angaben, mit denen es gesetzt wurde (__Host- braucht Secure und Path=/)", async () => {
+    const user = makeUser("abmelden");
+    await withEnv({ NODE_ENV: "production", SESSION_COOKIE_INSECURE: undefined }, async () => {
+      const session = await import("@/server/auth/session");
+      expect(session.SESSION_COOKIE).toBe("__Host-sid");
+      // Die Zeilen entstehen wie in Next.js: derselbe Baustein schreibt dort die Set-Cookie-Kopfzeilen.
+      const headers = new Headers();
+      request.cookies = new ResponseCookies(headers);
+
+      await session.startSession(user.id, "test");
+      const setLine = headers.getSetCookie().at(-1)!;
+      expect(setLine).toMatch(/^__Host-sid=[\w-]{20,}; /);
+      expect(sessionIds(user.id)).toHaveLength(1);
+
+      await session.endSession();
+      const deleteLine = headers.getSetCookie().at(-1)!;
+      const attributes = deleteLine.split("; ");
+      expect(attributes[0]).toBe("__Host-sid=");
+      expect(attributes).toContain("Secure");
+      expect(attributes).toContain("Path=/");
+      expect(attributes).toContain("HttpOnly");
+      expect(attributes).toContain("Max-Age=0");
+      expect(attributes).toContain("Expires=Thu, 01 Jan 1970 00:00:00 GMT");
+      expect(attributes.some((attribute) => attribute.toLowerCase().startsWith("domain"))).toBe(false);
+      // Bis auf Wert und Ablauf trägt es dieselben Angaben wie das gesetzte Cookie.
+      const lasting = (line: string) => line.split("; ").slice(1).filter((attribute) => !/^(Max-Age|Expires)=/.test(attribute)).sort();
+      expect(lasting(deleteLine)).toEqual(lasting(setLine));
+      expect(sessionIds(user.id)).toEqual([]);
+    });
+  });
+
+  it("ohne Mailserver steht eine E-Mail nur für Adressen aus ADMIN_EMAILS im Protokoll; für alle anderen eine Zeile ohne Adresse und Link", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    await withEnv(PRODUCTION, async () => {
+      const mail = await import("@/server/mail");
+
+      expect(await mail.sendMail({ to: "mitglied@example.org", subject: "Passwort zurücksetzen", text: link })).toBe("skipped");
+      expect(info).not.toHaveBeenCalled();
+      expect(errors).not.toHaveBeenCalled();
+      expect(warn.mock.calls).toEqual([[JSON.stringify({ level: "warn", msg: "mail.skipped", reason: "SMTP_URL fehlt" })]]);
+
+      // Das erste Konto der Moderation muss sich bestätigen lassen, bevor der Versand eingerichtet ist.
+      expect(await mail.sendMail({ to: "chefin@example.org", subject: "Passwort zurücksetzen", text: link })).toBe("logged");
+      expect(info).toHaveBeenCalledTimes(1);
+      expect(String(info.mock.calls[0]![0])).toContain("An: chefin@example.org");
+      expect(String(info.mock.calls[0]![0])).toContain(link);
+
+      expect(mail.mailCanBeSent()).toBe(false);
+      expect(mail.mailIsLoggedForModeration()).toBe(true);
+      // Die Hilfe für die Entwicklung (Link in der Oberfläche) gibt es im Betrieb nie.
+      expect(mail.lastMailFor("chefin@example.org")).toBeUndefined();
+    });
+  });
+
+  it("mit MAIL_LOG_LINKS=1 (nur für Tests) steht jede Nachricht im Protokoll, und die Oberfläche verhält sich wie mit Versand", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    await withEnv({ ...PRODUCTION, MAIL_LOG_LINKS: "1" }, async () => {
+      const mail = await import("@/server/mail");
+      expect(await mail.sendMail({ to: "mitglied@example.org", subject: "Passwort zurücksetzen", text: link })).toBe("logged");
+      expect(String(info.mock.calls[0]![0])).toContain(`An: mitglied@example.org\n`);
+      expect(String(info.mock.calls[0]![0])).toContain(link);
+      expect(mail.mailCanBeSent()).toBe(true);
+      expect(mail.mailIsLoggedForModeration()).toBe(false);
+    });
+    // Ohne die öffentliche Adresse entsteht auch damit kein Link.
+    await withEnv({ NODE_ENV: "production", MAIL_LOG_LINKS: "1" }, async () => {
+      expect((await import("@/server/mail")).mailCanBeSent()).toBe(false);
+    });
+    await withEnv({ ...PRODUCTION, SMTP_URL: "smtp://127.0.0.1:2525" }, async () => {
+      expect((await import("@/server/mail")).mailCanBeSent()).toBe(true);
+    });
+    await withEnv({ NODE_ENV: "production", SMTP_URL: "smtp://127.0.0.1:2525" }, async () => {
+      expect((await import("@/server/mail")).mailCanBeSent()).toBe(false);
+    });
+  });
+
+  it("„Passwort vergessen“ behauptet ohne Versand keine E-Mail – und sagt allen dasselbe", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    makeUser("vergesslich", { passwordHash: quickHash("ein-langes-passwort") });
+    await withEnv(PRODUCTION, async () => {
+      const actions = await import("@/app/_actions/auth");
+      fakeRequest({ client: "198.51.100.20" });
+      const known = await actions.requestPasswordResetAction(initialFormState, form({ email: "vergesslich@example.org" }));
+      const unknown = await actions.requestPasswordResetAction(initialFormState, form({ email: "niemand@example.org" }));
+      expect(known).toEqual({
+        ok: false,
+        message: `${NOT_SET_UP} Gehört die Adresse zur Moderation, schreibt der Server den Link in sein Protokoll.`,
+        values: { email: "vergesslich@example.org" },
+      });
+      expect({ ...unknown, values: undefined }).toEqual({ ...known, values: undefined });
+    });
+  });
+
+  it("ohne APP_ORIGIN entsteht im Betrieb aus einer gefälschten Anfrage kein Link: nichts geht hinaus, die Antwort bleibt für alle gleich", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const victim = makeUser("zielperson", { passwordHash: quickHash("ein-langes-passwort"), emailVerifiedAt: Date.now() });
+    await withEnv({ NODE_ENV: "production", SMTP_URL: "smtp://127.0.0.1:2525", MAIL_FROM: "Thinkle <post@thinkle.example>" }, async () => {
+      const actions = await import("@/app/_actions/auth");
+      fakeRequest({ client: "198.51.100.21", host: "boese.example", forwardedHost: "boese2.example" });
+      const known = await actions.requestPasswordResetAction(initialFormState, form({ email: "zielperson@example.org" }));
+      const unknown = await actions.requestPasswordResetAction(initialFormState, form({ email: "niemand@example.org" }));
+      expect(known).toEqual({ ok: false, message: NOT_SET_UP, values: { email: "zielperson@example.org" } });
+      expect(unknown.message).toBe(known.message);
+    });
+    expect(smtp.messages).toEqual([]);
+    expect(info).not.toHaveBeenCalled();
+    expect(jsonLines(errors)).toEqual([{ level: "error", msg: "mail.skipped", reason: "APP_ORIGIN fehlt" }]);
+    expect(db.select().from(schema.authTokens).where(eq(schema.authTokens.userId, victim.id)).all()).toEqual([]);
+  });
+
+  it("„Erneut senden“ sagt ohne Versand ehrlich, dass keine E-Mail kommt", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const user = makeUser("unbestaetigt");
+    const session = makeSession(user.id);
+    await withEnv(PRODUCTION, async () => {
+      const actions = await import("@/app/_actions/auth");
+      fakeRequest({ sessionSecret: session.secret, cookieName: "__Host-sid" });
+      const state = await actions.resendVerificationAction();
+      expect(state.ok).toBe(false);
+      expect(state.message).toContain(NOT_SET_UP);
+      expect(state.devLink).toBeUndefined();
+    });
+  });
+});
+
+describe("Außerhalb des Betriebs bleibt alles wie bisher", () => {
+  it("„Passwort vergessen“ und „Erneut senden“ zeigen den Link als Entwicklungshilfe", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const user = makeUser("entwicklung", { passwordHash: quickHash("ein-langes-passwort") });
+
+    fakeRequest({ client: "198.51.100.30" });
+    const reset = await requestPasswordResetAction(initialFormState, form({ email: "entwicklung@example.org" }));
+    expect(reset).toMatchObject({ ok: true, message: "Wenn es zu dieser Adresse ein Konto gibt, ist eine E-Mail mit einem Link unterwegs. Er gilt 60 Minuten." });
+    expect(reset.devLink).toMatch(/^http:\/\/localhost:3000\/passwort-zuruecksetzen\//);
+    const nobody = await requestPasswordResetAction(initialFormState, form({ email: "niemand@example.org" }));
+    expect(nobody).toEqual({ ok: true, message: reset.message, devLink: undefined });
+
+    fakeRequest({ client: "198.51.100.30", sessionSecret: makeSession(user.id).secret });
+    const resend = await resendVerificationAction();
+    expect(resend).toMatchObject({ ok: true, message: "Die E-Mail mit dem Bestätigungslink ist unterwegs." });
+    expect(resend.devLink).toMatch(/^http:\/\/localhost:3000\/email-bestaetigen\//);
   });
 });

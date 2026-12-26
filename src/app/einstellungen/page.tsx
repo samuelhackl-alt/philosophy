@@ -17,6 +17,7 @@ import { site } from "@/config/site";
 import { formatDate, formatDateTime, isoDate, plural, relativeTime } from "@/lib/format";
 import { listSessions } from "@/server/auth/session";
 import { requireViewer } from "@/server/auth/viewer";
+import { MAIL_LOGGED_FOR_MODERATION, MAIL_NOT_SET_UP, mailCanBeSent, mailIsLoggedForModeration } from "@/server/mail";
 import { getOwnProfile } from "@/server/people";
 import { followedTopicIds } from "@/server/topics";
 
@@ -69,6 +70,8 @@ export default async function SettingsPage() {
   const topicCount = followedTopicIds(viewer.id).length;
   const verified = profile.emailVerifiedAt !== null;
   const hasPicture = profile.avatarVersion !== null;
+  const canSend = mailCanBeSent();
+  const loggedForModeration = mailIsLoggedForModeration();
 
   return (
     <Page title="Einstellungen" width="text" className="page--settings">
@@ -114,8 +117,14 @@ export default async function SettingsPage() {
         </dl>
         {verified ? null : (
           <div className="settings__verify">
-            <p className="form__note">Wir haben dir einen Bestätigungslink geschickt. Ohne bestätigte Adresse kannst du dein Passwort nicht sicher zurücksetzen.</p>
-            <ResendVerification />
+            {/* Im Betrieb ohne Mailversand: nichts behaupten, was nicht stimmt. Der Knopf bleibt nur,
+                solange er jemandem nützt – für die Adressen der Moderation steht der Link im Protokoll. */}
+            <p className="form__note">
+              {canSend
+                ? "Wir haben dir einen Bestätigungslink geschickt. Ohne bestätigte Adresse kannst du dein Passwort nicht sicher zurücksetzen."
+                : `${MAIL_NOT_SET_UP} Bis dahin lässt sich deine Adresse nicht bestätigen und dein Passwort nicht zurücksetzen.${loggedForModeration ? ` ${MAIL_LOGGED_FOR_MODERATION}` : ""}`}
+            </p>
+            {canSend || loggedForModeration ? <ResendVerification /> : null}
           </div>
         )}
         <p className="form__note">Benutzername und E-Mail-Adresse lassen sich hier nicht ändern. Die E-Mail-Adresse sehen andere nicht.</p>

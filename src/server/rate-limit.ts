@@ -37,6 +37,15 @@ export function clearRateLimit(key: string) {
   buckets.delete(key);
 }
 
+/**
+ * Nimmt einen gezählten Versuch zurück – für Zähler, die nur Fehlversuche festhalten sollen.
+ * Gezählt wird trotzdem vor der Prüfung: so umgehen viele gleichzeitige Anfragen die Grenze nicht.
+ */
+export function refundRateLimit(key: string) {
+  const bucket = buckets.get(key);
+  if (bucket && bucket.count > 0) bucket.count -= 1;
+}
+
 export function resetAllRateLimits() {
   buckets.clear();
 }
@@ -52,8 +61,12 @@ const HOUR = 60 * MINUTE;
 
 /** Die Grenzen an einer Stelle, damit sie zusammen überblickt und angepasst werden können. */
 export const RATE = {
+  /** Anmeldeversuche je Gerät, über alle Konten hinweg. */
   loginPerClient: { limit: 20, windowMs: 15 * MINUTE },
-  loginPerAccount: { limit: 8, windowMs: 15 * MINUTE },
+  /** Fehlversuche für ein Konto von einem Gerät: danach ist nur dieses Gerät gesperrt. */
+  loginPerAccountAndClient: { limit: 8, windowMs: 15 * MINUTE },
+  /** Fehlversuche für ein Konto von allen Geräten zusammen (gegen verteiltes Raten). */
+  loginPerAccount: { limit: 40, windowMs: HOUR },
   registerPerClient: { limit: 5, windowMs: HOUR },
   passwordResetPerClient: { limit: 5, windowMs: HOUR },
   passwordResetPerAccount: { limit: 3, windowMs: HOUR },

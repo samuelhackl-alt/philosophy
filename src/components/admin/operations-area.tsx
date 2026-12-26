@@ -76,7 +76,12 @@ export function OperationsArea({ operations }: { operations: OperationsView }) {
             </div>
           </dl>
         ) : (
-          <p className="modarea__lead">Bestätigungen und Links zum Zurücksetzen des Passworts werden nicht verschickt, sondern nur ins Server-Protokoll geschrieben. Für den Versand braucht der Server SMTP_URL und MAIL_FROM.</p>
+          <p className="modarea__lead">
+            {mail.logsAll
+              ? "Bestätigungen und Links zum Zurücksetzen des Passworts werden nicht verschickt, sondern nur ins Server-Protokoll geschrieben."
+              : "Bestätigungen und Links zum Zurücksetzen des Passworts werden nicht verschickt. Nur Nachrichten an Adressen aus ADMIN_EMAILS stehen im Server-Protokoll, damit sich die Moderation einrichten lässt."}{" "}
+            Für den Versand braucht der Server SMTP_URL und MAIL_FROM.
+          </p>
         )}
       </section>
 

@@ -3,7 +3,7 @@ import "server-only";
 import { gt, sql } from "drizzle-orm";
 
 import { db, schema } from "@/db";
-import { env } from "@/lib/env";
+import { env, isProduction } from "@/lib/env";
 import { aiEnabled, getAiProvider, MODERATION_REVIEWS_PER_DAY } from "@/server/ai";
 import { DEFAULT_AI_MODEL } from "@/server/ai/anthropic";
 import { MOCK_MODEL } from "@/server/ai/mock";
@@ -30,13 +30,14 @@ export type OperationsView = {
         inputTokens: number;
         outputTokens: number;
       };
-  mail: { configured: boolean; from: string | null };
+  /** `logsAll`: ohne Versand steht jede Nachricht im Protokoll (Ausprobieren, MAIL_LOG_LINKS) – sonst nur die an Adressen aus ADMIN_EMAILS */
+  mail: { configured: boolean; from: string | null; logsAll: boolean };
   demo: DemoStats;
 };
 
 /** Der Stand des Betriebs für die Moderation. Nur hinter `requireAdmin` aufrufen. */
 export function getOperations(now: number = Date.now()): OperationsView {
-  const mail = { configured: mailIsConfigured(), from: env.MAIL_FROM ?? null };
+  const mail = { configured: mailIsConfigured(), from: env.MAIL_FROM ?? null, logsAll: !isProduction || env.MAIL_LOG_LINKS === "1" };
   const demo = demoStats();
   if (!aiEnabled()) return { ai: { enabled: false }, mail, demo };
 

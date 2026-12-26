@@ -299,3 +299,61 @@ test("E-Mail-Adresse bestätigen braucht einen Klick; ein falscher Link sagt, wi
 
   expect(relevant(problems)).toEqual([]);
 });
+
+test("E-Mail-Adresse bestätigen geht nur mit dem Konto, zu dem der Link gehört", async ({ page, browser }) => {
+  const problems = watchForProblems(page);
+  const username = uniqueName("beleg");
+  const email = `${username}@example.org`;
+  const password = "ein-ruhiger-gedanke-17";
+
+  await page.goto("/registrieren");
+  await page.getByLabel("Anzeigename").fill("Bela Beleg");
+  await page.getByLabel("Benutzername").fill(username);
+  await page.getByLabel("E-Mail-Adresse").fill(email);
+  await page.getByLabel("Passwort", { exact: true }).fill(password);
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Konto erstellen" }).click();
+  await expect(page).toHaveURL(/\/willkommen$/);
+  await page.getByRole("button", { name: "Erneut senden" }).click();
+  await expect(page.getByText("Die E-Mail mit dem Bestätigungslink ist unterwegs.")).toBeVisible();
+  const link = await mailLink(page, { to: email, contains: "/email-bestaetigen/", count: 2 });
+  const origin = new URL(page.url()).origin;
+
+  // Ohne Sitzung – so öffnet den Link, wem das Postfach gehört, wenn jemand anderes die Adresse benutzt hat:
+  // kein Knopf zum Bestätigen, dafür der Weg zur Anmeldung.
+  const guest = await browser.newContext({ baseURL: origin, extraHTTPHeaders: { "x-forwarded-for": randomAddress() } });
+  const guestPage = await guest.newPage();
+  const guestProblems = watchForProblems(guestPage);
+  await guestPage.goto(link);
+  await expect(guestPage.getByText("Zum Bestätigen musst du mit dem Konto angemeldet sein, zu dem diese Adresse gehört.")).toBeVisible();
+  await expect(guestPage.getByRole("button", { name: "E-Mail-Adresse bestätigen" })).toHaveCount(0);
+
+  // Mit einem anderen Konto angemeldet: ebenfalls kein Knopf.
+  const other = await browser.newContext({ baseURL: origin, extraHTTPHeaders: { "x-forwarded-for": randomAddress() } });
+  await signInAs(other, uniqueName("fremd"));
+  const otherPage = await other.newPage();
+  await otherPage.goto(link);
+  await expect(otherPage.getByText("Du bist gerade mit einem anderen Konto angemeldet")).toBeVisible();
+  await expect(otherPage.getByRole("button", { name: "E-Mail-Adresse bestätigen" })).toHaveCount(0);
+  await other.close();
+
+  // Nichts davon hat die Adresse bestätigt oder den Link verbraucht.
+  await page.goto("/einstellungen");
+  await expect(page.getByText("Noch nicht bestätigt")).toBeVisible();
+
+  // Nach der Anmeldung führt der Weg zurück zum Link, und dort klappt es.
+  await guestPage.getByRole("main").getByRole("link", { name: "Anmelden" }).click();
+  await expect(guestPage).toHaveURL(/\/anmelden\?weiter=%2Femail-bestaetigen%2F/);
+  await guestPage.getByLabel("E-Mail-Adresse oder Benutzername").fill(username);
+  await guestPage.getByLabel("Passwort", { exact: true }).fill(password);
+  await guestPage.getByRole("button", { name: "Anmelden" }).click();
+  await expect(guestPage).toHaveURL(new RegExp(`${link}$`));
+  await guestPage.getByRole("button", { name: "E-Mail-Adresse bestätigen" }).click();
+  await expect(guestPage.getByText("Deine E-Mail-Adresse ist bestätigt.")).toBeVisible();
+  await page.reload();
+  await expect(page.locator("#konto").getByText("Bestätigt", { exact: true })).toBeVisible();
+
+  expect(relevant(guestProblems)).toEqual([]);
+  await guest.close();
+  expect(relevant(problems)).toEqual([]);
+});

@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 
-import { and, eq, lt, ne } from "drizzle-orm";
+import { and, eq, gt, lt, ne } from "drizzle-orm";
 import { cookies } from "next/headers";
 
 import { db, schema } from "@/db";
@@ -89,7 +89,10 @@ export async function endSession(): Promise<void> {
   const store = await cookies();
   const secret = store.get(SESSION_COOKIE)?.value;
   if (secret) db.delete(schema.sessions).where(eq(schema.sessions.tokenHash, hashSecret(secret))).run();
-  store.delete(SESSION_COOKIE);
+  // Nicht `store.delete()`: das löschende Cookie braucht dieselben Angaben wie das gesetzte.
+  // Ein Cookie mit dem Vorsatz `__Host-` nimmt der Browser nur mit `Secure` und `Path=/` an –
+  // auch zum Löschen. Sonst bliebe es nach dem Abmelden bis zu 180 Tage im Browser liegen.
+  store.set(SESSION_COOKIE, "", { ...cookieOptions(), maxAge: 0, expires: new Date(0) });
 }
 
 export function revokeSession(userId: string, sessionId: string): void {
@@ -109,7 +112,8 @@ export function revokeAllSessions(userId: string, exceptSessionId?: string): voi
     .run();
 }
 
-export function listSessions(userId: string) {
+/** Die laufenden Sitzungen eines Kontos, zuletzt benutzte zuerst. Abgelaufene gehören nicht dazu. */
+export function listSessions(userId: string, now = Date.now()) {
   return db
     .select({
       id: schema.sessions.id,
@@ -118,7 +122,7 @@ export function listSessions(userId: string) {
       lastUsedAt: schema.sessions.lastUsedAt,
     })
     .from(schema.sessions)
-    .where(eq(schema.sessions.userId, userId))
+    .where(and(eq(schema.sessions.userId, userId), gt(schema.sessions.expiresAt, now)))
     .orderBy(schema.sessions.lastUsedAt)
     .all()
     .reverse();

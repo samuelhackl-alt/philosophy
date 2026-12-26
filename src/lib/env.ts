@@ -42,6 +42,8 @@ const EnvSchema = z.object({
   ),
   SMTP_URL: optionalText,
   MAIL_FROM: optionalText,
+  /** "1" schreibt im Betrieb ohne SMTP jede E-Mail samt Link ins Protokoll (nur für Tests). */
+  MAIL_LOG_LINKS: z.preprocess(emptyToUndefined, z.enum(["0", "1"]).optional()),
   ANTHROPIC_API_KEY: optionalText,
   AI_MODEL: optionalText,
   /** "mock" schaltet die KI-Agenten mit festen Beispielantworten ein (Tests, lokale Vorführung). */

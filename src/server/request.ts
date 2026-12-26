@@ -2,7 +2,7 @@ import "server-only";
 
 import { headers } from "next/headers";
 
-import { env } from "@/lib/env";
+import { env, isProduction } from "@/lib/env";
 
 /**
  * Kennung des anfragenden Geräts für die Begrenzung von Versuchen. Sie wird nur im
@@ -28,7 +28,10 @@ export function safeNextPath(value: unknown, fallback = "/"): string {
   try {
     const url = new URL(value, "http://intern.invalid");
     if (url.origin !== "http://intern.invalid") return fallback;
-    return url.pathname + url.search + url.hash;
+    // Geprüft wird das Ergebnis, nicht die Eingabe: aus „/.//fremd.example“ wird beim Auflösen
+    // „//fremd.example“, und das läse ein Browser als fremde Adresse.
+    const path = url.pathname + url.search + url.hash;
+    return path.startsWith("//") ? fallback : path;
   } catch {
     return fallback;
   }
@@ -54,11 +57,26 @@ export function verifyOrigin(request: Request): boolean {
   return Boolean(host) && originHost === host;
 }
 
-/** Öffentliche Adresse der Plattform für Links in E-Mails, Feeds und Metadaten. */
+/**
+ * Öffentliche Adresse der Plattform für Feeds und Metadaten. Ohne APP_ORIGIN stammt sie aus den
+ * Kopfzeilen der Anfrage – für Links in E-Mails deshalb nie diese Funktion, sondern `mailOrigin()`.
+ */
 export async function appOrigin(): Promise<string> {
   if (env.APP_ORIGIN) return env.APP_ORIGIN;
   const list = await headers();
   const host = list.get("x-forwarded-host")?.split(",")[0]?.trim() || list.get("host") || "localhost:3000";
   const protocol = list.get("x-forwarded-proto")?.split(",")[0]?.trim() || (host.startsWith("localhost") || host.startsWith("127.") ? "http" : "https");
   return `${protocol}://${host}`;
+}
+
+/**
+ * Adresse für Links in E-Mails. Im Betrieb ausschließlich APP_ORIGIN: die Kopfzeilen einer Anfrage
+ * bestimmt, wer sie schickt – ein Link zum Zurücksetzen des Passworts ließe sich sonst auf einen
+ * fremden Server lenken. Fehlt APP_ORIGIN im Betrieb, gibt es `undefined`, und es wird keine
+ * E-Mail verschickt (siehe `skipMail`). Beim Entwickeln genügt die Adresse der Anfrage.
+ */
+export async function mailOrigin(): Promise<string | undefined> {
+  if (env.APP_ORIGIN) return env.APP_ORIGIN;
+  if (isProduction) return undefined;
+  return appOrigin();
 }

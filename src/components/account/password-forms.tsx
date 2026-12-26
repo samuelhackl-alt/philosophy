@@ -102,18 +102,53 @@ export function ResetPasswordForm({ token }: { token: string }) {
   );
 }
 
+/** Was fehlt, damit sich die Adresse bestätigen lässt: anmelden oder das Konto wechseln. */
+export type VerifyAccountHint = "login" | "switch";
+
 /**
  * E-Mail-Adresse bestätigen – erst nach einem Klick auf den Knopf. Programme, die E-Mails auf
  * Schadlinks prüfen, öffnen jeden Link; so verbrauchen sie den Link nicht.
+ *
+ * Bestätigen kann nur, wer mit dem Konto angemeldet ist, zu dem der Link gehört. `hint` sagt
+ * schon beim Öffnen, was dafür fehlt; die Action prüft es beim Absenden noch einmal. Der Link
+ * bleibt dabei gültig.
  */
-export function VerifyEmailForm({ token, signedIn }: { token: string; signedIn: boolean }) {
-  const [state, action] = useActionState<FormState, FormData>(verifyEmailAction, initialFormState);
+export function VerifyEmailForm({ token, signedIn, hint }: { token: string; signedIn: boolean; hint?: VerifyAccountHint }) {
+  const [state, action] = useActionState<FormState<"account">, FormData>(verifyEmailAction, initialFormState);
   if (state.ok) {
     return (
       <div className="form">
         <FormMessage state={state} />
         <div className="form__actions">
           <LinkButton href="/" variant="primary">
+            Zum Denkraum
+          </LinkButton>
+        </div>
+      </div>
+    );
+  }
+  const account = state.errors?.account === "login" || state.errors?.account === "switch" ? state.errors.account : hint;
+  if (account === "login") {
+    return (
+      <div className="form">
+        <Notice>Zum Bestätigen musst du mit dem Konto angemeldet sein, zu dem diese Adresse gehört. Melde dich an – danach kommst du hierher zurück.</Notice>
+        <div className="form__actions">
+          <LinkButton href={`/anmelden?weiter=${encodeURIComponent(`/email-bestaetigen/${token}`)}`} variant="primary">
+            Anmelden
+          </LinkButton>
+        </div>
+      </div>
+    );
+  }
+  if (account === "switch") {
+    return (
+      <div className="form">
+        <Notice>
+          Du bist gerade mit einem anderen Konto angemeldet als dem, zu dem diese Adresse gehört. Melde dich ab und mit dem richtigen Konto an; öffne dann den Link aus der
+          E-Mail noch einmal.
+        </Notice>
+        <div className="form__actions">
+          <LinkButton href="/" variant="quiet">
             Zum Denkraum
           </LinkButton>
         </div>

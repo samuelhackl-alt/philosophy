@@ -5,8 +5,10 @@ import { Page } from "@/components/shell/page";
 import { getOperator } from "@/components/text/operator";
 import { LegalTemplateNote, OperatorBlock, TextBody, TextFacts, TextSection, TextToc } from "@/components/text/text-page";
 import { site } from "@/config/site";
+import { env, isProduction } from "@/lib/env";
 import { aiEnabled, getAiProvider } from "@/server/ai";
 import { getViewer } from "@/server/auth/viewer";
+import { mailIsConfigured, mailIsLoggedForModeration } from "@/server/mail";
 
 export const metadata: Metadata = {
   title: "Datenschutz",
@@ -40,6 +42,9 @@ export default async function PrivacyPage() {
   const isAdmin = viewer?.isAdmin ?? false;
   const operator = getOperator();
   const provider = aiEnabled() ? getAiProvider() : null;
+  // Wohin eine E-Mail der Plattform geht (siehe `sendMail`): an den Mailserver, beim Ausprobieren
+  // vollständig ins Protokoll, oder – im Betrieb ohne Versand – nirgendwohin.
+  const mail = mailIsConfigured() ? "smtp" : isProduction && env.MAIL_LOG_LINKS !== "1" ? "none" : "log";
 
   return (
     <Page
@@ -163,10 +168,26 @@ export default async function PrivacyPage() {
         <TextSection id="email" title="E-Mails">
           <p>
             Die Plattform schreibt dir nur aus zwei Anlässen: damit du deine E-Mail-Adresse bestätigst, und wenn du dein Passwort
-            zurücksetzen willst. Der Link in der Bestätigung gilt drei Tage, der zum Zurücksetzen eine Stunde; gespeichert wird
-            jeweils nur ein Prüfwert des Links. Es gibt keinen Newsletter und keine Benachrichtigungen per E-Mail.
+            zurücksetzen willst. Der Link in der Bestätigung gilt drei Tage, der zum Zurücksetzen eine Stunde; in der Datenbank
+            steht jeweils nur ein Prüfwert des Links. Es gibt keinen Newsletter und keine Benachrichtigungen per E-Mail.
           </p>
-          <p>Verschickt werden die E-Mails über den Mailserver, den der Betreiber eingerichtet hat.</p>
+          {mail === "smtp" ? (
+            <p>Verschickt werden die E-Mails über den Mailserver, den der Betreiber eingerichtet hat.</p>
+          ) : mail === "none" ? (
+            <p>
+              Auf dieser Plattform ist der E-Mail-Versand noch nicht eingerichtet: Es geht keine E-Mail hinaus, und du kannst deine
+              Adresse noch nicht bestätigen und dein Passwort nicht zurücksetzen.{" "}
+              {mailIsLoggedForModeration()
+                ? "Nur Nachrichten an die Adressen der Moderation schreibt der Server samt Link in sein Protokoll, damit sich die Plattform einrichten lässt. "
+                : null}
+              Sobald der Betreiber den Versand einrichtet, gehen die E-Mails über seinen Mailserver.
+            </p>
+          ) : (
+            <p>
+              Auf dieser Plattform ist kein E-Mail-Versand eingerichtet; sie läuft zum Ausprobieren. Statt eine E-Mail zu
+              verschicken, schreibt der Server die Nachricht samt Adresse und Link in sein Protokoll.
+            </p>
+          )}
         </TextSection>
 
         <TextSection id="ki" title="KI-Agenten und KI-Moderation">
@@ -214,7 +235,8 @@ export default async function PrivacyPage() {
           </p>
           <p>
             Die Software selbst führt kein Protokoll darüber, wer welche Seite aufruft. Sie schreibt Fehler in das Protokoll des
-            Servers und je KI-Aufruf eine Zeile ohne Text und ohne Konto. Darüber hinaus kann der Server oder der Anbieter, bei dem
+            Servers und je KI-Aufruf eine Zeile ohne Text und ohne Konto
+            {mail === "smtp" ? "" : "; solange kein E-Mail-Versand eingerichtet ist, kommt hinzu, was im Abschnitt „E-Mails“ steht"}. Darüber hinaus kann der Server oder der Anbieter, bei dem
             er steht, Zugriffe protokollieren – üblich sind IP-Adresse, Zeitpunkt und aufgerufene Adresse. Ob das geschieht und wie
             lange solche Protokolle aufbewahrt werden, hängt vom Hosting ab, das der Betreiber gewählt hat.
           </p>

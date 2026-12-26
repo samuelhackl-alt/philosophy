@@ -56,6 +56,16 @@ export function consumeAuthToken(secret: string, type: TokenType): { userId: str
   });
 }
 
+/**
+ * Macht alle noch offenen Links einer Art für ein Konto ungültig – z. B. jeden Link zum
+ * Zurücksetzen, sobald das Passwort auf anderem Weg geändert wurde.
+ */
+export function revokeAuthTokens(userId: string, type: TokenType): void {
+  db.delete(schema.authTokens)
+    .where(and(eq(schema.authTokens.userId, userId), eq(schema.authTokens.type, type), isNull(schema.authTokens.usedAt)))
+    .run();
+}
+
 export function deleteExpiredAuthTokens(now = Date.now()): void {
   db.delete(schema.authTokens).where(lt(schema.authTokens.expiresAt, now)).run();
 }

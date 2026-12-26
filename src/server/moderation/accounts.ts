@@ -100,7 +100,11 @@ export function suspendAccount(userId: string, adminId: string): Result {
   if (userId === adminId) return fail("Du kannst dein eigenes Konto nicht sperren.");
   const target = db.select({ role: users.role, status: users.status }).from(users).where(eq(users.id, userId)).get();
   if (!target) return fail("Dieses Konto gibt es nicht mehr.");
-  if (target.role === "admin") return fail("Konten der Moderation können nicht gesperrt werden. Dafür müssen zuerst die Moderationsrechte entzogen werden.");
+  // Die Rechte entzieht der Betreiber: Adresse aus ADMIN_EMAILS entfernen, Server neu starten
+  // (`syncAllRoles`). Danach ist das Konto ein gewöhnliches Mitglied und lässt sich sperren.
+  if (target.role === "admin") {
+    return fail("Konten der Moderation können nicht gesperrt werden. Dafür müssen zuerst die Moderationsrechte entzogen werden: die Adresse aus ADMIN_EMAILS entfernen und den Server neu starten.");
+  }
   if (target.status === "suspended") return { ok: true };
 
   const now = Date.now();

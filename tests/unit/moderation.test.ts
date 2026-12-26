@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { limits } from "@/config/site";
 import { db, schema } from "@/db";
 import { newId } from "@/lib/ids";
+import { syncAllRoles } from "@/server/auth/accounts";
 import {
   countOpenReports,
   createReport,
@@ -449,5 +450,86 @@ describe("Moderation: Themen", () => {
 
     const zukunft = listTopicRefs().find((topic) => topic.slug === "zukunft")!;
     expect(error(deleteTopic(zukunft.id, admin.id))).toContain("Grundbestand");
+  });
+});
+
+/**
+ * ADMIN_EMAILS ist in den Tests „chefin@example.org“. Dieser Block steht am Ende der Datei: der
+ * Abgleich im Betrieb nimmt auch den Konten der anderen Tests die Rechte (ihre Adressen stehen
+ * nicht in der Liste).
+ */
+describe("Moderation: Rechte folgen ADMIN_EMAILS (Abgleich beim Start des Servers)", () => {
+  function roleOf(userId: string) {
+    return db.select({ role: schema.users.role }).from(schema.users).where(eq(schema.users.id, userId)).get()!.role;
+  }
+  function addSession(userId: string) {
+    const now = Date.now();
+    db.insert(schema.sessions).values({ id: newId(), tokenHash: newId(32), userId, createdAt: now, lastUsedAt: now, expiresAt: now + 60_000 }).run();
+  }
+  function sessionCount(userId: string) {
+    return db.select().from(schema.sessions).where(eq(schema.sessions.userId, userId)).all().length;
+  }
+
+  it("außerhalb des Betriebs wird nur hochgestuft: ein direkt gesetztes Konto der Moderation bleibt", () => {
+    // So entstehen Konten der Moderation beim Entwickeln und in den Browser-Tests (scripts/dev-session.ts --admin).
+    const entwicklung = makeUser(`dev${newId(4)}`, { role: "admin", emailVerifiedAt: Date.now() });
+    addSession(entwicklung.id);
+    const chefin = makeUser("chefin", { emailVerifiedAt: Date.now() });
+    addSession(chefin.id);
+    const unbestaetigt = makeUser(`offen${newId(4)}`);
+
+    // Ohne Angabe richtet sich der Abgleich nach der Umgebung – die Tests laufen nicht im Betrieb.
+    expect(syncAllRoles()).toEqual({ promoted: 1, demoted: 0 });
+
+    expect(roleOf(entwicklung.id)).toBe("admin");
+    expect(sessionCount(entwicklung.id)).toBe(1);
+    expect(roleOf(admin.id)).toBe("admin");
+    // Die eingetragene, bestätigte Adresse bekommt die Rechte – und meldet sich dafür neu an.
+    expect(roleOf(chefin.id)).toBe("admin");
+    expect(sessionCount(chefin.id)).toBe(0);
+    expect(roleOf(unbestaetigt.id)).toBe("member");
+    // Ein zweiter Lauf ändert nichts mehr.
+    expect(syncAllRoles({ demote: false })).toEqual({ promoted: 0, demoted: 0 });
+  });
+
+  it("im Betrieb verliert die Rechte, wer nicht (mehr) eingetragen ist: Sitzungen enden, das Konto lässt sich sperren", () => {
+    const chefin = db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.username, "chefin")).get()!;
+    addSession(chefin.id);
+    // Früher eingetragen, inzwischen aus ADMIN_EMAILS entfernt – und noch angemeldet.
+    const ehemals = makeUser(`ehemals${newId(4)}`, { role: "admin", emailVerifiedAt: Date.now() });
+    addSession(ehemals.id);
+    addSession(ehemals.id);
+    const mitglied = makeUser(`mitglied${newId(4)}`, { emailVerifiedAt: Date.now() });
+    addSession(mitglied.id);
+
+    // Solange die Rechte bestehen, kann die übrige Moderation das Konto nicht sperren.
+    expect(error(suspendAccount(ehemals.id, chefin.id))).toContain("ADMIN_EMAILS");
+
+    const result = syncAllRoles({ demote: true });
+    expect(result.promoted).toBe(0);
+    // ehemals, die beiden Konten der anderen Tests und das Entwicklungskonto von oben
+    expect(result.demoted).toBeGreaterThanOrEqual(3);
+
+    expect(roleOf(ehemals.id)).toBe("member");
+    expect(sessionCount(ehemals.id)).toBe(0);
+    expect(roleOf(admin.id)).toBe("member");
+    expect(roleOf(zweiteLeitung.id)).toBe("member");
+    // Wer eingetragen und bestätigt ist, behält Rechte und Sitzung; Mitglieder sind nicht betroffen.
+    expect(roleOf(chefin.id)).toBe("admin");
+    expect(sessionCount(chefin.id)).toBe(1);
+    expect(sessionCount(mitglied.id)).toBe(1);
+
+    // Die Rechte sind sofort fort – und das Konto ist jetzt ein gewöhnliches Mitglied.
+    expect(error(listAccounts(ehemals.id, {}))).toContain("Moderationsrechte");
+    must(suspendAccount(ehemals.id, chefin.id));
+    expect(db.select().from(schema.users).where(eq(schema.users.id, ehemals.id)).get()!.status).toBe("suspended");
+  });
+
+  it("im Betrieb verliert die Rechte auch, wessen eingetragene Adresse nicht bestätigt ist", () => {
+    const chefin = db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.username, "chefin")).get()!;
+    db.update(schema.users).set({ emailVerifiedAt: null }).where(eq(schema.users.id, chefin.id)).run();
+    expect(syncAllRoles({ demote: true })).toEqual({ promoted: 0, demoted: 1 });
+    expect(roleOf(chefin.id)).toBe("member");
+    expect(sessionCount(chefin.id)).toBe(0);
   });
 });

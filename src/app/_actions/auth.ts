@@ -12,22 +12,22 @@ import {
   usernameSchema,
 } from "@/lib/validation/auth";
 import {
-  authenticate,
   isUsernameAvailable,
   registerAccount,
   requestPasswordReset,
   resetPassword,
   sendVerificationMail,
+  signIn,
   suggestUsername,
   verifyEmail,
 } from "@/server/auth/accounts";
 import { endSession, startSession } from "@/server/auth/session";
 import { getViewer } from "@/server/auth/viewer";
-import { firstLinkIn, lastMailFor, mailIsConfigured } from "@/server/mail";
+import { MAIL_LOGGED_FOR_MODERATION, MAIL_NOT_SET_UP, firstLinkIn, lastMailFor, mailCanBeSent, mailIsConfigured, mailIsLoggedForModeration } from "@/server/mail";
 import { getOwnProfile } from "@/server/people";
 import { clearPresence } from "@/server/presence";
-import { RATE, clearRateLimit, rateLimit, retryText } from "@/server/rate-limit";
-import { appOrigin, clientKey, safeNextPath, userAgent } from "@/server/request";
+import { RATE, rateLimit, retryText } from "@/server/rate-limit";
+import { clientKey, mailOrigin, safeNextPath, userAgent } from "@/server/request";
 
 /** Antwort auf Formulare, die eine E-Mail auslösen. `devLink` gibt es nur ohne Mailversand und nie im Betrieb. */
 export type MailFormState<Field extends string = string> = FormState<Field> & { devLink?: string };
@@ -46,6 +46,14 @@ function tooMany(seconds: number): string {
   return `Zu viele Versuche. Bitte versuch es ${retryText(seconds)} noch einmal.`;
 }
 
+/**
+ * Die Antwort, wenn im Betrieb keine E-Mail verschickt werden kann: nichts behaupten, was nicht
+ * stimmt. Sie ist für alle gleich, egal um welches Konto es geht.
+ */
+function mailNotSetUp(): string {
+  return mailIsLoggedForModeration() ? `${MAIL_NOT_SET_UP} ${MAIL_LOGGED_FOR_MODERATION}` : MAIL_NOT_SET_UP;
+}
+
 /* ─────────────────────────────── Anmelden und Abmelden ─────────────────────────────── */
 
 /** Felder: `identifier` (E-Mail-Adresse oder Benutzername), `password`, `weiter` (Ziel nach dem Anmelden). */
@@ -57,25 +65,21 @@ export async function loginAction(
   const parsed = loginSchema.safeParse({ identifier: values.identifier, password: formText(formData, "password") });
   if (!parsed.success) return { ok: false, errors: fieldErrors(parsed.error), values };
 
-  const accountKey = `login:konto:${parsed.data.identifier.toLowerCase().replace(/^@/, "")}`;
-  const perClient = rateLimit(`login:geraet:${await clientKey()}`, RATE.loginPerClient.limit, RATE.loginPerClient.windowMs);
-  if (!perClient.ok) return { ok: false, message: tooMany(perClient.retryAfterSeconds), values };
-  const perAccount = rateLimit(accountKey, RATE.loginPerAccount.limit, RATE.loginPerAccount.windowMs);
-  if (!perAccount.ok) return { ok: false, message: tooMany(perAccount.retryAfterSeconds), values };
-
-  const result = await authenticate(parsed.data.identifier, parsed.data.password);
+  // Die Grenzen für Fehlversuche (je Gerät, je Konto und Gerät, je Konto) stehen in `signIn`.
+  const result = await signIn(parsed.data.identifier, parsed.data.password, await clientKey());
   if (!result.ok) {
-    return {
-      ok: false,
-      message:
-        result.reason === "suspended"
-          ? "Dieses Konto ist gesperrt. Wenn du das für einen Irrtum hältst, wende dich an die Moderation."
-          : "Die Zugangsdaten stimmen nicht. Bitte prüfe E-Mail-Adresse oder Benutzername und Passwort.",
-      values,
-    };
+    const message =
+      result.reason === "client-limit"
+        ? tooMany(result.retryAfterSeconds)
+        : result.reason === "account-limit"
+          ? // Dieselbe Meldung, ob es das Konto gibt oder nicht. Das Zurücksetzen meldet gleich an.
+            `Zu viele Versuche mit diesen Zugangsdaten. Bitte versuch es ${retryText(result.retryAfterSeconds)} noch einmal – oder leg über „Passwort vergessen“ ein neues Passwort fest, danach bist du angemeldet.`
+          : result.reason === "suspended"
+            ? "Dieses Konto ist gesperrt. Wenn du das für einen Irrtum hältst, wende dich an die Moderation."
+            : "Die Zugangsdaten stimmen nicht. Bitte prüfe E-Mail-Adresse oder Benutzername und Passwort.";
+    return { ok: false, message, values };
   }
 
-  clearRateLimit(accountKey);
   await startSession(result.userId, await userAgent());
   redirect(safeNextPath(formText(formData, "weiter"), "/"));
 }
@@ -113,7 +117,7 @@ export async function registerAction(_previous: FormState<RegisterField>, formDa
   if (!limit.ok) return { ok: false, message: tooMany(limit.retryAfterSeconds), values };
 
   const { displayName, username, email, password } = parsed.data;
-  const result = await registerAccount({ displayName, username, email, password }, await appOrigin());
+  const result = await registerAccount({ displayName, username, email, password }, await mailOrigin());
   if (!result.ok) return { ok: false, errors: { [result.field]: result.message }, values };
 
   await startSession(result.userId, await userAgent());
@@ -140,10 +144,17 @@ export async function suggestUsernameAction(displayName: string): Promise<string
 
 /* ─────────────────────────────── E-Mail-Adresse bestätigen ─────────────────────────────── */
 
-/** Feld: `token` (aus dem Link in der E-Mail). */
-export async function verifyEmailAction(_previous: FormState, formData: FormData): Promise<FormState> {
+/**
+ * Feld: `token` (aus dem Link in der E-Mail). Bestätigt wird nur aus einer Sitzung genau des
+ * Kontos, zu dem der Link gehört. Sonst steht unter `errors.account`, was fehlt – „login“ (nicht
+ * angemeldet) oder „switch“ (mit einem anderen Konto angemeldet) – und der Link bleibt gültig.
+ */
+export async function verifyEmailAction(_previous: FormState<"account">, formData: FormData): Promise<FormState<"account">> {
   const token = formText(formData, "token");
-  if (token.length < 20 || token.length > 200 || !verifyEmail(token)) {
+  const viewer = await getViewer();
+  const result = token.length < 20 || token.length > 200 ? "invalid" : verifyEmail(token, viewer ? { userId: viewer.id, sessionId: viewer.sessionId } : null);
+  if (result === "wrong-account") return { ok: false, errors: { account: viewer ? "switch" : "login" } };
+  if (result === "invalid") {
     return { ok: false, message: "Dieser Link ist abgelaufen oder wurde schon benutzt. Du kannst dir in den Einstellungen einen neuen schicken lassen." };
   }
   return { ok: true, message: "Deine E-Mail-Adresse ist bestätigt." };
@@ -156,14 +167,20 @@ export async function resendVerificationAction(): Promise<MailFormState> {
   if (viewer.emailVerified) return { ok: true, message: "Deine E-Mail-Adresse ist schon bestätigt." };
   const limit = rateLimit(`bestaetigen:${viewer.id}`, RATE.verifyMailPerAccount.limit, RATE.verifyMailPerAccount.windowMs);
   if (!limit.ok) return { ok: false, message: tooMany(limit.retryAfterSeconds) };
-  await sendVerificationMail(viewer.id, await appOrigin());
+  const outcome = await sendVerificationMail(viewer.id, await mailOrigin());
+  // Im Betrieb ohne Mailversand nichts behaupten, was nicht stimmt – für alle dieselbe Auskunft.
+  if (!mailCanBeSent()) return { ok: false, message: mailNotSetUp() };
+  if (outcome === "skipped") return { ok: false, message: "Die E-Mail konnte gerade nicht verschickt werden. Bitte versuch es später noch einmal." };
   const email = getOwnProfile(viewer.id)?.email;
   return { ok: true, message: "Die E-Mail mit dem Bestätigungslink ist unterwegs.", devLink: email ? devLinkFor(email) : undefined };
 }
 
 /* ─────────────────────────────── Passwort vergessen ─────────────────────────────── */
 
-/** Feld: `email`. Die Antwort ist immer dieselbe, egal ob es das Konto gibt. */
+/**
+ * Feld: `email`. Die Antwort ist immer dieselbe, egal ob es das Konto gibt. Kann die Plattform im
+ * Betrieb keine E-Mails verschicken, sagt sie das allen gleich (die Seite zeigt es schon vorher).
+ */
 export async function requestPasswordResetAction(_previous: MailFormState<"email">, formData: FormData): Promise<MailFormState<"email">> {
   const values = { email: formText(formData, "email").slice(0, 254) };
   const parsed = requestResetSchema.safeParse(values);
@@ -173,8 +190,10 @@ export async function requestPasswordResetAction(_previous: MailFormState<"email
   if (!perClient.ok) return { ok: false, message: tooMany(perClient.retryAfterSeconds), values };
   const perAccount = rateLimit(`zuruecksetzen:konto:${parsed.data.email}`, RATE.passwordResetPerAccount.limit, RATE.passwordResetPerAccount.windowMs);
   // Auch bei erreichter Grenze dieselbe Antwort – sonst ließe sich ablesen, ob es das Konto gibt.
-  if (perAccount.ok) await requestPasswordReset(parsed.data.email, await appOrigin());
+  if (perAccount.ok) await requestPasswordReset(parsed.data.email, await mailOrigin());
 
+  // Ohne Mailversand im Betrieb ist nichts unterwegs – das hängt nicht vom Konto ab und verrät nichts.
+  if (!mailCanBeSent()) return { ok: false, message: mailNotSetUp(), values };
   return {
     ok: true,
     message: "Wenn es zu dieser Adresse ein Konto gibt, ist eine E-Mail mit einem Link unterwegs. Er gilt 60 Minuten.",

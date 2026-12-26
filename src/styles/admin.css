@@ -8,6 +8,18 @@
   /* die Linie reicht am Telefon bis an den Rand; der Inhalt bleibt in der Spalte */
   margin: 0 calc(var(--gutter) * -1) var(--s-6);
 }
+/* Hinweis auf fehlende Einrichtung, über jedem Bereich */
+.modwarn {
+  margin-bottom: var(--s-6);
+}
+.modwarn ul {
+  margin: var(--s-2) 0;
+  padding-left: var(--s-5);
+  list-style: disc;
+}
+.modwarn li + li {
+  margin-top: var(--s-1);
+}
 .modarea + .modarea {
   margin-top: var(--s-10);
   padding-top: var(--s-8);

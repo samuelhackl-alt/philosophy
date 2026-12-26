@@ -7,6 +7,7 @@ import { LinkButton } from "@/components/ui/button";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { site } from "@/config/site";
 import { requireViewer } from "@/server/auth/viewer";
+import { MAIL_LOGGED_FOR_MODERATION, MAIL_NOT_SET_UP, mailCanBeSent, mailIsLoggedForModeration } from "@/server/mail";
 import { listTopics } from "@/server/topics";
 
 import { saveTopicFollowsAction } from "../_actions/settings";
@@ -47,8 +48,18 @@ export default async function WelcomePage() {
           <h2 className="sectionlabel" id="welcome-mail">
             Noch etwas
           </h2>
-          <p className="form__note">Wir haben dir eine E-Mail mit einem Bestätigungslink geschickt. Damit stellst du sicher, dass du dein Passwort zurücksetzen kannst.</p>
-          <ResendVerification />
+          {mailCanBeSent() ? (
+            <>
+              <p className="form__note">Wir haben dir eine E-Mail mit einem Bestätigungslink geschickt. Damit stellst du sicher, dass du dein Passwort zurücksetzen kannst.</p>
+              <ResendVerification />
+            </>
+          ) : (
+            // Im Betrieb ohne Mailversand: nichts behaupten, was nicht stimmt.
+            <p className="form__note">
+              {MAIL_NOT_SET_UP} Deine E-Mail-Adresse kannst du bestätigen, sobald er läuft – den Link forderst du dann in den Einstellungen an.
+              {mailIsLoggedForModeration() ? ` ${MAIL_LOGGED_FOR_MODERATION}` : null}
+            </p>
+          )}
         </section>
       )}
     </Page>

@@ -94,6 +94,8 @@ Leerzeichen ( – ), geschütztes Leerzeichen in „9 Min.“; Zahlen und Daten 
 geprüft und nur unter selbst erzeugten Namen gespeichert. Essay-HTML entsteht ausschließlich aus
 unserem eigenen Renderer über einem geprüften Dokument. Keine Hinweise darauf, ob ein Konto
 existiert (Anmeldung, Passwort zurücksetzen). Weiterleitungen nur auf eigene Pfade (`safeNextPath`).
+Links in E-Mails entstehen nur aus `mailOrigin()` (im Betrieb allein `APP_ORIGIN`), nie aus `appOrigin()`.
+Moderationsrechte: `users.role` ist die Quelle; `syncAllRoles()` gleicht sie beim Start mit `ADMIN_EMAILS` ab.
 
 ## Bausteine (vorhanden – benutzen, nicht neu bauen)
 
@@ -172,7 +174,10 @@ erzeugen, verwerfen), `compose` (Themenvorschläge, Antwortziel), `stream` (Mehr
 
 **Server (`src/server/*`).** `posts/queries` und `posts/mutations`, `essays`, `topics`, `people`,
 `notifications`, `search/query`, `presence`, `moderation`, `ai` (`aiEnabled()`; ohne Schlüssel
-blendet die Oberfläche alles zu KI aus), `media/*`, `feeds`, `demo`. Richtlinien als Daten:
+blendet die Oberfläche alles zu KI aus), `media/*`, `feeds`, `demo`, `mail` (`sendMail()` wartet nicht
+auf den Mailserver; `mailCanBeSent()` entscheidet, was die Oberfläche über E-Mails sagt), `startup`
+(`configurationWarnings()`: was an der Einrichtung fehlt – steht beim Start im Protokoll und oben
+unter /admin; Arbeiten beim Start des Servers: `register()` in `src/instrumentation.ts`). Richtlinien als Daten:
 `@/lib/guidelines`. Essay-Dokument und Renderer: `@/lib/essay`.
 
 **Kleine Hilfen (`src/lib/*`).** `format.ts` (Zahlen, Daten, „vor 12 Min.“), `share.ts`
@@ -198,7 +203,7 @@ Content-Security-Policy im Betrieb einen `eval`-Versuch).
 Browser-Tests in `tests/e2e/support.ts` (`signInAs`, `seedDemoContent`, `uniqueName`,
 `watchForProblems`). `npm run test:e2e` startet selbst einen Server mit leerer Datenbank. Gegen ein fertiges Paket:
 `E2E_BASE_URL=… E2E_DATA_DIR=… E2E_SERVER_LOG=<Ausgabe des Servers> npx playwright test --trace off`
-(der Server braucht dafür `SESSION_COOKIE_INSECURE=1`; `mailLink()` liest Links aus E-Mails dann aus dem Protokoll).
+(der Server braucht dafür `SESSION_COOKIE_INSECURE=1 MAIL_LOG_LINKS=1`; `mailLink()` liest Links aus E-Mails dann aus dem Protokoll).
 
 **Ausprobieren beim Bauen.** Eigener Server mit eigener Datenbank:
 `NEXT_DIST_DIR=.next-<name> DATA_DIR=<ordner> AI_PROVIDER=mock npx next dev -p <port>`;

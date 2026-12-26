@@ -4,15 +4,16 @@ import { eq, inArray, or } from "drizzle-orm";
 
 import { site } from "@/config/site";
 import { db, getSqlite, schema } from "@/db";
-import { env } from "@/lib/env";
+import { env, isProduction } from "@/lib/env";
 import { newId } from "@/lib/ids";
 import { usernameFromName, usernameSchema } from "@/lib/validation/auth";
-import { sendMail } from "@/server/mail";
+import { type MailOutcome, sendMail, skipMail } from "@/server/mail";
 import { removeMediaFiles } from "@/server/media/files";
+import { RATE, clearRateLimit, rateLimit, refundRateLimit } from "@/server/rate-limit";
 
 import { hashPassword, needsRehash, verifyAgainstNothing, verifyPassword } from "./password";
 import { revokeAllSessions } from "./session";
-import { consumeAuthToken, createAuthToken } from "./tokens";
+import { consumeAuthToken, createAuthToken, peekAuthToken, revokeAuthTokens } from "./tokens";
 
 const { users } = schema;
 
@@ -23,7 +24,8 @@ export type RegisterResult =
   | { ok: true; userId: string }
   | { ok: false; field: "email" | "username"; message: string };
 
-export async function registerAccount(input: RegisterInput, origin: string): Promise<RegisterResult> {
+/** `origin`: Adresse für den Link in der Bestätigungs-E-Mail (`mailOrigin()`); ohne sie wird keine verschickt. */
+export async function registerAccount(input: RegisterInput, origin: string | undefined): Promise<RegisterResult> {
   const passwordHash = await hashPassword(input.password);
   const now = Date.now();
   const id = newId(16);
@@ -82,17 +84,26 @@ export function suggestUsername(displayName: string): string {
 
 export type AuthResult = { ok: true; userId: string } | { ok: false; reason: "invalid" | "suspended" };
 
+/** „@Jana“, „jana“ und „Jana@Example.org“ meinen dasselbe wie die gespeicherte Schreibweise. */
+function normalizeIdentifier(identifier: string): string {
+  return identifier.trim().toLowerCase().replace(/^@/, "");
+}
+
+function findByIdentifier(identifier: string) {
+  const key = normalizeIdentifier(identifier);
+  return db
+    .select()
+    .from(users)
+    .where(key.includes("@") ? eq(users.email, key) : eq(users.username, key))
+    .get();
+}
+
 /**
  * Prüft E-Mail-Adresse oder Benutzername und Passwort. Bei Fehlern gibt es keinen Hinweis darauf,
  * ob es das Konto gibt; auch die Antwortzeit ist in beiden Fällen gleich.
  */
 export async function authenticate(identifier: string, password: string): Promise<AuthResult> {
-  const key = identifier.trim().toLowerCase().replace(/^@/, "");
-  const user = db
-    .select()
-    .from(users)
-    .where(key.includes("@") ? eq(users.email, key) : eq(users.username, key))
-    .get();
+  const user = findByIdentifier(identifier);
 
   if (!user || user.passwordHash === "!") {
     await verifyAgainstNothing(password);
@@ -108,11 +119,63 @@ export async function authenticate(identifier: string, password: string): Promis
   return { ok: true, userId: user.id };
 }
 
+export type SignInResult =
+  | AuthResult
+  /** `client-limit`: dieses Gerät muss warten; `account-limit`: für das Konto gab es insgesamt zu viele Fehlversuche. */
+  | { ok: false; reason: "client-limit" | "account-limit"; retryAfterSeconds: number };
+
+/**
+ * Anmeldung mit den Grenzen gegen das Erraten von Passwörtern. `client` ist die Kennung des
+ * anfragenden Geräts (`clientKey()`).
+ *
+ *  (a) Fehlversuche je Konto und Gerät: ist die Grenze erreicht, wird für dieses Gerät gar nicht
+ *      mehr geprüft – auch nicht das richtige Passwort. Andere Geräte berührt das nicht: niemand
+ *      kann ein Mitglied aussperren, indem er falsche Passwörter für dessen Namen eingibt.
+ *  (b) Fehlversuche je Konto über alle Geräte: eine hohe Obergrenze gegen verteiltes Raten. Wer
+ *      davon betroffen ist, kommt über „Passwort vergessen“ wieder hinein.
+ *  (c) Versuche je Gerät über alle Konten.
+ *
+ * Benutzername und E-Mail-Adresse desselben Kontos zählen zusammen (Schlüssel ist das Konto).
+ * Kennungen ohne Konto werden genauso gezählt, unter dem eingegebenen Text – sonst verriete die
+ * Meldung „zu viele Versuche“, welche Konten es gibt. Gezählt wird vor der Prüfung und nach einer
+ * gelungenen Anmeldung zurückgenommen: so zählen am Ende nur Fehlversuche, und viele gleichzeitige
+ * Anfragen kommen trotzdem nicht an der Grenze vorbei.
+ */
+export async function signIn(identifier: string, password: string, client: string): Promise<SignInResult> {
+  const perClient = rateLimit(`login:geraet:${client}`, RATE.loginPerClient.limit, RATE.loginPerClient.windowMs);
+  if (!perClient.ok) return { ok: false, reason: "client-limit", retryAfterSeconds: perClient.retryAfterSeconds };
+
+  const user = findByIdentifier(identifier);
+  const subject = user ? `id:${user.id}` : `text:${normalizeIdentifier(identifier)}`;
+  const pairKey = `login:konto-geraet:${JSON.stringify([subject, client])}`;
+  const accountKey = `login:konto:${subject}`;
+
+  const perPair = rateLimit(pairKey, RATE.loginPerAccountAndClient.limit, RATE.loginPerAccountAndClient.windowMs);
+  if (!perPair.ok) return { ok: false, reason: "client-limit", retryAfterSeconds: perPair.retryAfterSeconds };
+  const perAccount = rateLimit(accountKey, RATE.loginPerAccount.limit, RATE.loginPerAccount.windowMs);
+  if (!perAccount.ok) {
+    // Dieser Versuch wurde nicht geprüft: er soll dem Gerät nicht als Fehlversuch angerechnet werden.
+    refundRateLimit(pairKey);
+    return { ok: false, reason: "account-limit", retryAfterSeconds: perAccount.retryAfterSeconds };
+  }
+
+  const result = await authenticate(identifier, password);
+  if (result.ok) {
+    clearRateLimit(pairKey);
+    refundRateLimit(accountKey);
+  }
+  return result;
+}
+
 /**
  * Moderationsrechte folgen der Einstellung ADMIN_EMAILS – aber nur für bestätigte Adressen, damit
  * sich niemand mit einer fremden Adresse registrieren und Rechte erhalten kann.
+ *
+ * Bekommt ein Konto dabei Moderationsrechte, enden alle seine anderen Sitzungen (`keepSessionId`
+ * bleibt): Rechte gelten nur für Sitzungen, die danach begonnen haben oder die Bestätigung selbst
+ * ausgelöst haben.
  */
-export function syncRole(userId: string): void {
+export function syncRole(userId: string, keepSessionId?: string): void {
   const user = db
     .select({ email: users.email, emailVerifiedAt: users.emailVerifiedAt, role: users.role })
     .from(users)
@@ -121,61 +184,135 @@ export function syncRole(userId: string): void {
   if (!user) return;
   const shouldBeAdmin = user.emailVerifiedAt !== null && env.ADMIN_EMAILS.includes(user.email);
   const role = shouldBeAdmin ? "admin" : "member";
-  if (role !== user.role) db.update(users).set({ role }).where(eq(users.id, userId)).run();
+  if (role === user.role) return;
+  db.update(users).set({ role }).where(eq(users.id, userId)).run();
+  if (role === "admin") revokeAllSessions(userId, keepSessionId);
+}
+
+/**
+ * Gleicht einmal beim Start des Servers alle Konten mit ADMIN_EMAILS ab (die Einstellung ändert
+ * sich nur mit einem Neustart). `users.role` bleibt die Quelle für jede einzelne Anfrage.
+ *
+ * - Im Betrieb verliert jedes Konto die Moderationsrechte, dessen Adresse nicht mehr eingetragen
+ *   oder nicht bestätigt ist; seine Sitzungen enden. So entzieht der Betreiber Rechte: Adresse
+ *   aus ADMIN_EMAILS entfernen, Server neu starten.
+ * - Konten mit eingetragener, bestätigter Adresse bekommen die Rechte (und melden sich neu an).
+ * - Außerhalb des Betriebs wird nur hochgestuft: ein mit `scripts/dev-session.ts --admin`
+ *   angelegtes Konto der Moderation übersteht so den Neustart des Entwicklungsservers.
+ */
+export function syncAllRoles(options: { demote: boolean } = { demote: isProduction }): { promoted: number; demoted: number } {
+  const listed = env.ADMIN_EMAILS;
+  return db.transaction((tx) => {
+    const candidates = tx
+      .select({ id: users.id, email: users.email, emailVerifiedAt: users.emailVerifiedAt, role: users.role })
+      .from(users)
+      .where(listed.length > 0 ? or(eq(users.role, "admin"), inArray(users.email, listed)) : eq(users.role, "admin"))
+      .all();
+    let promoted = 0;
+    let demoted = 0;
+    for (const user of candidates) {
+      const shouldBeAdmin = user.emailVerifiedAt !== null && listed.includes(user.email);
+      if (shouldBeAdmin === (user.role === "admin")) continue;
+      if (!shouldBeAdmin && !options.demote) continue;
+      tx.update(users).set({ role: shouldBeAdmin ? "admin" : "member" }).where(eq(users.id, user.id)).run();
+      tx.delete(schema.sessions).where(eq(schema.sessions.userId, user.id)).run();
+      if (shouldBeAdmin) promoted += 1;
+      else demoted += 1;
+    }
+    return { promoted, demoted };
+  });
 }
 
 /* ─────────────────────────────── E-Mail bestätigen ─────────────────────────────── */
 
-export async function sendVerificationMail(userId: string, origin: string): Promise<void> {
+/**
+ * Schickt den Bestätigungslink. Die Adresse ist noch nicht bestätigt – sie kann einem Fremden
+ * gehören. Deshalb steht in dieser Nachricht nichts, was das Mitglied frei wählen kann (kein
+ * Anzeigename): nur der Benutzername, der aus a–z, 0–9 und _ besteht und keinen Link ergibt.
+ *
+ * `origin` kommt aus `mailOrigin()`. Fehlt es (Betrieb ohne APP_ORIGIN), wird nichts verschickt.
+ */
+export async function sendVerificationMail(userId: string, origin: string | undefined): Promise<MailOutcome> {
   const user = db
-    .select({ email: users.email, displayName: users.displayName, emailVerifiedAt: users.emailVerifiedAt, isDemo: users.isDemo })
+    .select({ email: users.email, username: users.username, emailVerifiedAt: users.emailVerifiedAt, isDemo: users.isDemo })
     .from(users)
     .where(eq(users.id, userId))
     .get();
-  if (!user || user.emailVerifiedAt !== null || user.isDemo) return;
+  if (!user || user.emailVerifiedAt !== null || user.isDemo) return "skipped";
+  if (!origin) return skipMail("APP_ORIGIN fehlt");
   const secret = createAuthToken(userId, "verify_email");
-  await sendMail({
+  return sendMail({
     to: user.email,
     subject: `Bitte bestätige deine E-Mail-Adresse – ${site.name}`,
     text: [
-      `Hallo ${user.displayName},`,
+      "Hallo,",
       "",
-      `willkommen bei ${site.name}. Bitte bestätige deine E-Mail-Adresse über diesen Link:`,
+      `mit dieser E-Mail-Adresse wurde bei ${site.name} das Konto @${user.username} erstellt. Bitte bestätige die Adresse über diesen Link:`,
       "",
       `${origin}/email-bestaetigen/${secret}`,
       "",
-      "Der Link gilt drei Tage. Wenn du dich nicht registriert hast, kannst du diese Nachricht ignorieren.",
+      "Der Link gilt drei Tage. Zum Bestätigen musst du mit diesem Konto angemeldet sein. Wenn du dich nicht registriert hast, kannst du diese Nachricht ignorieren.",
     ].join("\n"),
   });
 }
 
-export function verifyEmail(secret: string): boolean {
+export type VerifyEmailResult = "confirmed" | "wrong-account" | "invalid";
+
+/**
+ * Bestätigt die E-Mail-Adresse – aber nur, wenn die Anfrage aus einer Sitzung genau des Kontos
+ * kommt, zu dem der Link gehört (`session`: wer gerade angemeldet ist, sonst null).
+ *
+ * Der Link allein genügt nicht: Sonst könnte sich jemand mit einer fremden Adresse registrieren
+ * und der Inhaber des Postfachs bestätigte mit einem Klick ein Konto, dessen Passwort und laufende
+ * Sitzung ein anderer hat – bei einer Adresse aus ADMIN_EMAILS samt Moderationsrechten. Bei
+ * `wrong-account` bleibt der Link gültig. Wem das Postfach gehört, der aber das Passwort nicht
+ * kennt, nimmt „Passwort vergessen“: das bestätigt die Adresse und beendet alle Sitzungen.
+ */
+export function verifyEmail(secret: string, session: { userId: string; sessionId?: string } | null): VerifyEmailResult {
+  const pending = peekAuthToken(secret, "verify_email");
+  if (!pending) return "invalid";
+  if (!session || session.userId !== pending.userId) return "wrong-account";
   const token = consumeAuthToken(secret, "verify_email");
-  if (!token) return false;
+  if (!token) return "invalid";
   db.update(users).set({ emailVerifiedAt: Date.now(), updatedAt: Date.now() }).where(eq(users.id, token.userId)).run();
-  syncRole(token.userId);
-  return true;
+  syncRole(token.userId, session.sessionId);
+  return "confirmed";
 }
 
 /* ─────────────────────────────── Passwort ─────────────────────────────── */
 
 /**
  * Verschickt einen Link zum Zurücksetzen, wenn es zu der Adresse ein Konto gibt. Der Aufrufer
- * antwortet in jedem Fall gleich.
+ * antwortet in jedem Fall gleich – auch gleich schnell: auf den Mailserver wird nicht gewartet
+ * (siehe `sendMail`).
+ *
+ * `origin` kommt aus `mailOrigin()`. Fehlt es (Betrieb ohne APP_ORIGIN), wird nichts verschickt.
  */
-export async function requestPasswordReset(email: string, origin: string): Promise<void> {
+export async function requestPasswordReset(email: string, origin: string | undefined): Promise<void> {
   const user = db
-    .select({ id: users.id, email: users.email, displayName: users.displayName, status: users.status, passwordHash: users.passwordHash })
+    .select({
+      id: users.id,
+      email: users.email,
+      displayName: users.displayName,
+      emailVerifiedAt: users.emailVerifiedAt,
+      status: users.status,
+      passwordHash: users.passwordHash,
+    })
     .from(users)
     .where(eq(users.email, email))
     .get();
   if (!user || user.status !== "active" || user.passwordHash === "!") return;
+  if (!origin) {
+    skipMail("APP_ORIGIN fehlt");
+    return;
+  }
   const secret = createAuthToken(user.id, "reset_password");
   await sendMail({
     to: user.email,
     subject: `Passwort zurücksetzen – ${site.name}`,
     text: [
-      `Hallo ${user.displayName},`,
+      // Der Anzeigename ist frei gewählt. An eine unbestätigte Adresse geht er nicht hinaus.
+      user.emailVerifiedAt !== null ? `Hallo ${user.displayName},` : "Hallo,",
       "",
       "über diesen Link kannst du ein neues Passwort festlegen:",
       "",
@@ -198,6 +335,8 @@ export async function resetPassword(secret: string, password: string): Promise<{
     .set({ passwordHash, updatedAt: now, emailVerifiedAt: user?.emailVerifiedAt ?? now })
     .where(eq(users.id, token.userId))
     .run();
+  // Kein anderer Link zum Zurücksetzen bleibt gültig, und jedes Gerät muss sich neu anmelden.
+  revokeAuthTokens(token.userId, "reset_password");
   revokeAllSessions(token.userId);
   syncRole(token.userId);
   return { ok: true, userId: token.userId };
@@ -207,6 +346,8 @@ export async function changePassword(userId: string, keepSessionId: string, curr
   const user = db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, userId)).get();
   if (!user || !(await verifyPassword(user.passwordHash, current))) return false;
   db.update(users).set({ passwordHash: await hashPassword(next), updatedAt: Date.now() }).where(eq(users.id, userId)).run();
+  // Ein früher angeforderter Link zum Zurücksetzen wäre sonst noch bis zu 60 Minuten ein Weg ins Konto.
+  revokeAuthTokens(userId, "reset_password");
   revokeAllSessions(userId, keepSessionId);
   return true;
 }
