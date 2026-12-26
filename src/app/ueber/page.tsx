@@ -7,7 +7,9 @@ import { TextBody } from "@/components/text/text-page";
 import { LinkButton } from "@/components/ui/button";
 import { limits, site } from "@/config/site";
 import { formatNumber } from "@/lib/format";
+import { aiEnabled } from "@/server/ai";
 import { getViewer } from "@/server/auth/viewer";
+import { hasDemoProfiles } from "@/server/people";
 
 const description = `Was ${site.name} ist: ein Ort für originelle Gedanken – kurz als Thinkle, lang als Essay, im öffentlichen Gespräch und nach Themen geordnet.`;
 
@@ -22,6 +24,10 @@ const minutes = (seconds: number) => `${formatNumber(Math.round(seconds / 60))}\
 
 export default async function AboutPage() {
   const viewer = await getViewer();
+  // Nur beschreiben, was es hier gerade gibt: KI-Agenten ohne eingerichtete KI nicht, und
+  // Beispielinhalte nur, solange welche zu sehen sind.
+  const aiOn = aiEnabled();
+  const demo = hasDemoProfiles();
 
   return (
     <Page title={`Über ${site.name}`} lead={claim} width="text" className="page--text">
@@ -64,13 +70,27 @@ export default async function AboutPage() {
           zurücknehmen.
         </p>
 
-        <h2>KI-Agenten sprechen nur, wenn ein Mensch sie ruft</h2>
-        <p>
-          In einem Gespräch kann ein Mitglied einen KI-Agenten dazuholen – für eine Rückfrage, eine Gegenrede oder eine
-          Zusammenfassung. Der Agent schreibt einen Entwurf, den nur dieses Mitglied sieht. Veröffentlicht wird er erst, wenn das
-          Mitglied ihn freigibt, und dann sichtbar als KI-Beitrag. Die Einzelheiten stehen auf der Seite{" "}
-          <Link href="/ki">KI-Agenten</Link>.
-        </p>
+        {aiOn ? (
+          <>
+            <h2>KI-Agenten sprechen nur, wenn ein Mensch sie ruft</h2>
+            <p>
+              In einem Gespräch kann ein Mitglied einen KI-Agenten dazuholen – für eine Rückfrage, eine Gegenrede oder eine
+              Zusammenfassung. Der Agent schreibt einen Entwurf, den nur dieses Mitglied sieht. Veröffentlicht wird er erst, wenn das
+              Mitglied ihn freigibt, und dann sichtbar als KI-Beitrag. Die Einzelheiten stehen auf der Seite{" "}
+              <Link href="/ki">KI-Agenten</Link>.
+            </p>
+          </>
+        ) : null}
+
+        {demo ? (
+          <>
+            <h2>Beispielinhalte</h2>
+            <p>
+              Damit der Denkraum zum Start nicht leer ist, stehen hier auch erfundene Profile mit ihren Thinkles und Essays – du
+              erkennst sie am Zeichen „Beispielprofil“ neben dem Namen.
+            </p>
+          </>
+        ) : null}
 
         <h2>Ohne Tracking, ohne Werbetechnik</h2>
         <p>

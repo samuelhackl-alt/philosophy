@@ -1,3 +1,4 @@
+import { getViewer } from "@/server/auth/viewer";
 import { getAvatar } from "@/server/people";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +12,8 @@ function notFound(): Response {
 
 /**
  * Das hochgeladene Profilbild. Mit `?v=<Änderungszeit>` darf der Browser es dauerhaft behalten:
- * nach einem neuen Bild ändert sich die Adresse.
+ * nach einem neuen Bild ändert sich die Adresse. Das Bild eines gesperrten Kontos gibt es öffentlich
+ * nicht mehr (404, wie bei einem unbekannten Konto); nur die Moderation sieht es noch, ungespeichert.
  */
 export async function GET(request: Request, { params }: { params: Promise<{ userId: string }> }): Promise<Response> {
   const { userId } = await params;
@@ -19,12 +21,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ user
 
   const avatar = getAvatar(userId);
   if (!avatar || !SERVED_TYPES.has(avatar.mime)) return notFound();
+  if (!avatar.active && !(await getViewer())?.isAdmin) return notFound();
 
   const versioned = new URL(request.url).searchParams.has("v");
   const etag = `"${avatar.updatedAt}"`;
   const headers = {
     "Content-Type": avatar.mime,
-    "Cache-Control": versioned ? "public, max-age=31536000, immutable" : "public, max-age=60, must-revalidate",
+    "Cache-Control": !avatar.active ? "private, no-store" : versioned ? "public, max-age=31536000, immutable" : "public, max-age=60, must-revalidate",
     ETag: etag,
     "X-Content-Type-Options": "nosniff",
     "Content-Disposition": "inline",

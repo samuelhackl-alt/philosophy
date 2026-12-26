@@ -188,7 +188,8 @@ export default async function EssayPage({ params }: EssayPageProps) {
             ) : parentRemoved ? (
               <p className="essay__context essay__context--gone">
                 <Icon name="verborgen" />
-                <span>Replik auf einen Beitrag, der entfernt wurde.</span>
+                {/* Gibt es den Beitrag noch (ausgeblendet, zurückgezogen, Konto gesperrt), bleibt offen, warum er fehlt. */}
+                <span>{post.replyToId ? "Replik auf einen Beitrag, der nicht mehr zu sehen ist." : "Replik auf einen Beitrag, der entfernt wurde."}</span>
               </p>
             ) : null}
             {origin ? (

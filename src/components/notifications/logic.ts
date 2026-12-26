@@ -1,4 +1,4 @@
-import { site } from "@/config/site";
+import { type AgentRole, agentRoleLabels, site } from "@/config/site";
 import { calendarDaysBetween, formatDate, formatDateTime, isoDate, relativeTime } from "@/lib/format";
 import { excerpt } from "@/lib/text";
 
@@ -29,6 +29,8 @@ export type NotificationPost = {
   href: string;
   hiddenReason: string | null;
   essay: { title: string } | null;
+  /** gesetzt, wenn der Beitrag von einem KI-Agenten stammt (freigegeben von einem Mitglied) */
+  agentRole: AgentRole | null;
 };
 
 export type NotificationItem = {
@@ -43,6 +45,11 @@ export type NotificationItem = {
   text: string;
   /** Anfang des Beitrags oder der Grund der Ausblendung */
   quote: string | null;
+  /**
+   * Rolle des KI-Agenten, wenn das Zitat Maschinentext ist („Gegenrede“): die Zeile trägt dann
+   * das Zeichen „KI“ und zeigt das Zitat in der Maschinenform. Sonst null.
+   */
+  ki: string | null;
   /** Hinweis, wenn der Beitrag nicht mehr zu sehen ist */
   note: string | null;
   /** Ziel der Zeile; null, wenn es keines mehr gibt */
@@ -94,12 +101,15 @@ export function describeNotification(source: NotificationSource, post: Notificat
   const actor = source.actor ? { id: source.actor.id, name: source.actor.displayName, avatarVersion: source.actor.avatarVersion } : null;
   const who = actor?.name ?? "Jemand";
   const missing = source.type !== "follow" && !post;
+  // Ein freigegebener KI-Beitrag ist nie „die Antwort von …“: Die Worte stammen von der Maschine.
+  const kiRole = post?.agentRole ? agentRoleLabels[post.agentRole].name : null;
   const base = {
     id: source.id,
     type: source.type,
     unread: !source.read,
     actor,
     note: missing ? GONE : null,
+    ki: null,
     when: { text: relativeTime(source.createdAt, now), iso: isoDate(source.createdAt), full: formatDateTime(source.createdAt) },
   };
 
@@ -107,8 +117,14 @@ export function describeNotification(source: NotificationSource, post: Notificat
     case "follow":
       return { ...base, lead: who, text: "folgt dir jetzt.", quote: null, href: source.actor ? `/koepfe/${source.actor.username}` : null };
     case "resonance":
+      if (kiRole) {
+        return { ...base, lead: who, text: "hat dem KI-Beitrag, den du freigegeben hast, Resonanz gegeben.", quote: postQuote(post), ki: kiRole, href: post?.href ?? null };
+      }
       return { ...base, lead: who, text: `hat ${yourPost(post)} Resonanz gegeben.`, quote: postQuote(post), href: post?.href ?? null };
     case "reply":
+      if (kiRole) {
+        return { ...base, lead: who, text: "hat einen KI-Beitrag zu deinem Beitrag freigegeben.", quote: postQuote(post), ki: kiRole, href: post?.href ?? null };
+      }
       return { ...base, lead: who, text: "hat dir geantwortet.", quote: postQuote(post), href: post?.href ?? null };
     case "replik":
       return { ...base, lead: who, text: "hat dir mit einer Replik geantwortet.", quote: postQuote(post), href: post?.href ?? null };

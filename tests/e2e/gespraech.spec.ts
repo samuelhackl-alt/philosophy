@@ -150,6 +150,11 @@ test("KI-Agent: Rückfrage anfordern, Entwurf lesen, freigeben", async ({ page, 
   await page.reload();
   await expect(page.locator("#ki").getByRole("button", { name: "Freigeben" })).toBeVisible();
 
+  // die Mitteilung dazu führt zum Entwurf
+  await page.goto("/mitteilungen");
+  await page.getByRole("link", { name: /Ein KI-Beitrag wartet auf deine Freigabe\./ }).click();
+  await expect(page).toHaveURL(new RegExp(`/t/${thinkleId}#ki$`));
+
   // freigeben: der Beitrag steht gekennzeichnet im Gespräch
   await page.locator("#ki").getByRole("button", { name: "Freigeben" }).click();
   const published = page
@@ -161,5 +166,10 @@ test("KI-Agent: Rückfrage anfordern, Entwurf lesen, freigeben", async ({ page, 
   await expect(published).toContainText("freigegeben von");
   // der Entwurf ist weg, der Agent lässt sich wieder dazuholen
   await expect(page.getByRole("button", { name: "KI-Agent dazuholen" })).toBeVisible();
+
+  // nichts wartet mehr: die Mitteilung ist mit der Freigabe verschwunden
+  await page.goto("/mitteilungen");
+  await expect(page.getByRole("heading", { level: 1, name: "Mitteilungen" })).toBeVisible();
+  await expect(page.getByText("wartet auf deine Freigabe")).toHaveCount(0);
   expectNoProblems(problems);
 });

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { markNotificationsReadAction } from "@/app/_actions/notifications";
 import { Avatar } from "@/components/ui/avatar";
+import { KiBadge } from "@/components/ui/badge";
 import { cx } from "@/components/ui/cx";
 import { Icon, type IconName } from "@/components/ui/icon";
 
@@ -33,7 +34,15 @@ function Row({ item, unread }: { item: NotificationItem; unread: boolean }) {
           {item.lead ? " " : null}
           {item.text}
         </span>
-        {item.quote ? <span className={cx("mitt__quote", item.type === "agent_draft" && "mitt__quote--ki")}>{item.type === "hidden" ? item.quote : `„${item.quote}“`}</span> : null}
+        {item.ki ? (
+          <span className="mitt__ki">
+            <KiBadge />
+            <span>KI-Agent · {item.ki}</span>
+          </span>
+        ) : null}
+        {item.quote ? (
+          <span className={cx("mitt__quote", (item.type === "agent_draft" || item.ki) && "mitt__quote--ki")}>{item.type === "hidden" ? item.quote : `„${item.quote}“`}</span>
+        ) : null}
         {item.note ? <span className="mitt__note">{item.note}</span> : null}
         <time className="mitt__when" dateTime={item.when.iso} title={item.when.full}>
           {item.when.text}

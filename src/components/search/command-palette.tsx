@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { Avatar } from "@/components/ui/avatar";
+import { DemoBadge, KiBadge } from "@/components/ui/badge";
 import { cx } from "@/components/ui/cx";
 import { Sheet } from "@/components/ui/dialog";
 import { Icon, type IconName } from "@/components/ui/icon";
@@ -52,7 +53,26 @@ function OptionSign({ option }: { option: PaletteOption }) {
   const { suggestion } = option;
   if (suggestion.type === "topic") return <TopicDot hue={suggestion.hue} />;
   if (suggestion.type === "person") return <Avatar name={suggestion.label} userId={suggestion.id} avatarVersion={suggestion.avatarVersion} size={28} />;
+  if (suggestion.ki) return <Icon name="agent" />;
   return <Icon name={POST_ICONS[suggestion.kind] ?? "text"} />;
+}
+
+/**
+ * Die zweite Zeile: wer dahintersteht. Ein KI-Beitrag trägt hier das Zeichen „KI“, ein erfundenes
+ * Profil aus den Beispielinhalten „Beispielprofil“ – wie überall sonst, wo sie genannt werden.
+ */
+function OptionDetail({ option }: { option: PaletteOption }) {
+  const suggestion = option.type === "suggestion" ? option.suggestion : null;
+  const ki = suggestion?.type === "post" && suggestion.ki;
+  const demo = suggestion !== null && suggestion.type !== "topic" && suggestion.isDemo;
+  if (!option.detail && !ki && !demo) return null;
+  return (
+    <span className="palette__sub">
+      {ki ? <KiBadge /> : null}
+      {option.detail ? <span className="palette__detail">{option.detail}</span> : null}
+      {demo ? <DemoBadge className="palette__demo" /> : null}
+    </span>
+  );
 }
 
 /**
@@ -273,7 +293,7 @@ export function CommandPaletteProvider({ signedIn, children }: { signedIn: boole
                 </span>
                 <span className="palette__label">
                   <span className="palette__name">{option.label}</span>
-                  {option.detail ? <span className="palette__detail">{option.detail}</span> : null}
+                  <OptionDetail option={option} />
                 </span>
                 <span className="palette__tag">{option.tag}</span>
               </Link>

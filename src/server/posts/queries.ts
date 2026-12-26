@@ -4,7 +4,7 @@ import { and, asc, count, desc, eq, gt, inArray, isNotNull, lt, ne, or, type SQL
 
 import { db, schema } from "@/db";
 
-import { canSeePost, hydratePosts, selectPosts } from "./hydrate";
+import { canSeePost, hydratePosts, isPublic, selectPosts } from "./hydrate";
 import type { PostPage, PostView, StreamTab, ViewerRef } from "./types";
 
 const { posts, users, essays, postTopics, follows, topicFollows, bookmarks } = schema;
@@ -13,8 +13,8 @@ const DAY = 24 * 60 * 60 * 1000;
 export const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 50;
 
-/** Öffentlich sichtbar: veröffentlicht und von einem aktiven Konto. */
-const isPublic = and(eq(posts.status, "published"), eq(users.status, "active"));
+/** Öffentlich sichtbar: veröffentlicht und von einem aktiven Konto – auch für Zähler anderer Module. */
+export { isPublic };
 /** Für Ströme: nur Beiträge, die ein Gespräch eröffnen. */
 const isTopLevel = eq(posts.isReply, false);
 
@@ -48,18 +48,33 @@ function pageByTime(where: SQL | undefined, viewer: ViewerRef, limit: number, cu
   };
 }
 
-/** Seiten nach Resonanz: der Cursor ist die Zahl der bereits gezeigten Beiträge. */
+/**
+ * Seiten nach Resonanz: der Cursor ist „<Resonanz>_<Zeitpunkt>_<Kennung>“ des letzten gezeigten
+ * Beitrags. Es geht mit dem weiter, was in der Reihenfolge danach kommt – so erscheint nichts
+ * doppelt, auch wenn sich die Resonanz zwischen zwei Seiten ändert. (Ein Beitrag, der inzwischen
+ * nach vorn gerückt ist, fehlt dann auf der nächsten Seite; er steht beim nächsten Besuch oben.)
+ */
 function pageByResonance(where: SQL | undefined, viewer: ViewerRef, limit: number, cursor?: string | null): PostPage {
-  const offset = cursor && /^\d{1,6}$/.test(cursor) ? Number(cursor) : 0;
+  let after: SQL | undefined;
+  const match = cursor?.match(/^(\d{1,9})_(\d{1,16})_([a-z0-9]{6,40})$/);
+  if (match) {
+    const total = Number(match[1]);
+    const time = Number(match[2]);
+    after = or(
+      lt(resonanceTotal, total),
+      and(eq(resonanceTotal, total), or(lt(posts.publishedAt, time), and(eq(posts.publishedAt, time), lt(posts.id, match[3]!)))),
+    );
+  }
   const rows = selectPosts()
-    .where(where)
+    .where(and(where, after))
     .orderBy(desc(resonanceTotal), desc(posts.publishedAt), desc(posts.id))
     .limit(limit + 1)
-    .offset(offset)
     .all();
+  const page = hydratePosts(rows.slice(0, limit), viewer);
+  const last = page[page.length - 1];
   return {
-    posts: hydratePosts(rows.slice(0, limit), viewer),
-    nextCursor: rows.length > limit ? String(offset + limit) : null,
+    posts: page,
+    nextCursor: rows.length > limit && last ? `${last.resonanceCount}_${last.publishedAt}_${last.id}` : null,
   };
 }
 
@@ -86,6 +101,11 @@ export type Thread = {
   replies: PostView[];
   /** true, wenn dies eine Antwort ist, deren Bezug gelöscht wurde */
   parentRemoved: boolean;
+  /**
+   * true, wenn der Weg nach oben an einem Beitrag endet, den es gibt, den diese Person aber nicht
+   * sehen darf (ausgeblendet, zurückgezogen, Konto gesperrt). Warum, bleibt offen.
+   */
+  parentHidden: boolean;
   /** Anfang des Gesprächs, falls er nicht ohnehin unter den Vorgängern ist */
   root: PostView | null;
 };
@@ -97,10 +117,12 @@ export function getThread(postId: string, viewer: ViewerRef, replyLimit = 200): 
   const ancestors: PostView[] = [];
   let parentId = post.replyToId;
   let chainBroken = post.isReply && post.replyToId === null;
+  let parentHidden = false;
   for (let depth = 0; parentId && depth < 40; depth++) {
     const parent = getPost(parentId, viewer);
     if (!parent) {
       chainBroken = true;
+      parentHidden = true;
       break;
     }
     ancestors.unshift(parent);
@@ -123,6 +145,7 @@ export function getThread(postId: string, viewer: ViewerRef, replyLimit = 200): 
     ancestors,
     replies: hydratePosts(replyRows, viewer),
     parentRemoved: post.isReply && post.replyToId === null,
+    parentHidden,
     root,
   };
 }
@@ -146,7 +169,8 @@ export function listStream({ tab, viewer, limit, cursor }: StreamOptions): PostP
     const recent = db
       .select({ total: count() })
       .from(posts)
-      .where(and(eq(posts.status, "published"), isTopLevel, gt(posts.publishedAt, since)))
+      .innerJoin(users, eq(users.id, posts.authorId))
+      .where(and(base, gt(posts.publishedAt, since)))
       .get();
     // Solange die Plattform jung ist, reicht ein Monat nicht für eine volle Seite.
     const window = (recent?.total ?? 0) >= size ? gt(posts.publishedAt, since) : undefined;
@@ -190,22 +214,30 @@ export function listByTopic(options: { topicId: string; sort: "neu" | "resonanz"
     : pageByTime(where, options.viewer, clampLimit(options.limit), options.cursor);
 }
 
-/** Die Bibliothek: Gemerktes, zuletzt Gemerktes zuerst. Der Cursor ist der Zeitpunkt des Merkens. */
+/**
+ * Die Bibliothek: Gemerktes, zuletzt Gemerktes zuerst. Der Cursor ist „<Zeitpunkt des Merkens>_<Beitrag>“
+ * des letzten Eintrags; die Kennung entscheidet, wenn zwei Einträge dieselbe Millisekunde tragen.
+ */
 export function listBookmarks(options: { viewer: NonNullable<ViewerRef>; limit?: number; cursor?: string | null }): PostPage {
   const size = clampLimit(options.limit);
-  const before = options.cursor && /^\d{1,16}$/.test(options.cursor) ? Number(options.cursor) : null;
+  let after: SQL | undefined;
+  const match = options.cursor?.match(/^(\d{1,16})(?:_([a-z0-9]{6,40}))?$/);
+  if (match) {
+    const time = Number(match[1]);
+    after = match[2] ? or(lt(bookmarks.createdAt, time), and(eq(bookmarks.createdAt, time), lt(bookmarks.postId, match[2]))) : lt(bookmarks.createdAt, time);
+  }
   const marks = db
     .select({ postId: bookmarks.postId, createdAt: bookmarks.createdAt })
     .from(bookmarks)
-    .where(and(eq(bookmarks.userId, options.viewer.id), before ? lt(bookmarks.createdAt, before) : undefined))
-    .orderBy(desc(bookmarks.createdAt))
+    .where(and(eq(bookmarks.userId, options.viewer.id), after))
+    .orderBy(desc(bookmarks.createdAt), desc(bookmarks.postId))
     .limit(size + 1)
     .all();
   const page = marks.slice(0, size);
   const last = page[page.length - 1];
   return {
     posts: getPostsByIds(page.map((mark) => mark.postId), options.viewer),
-    nextCursor: marks.length > size && last ? String(last.createdAt) : null,
+    nextCursor: marks.length > size && last ? `${last.createdAt}_${last.postId}` : null,
   };
 }
 
@@ -233,7 +265,8 @@ export function countRepliken(postId: string): number {
   const row = db
     .select({ total: count() })
     .from(posts)
-    .where(and(eq(posts.replyToId, postId), eq(posts.kind, "essay"), eq(posts.status, "published")))
+    .innerJoin(users, eq(users.id, posts.authorId))
+    .where(and(eq(posts.replyToId, postId), eq(posts.kind, "essay"), isPublic))
     .get();
   return row?.total ?? 0;
 }

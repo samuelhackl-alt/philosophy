@@ -49,6 +49,10 @@ test("Gäste sehen Themen und Köpfe und werden beim Folgen eingeladen", async (
   await expect(page.getByRole("heading", { level: 1, name: "Köpfe" })).toBeVisible();
   await expect(page.locator(".koepfe__list .kopf").first()).toBeVisible();
   await expect(page.getByRole("link", { name: "Konto erstellen" }).last()).toBeVisible();
+  // erfundene Profile aus den Beispielinhalten sind auch in der Liste als solche gekennzeichnet
+  await page.goto("/koepfe?sort=folgende");
+  const demoRow = page.locator(".koepfe__list .kopf").filter({ hasText: KOPF.name });
+  await expect(demoRow).toContainText("Beispielprofil");
 
   const missing = await page.goto("/koepfe/diesen_kopf_gibt_es_nicht");
   expect(missing?.status()).toBe(404);

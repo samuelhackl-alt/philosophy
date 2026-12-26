@@ -1,10 +1,11 @@
 import "server-only";
 
-import { and, count, desc, eq, inArray, isNull, lt } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, lt, type SQL, sql } from "drizzle-orm";
 
 import { db, type DbOrTx, schema } from "@/db";
 import type { NotificationType } from "@/db/schema";
 import { newId } from "@/lib/ids";
+import { aiEnabled } from "@/server/ai/provider";
 
 const { notifications, users, userAvatars } = schema;
 
@@ -40,11 +41,49 @@ export function notify(input: NotifyInput, tx: DbOrTx = db): void {
     .run();
 }
 
+/**
+ * Welche Mitteilungen eines Mitglieds gerade gelten. Die Liste und der Zähler in der Navigation
+ * benutzen beide genau diese Bedingung, damit die Zahl nie etwas ankündigt, das die Liste nicht zeigt.
+ *
+ * - Wer gehandelt hat, hat ein aktives Konto (ein gesperrtes Profil gibt es öffentlich nicht mehr).
+ * - Der Beitrag ist für das Mitglied zu sehen: öffentlich sichtbar oder der eigene (so bleibt
+ *   „Dein Beitrag wurde ausgeblendet.“ stehen, obwohl der Beitrag gerade nicht öffentlich ist).
+ * - „Ein KI-Beitrag wartet auf deine Freigabe.“ folgt dem Entwurf: Die Mitteilung gilt nur, solange
+ *   zu diesem Beitrag wirklich ein fertiger Entwurf auf die Entscheidung wartet (nicht mehr nach
+ *   Freigeben oder Verwerfen, nicht während neu erzeugt wird, nicht ohne eingerichtete KI) – und
+ *   je Beitrag nur die neueste.
+ */
+function currentNotifications(userId: string): SQL | undefined {
+  const waitingDraft = aiEnabled()
+    ? sql`(
+        EXISTS (
+          SELECT 1 FROM agent_drafts d
+           WHERE d.requested_by = ${userId} AND d.post_id = ${notifications.postId} AND d.status = 'ready'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM notifications newer
+           WHERE newer.user_id = ${userId} AND newer.type = 'agent_draft' AND newer.post_id = ${notifications.postId}
+             AND (newer.created_at > ${notifications.createdAt} OR (newer.created_at = ${notifications.createdAt} AND newer.id > ${notifications.id}))
+        )
+      )`
+    : sql`0`;
+  return and(
+    eq(notifications.userId, userId),
+    sql`(${notifications.actorId} IS NULL OR EXISTS (SELECT 1 FROM users actor WHERE actor.id = ${notifications.actorId} AND actor.status = 'active'))`,
+    sql`(${notifications.postId} IS NULL OR EXISTS (
+      SELECT 1 FROM posts p JOIN users author ON author.id = p.author_id
+       WHERE p.id = ${notifications.postId}
+         AND (p.author_id = ${userId} OR (p.status = 'published' AND author.status = 'active'))
+    ))`,
+    sql`(${notifications.type} <> 'agent_draft' OR ${waitingDraft})`,
+  );
+}
+
 export function unreadNotificationCount(userId: string): number {
   const row = db
     .select({ total: count() })
     .from(notifications)
-    .where(and(eq(notifications.userId, userId), isNull(notifications.readAt)))
+    .where(and(currentNotifications(userId), isNull(notifications.readAt)))
     .get();
   return row?.total ?? 0;
 }
@@ -58,6 +97,7 @@ export type NotificationView = {
   actor: { id: string; username: string; displayName: string; avatarVersion: number | null } | null;
 };
 
+/** Die geltenden Mitteilungen eines Mitglieds, neueste zuerst (siehe `currentNotifications`). */
 export function listNotifications(userId: string, options: { limit?: number; before?: number } = {}): NotificationView[] {
   const rows = db
     .select({
@@ -74,9 +114,7 @@ export function listNotifications(userId: string, options: { limit?: number; bef
     .from(notifications)
     .leftJoin(users, eq(users.id, notifications.actorId))
     .leftJoin(userAvatars, eq(userAvatars.userId, users.id))
-    .where(
-      and(eq(notifications.userId, userId), options.before ? lt(notifications.createdAt, options.before) : undefined),
-    )
+    .where(and(currentNotifications(userId), options.before ? lt(notifications.createdAt, options.before) : undefined))
     .orderBy(desc(notifications.createdAt))
     .limit(options.limit ?? 50)
     .all();

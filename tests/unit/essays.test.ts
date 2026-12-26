@@ -19,7 +19,7 @@ import {
 } from "@/server/essays";
 import { listNotifications } from "@/server/notifications";
 import { createThinkle, deletePost, hidePost, unhidePost } from "@/server/posts/mutations";
-import { getFeaturedEssay, getPost, getThread, listByAuthor, listByTopic, listStream } from "@/server/posts/queries";
+import { countRepliken, getFeaturedEssay, getPost, getThread, listByAuthor, listByTopic, listStream } from "@/server/posts/queries";
 import { listTopicRefs } from "@/server/topics";
 
 import { makeUser } from "../helpers/factories";
@@ -689,6 +689,20 @@ describe("Ausbauen und Repliken", () => {
     must(await deletePost(answer, emil));
     expect(getEssayBySlug(published.slug, null)).toMatchObject({ replyTo: null, parentRemoved: true, post: { isReply: true, replyToId: null, rootId: root } });
     expect(getEssayForEdit(draft.id, tariq.id)).toMatchObject({ replyTo: null, parentRemoved: true });
+  });
+
+  it("zählt Repliken so, wie die Liste sie zeigt – ohne die eines gesperrten Kontos", () => {
+    const target = must(createThinkle({ authorId: emil.id, kind: "text", body: "Ein Gedanke, auf den zwei Repliken folgen." })).id;
+    const blocked = makeUser("replikspam");
+    const kept = publishNew(tariq, "Eine Replik, die bleibt", ["logik"], { replyToId: target });
+    publishNew(blocked, "Eine Replik vom gesperrten Konto", ["logik"], { replyToId: target });
+    expect(countRepliken(target)).toBe(2);
+    expect(listRepliken(target, null)).toHaveLength(2);
+
+    db.update(schema.users).set({ status: "suspended" }).where(eq(schema.users.id, blocked.id)).run();
+    expect(listRepliken(target, null).map((post) => post.id)).toStrictEqual([kept.id]);
+    expect(countRepliken(target)).toBe(1);
+    expect(getPost(target, null)!.replyCount).toBe(getThread(target, null)!.replies.length);
   });
 
   it("veröffentlicht eine Replik auch, wenn der Bezug inzwischen fehlt – ohne Mitteilung", async () => {

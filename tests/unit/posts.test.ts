@@ -1,14 +1,20 @@
 import { eq } from "drizzle-orm";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+
+import { GET as avatarRoute } from "@/app/api/avatar/[userId]/route";
 
 import { db, getSqlite, schema } from "@/db";
 import { listNotifications, unreadNotificationCount } from "@/server/notifications";
-import { getProfile, listPeople, setFollow, suggestPeople } from "@/server/people";
+import { getProfile, listFollowers, listPeople, setAvatar, setFollow, suggestPeople } from "@/server/people";
 import { createThinkle, deletePost, hidePost, setBookmark, setResonance, unhidePost } from "@/server/posts/mutations";
 import { getPost, getThread, listBookmarks, listByAuthor, listByTopic, listStream } from "@/server/posts/queries";
-import { getTopicBySlug, listTopicRefs, listTopics, relatedTopics, replaceTopicFollows, setTopicFollow, suggestTopicIds } from "@/server/topics";
+import { searchPeople } from "@/server/search/query";
+import { getTopicBySlug, listTopicRefs, listTopics, mostActiveInTopic, relatedTopics, replaceTopicFollows, setTopicFollow, suggestTopicIds } from "@/server/topics";
 
 import { makeMedia, makeUser } from "../helpers/factories";
+
+// Die Profilbild-Route fragt bei einem gesperrten Konto, wer schaut: hier immer ein Gast.
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }), headers: async () => new Headers() }));
 
 type Person = { id: string; isAdmin: boolean };
 let helene: Person, tariq: Person, emil: Person, admin: Person;
@@ -265,5 +271,208 @@ describe("Köpfe", () => {
     expect(forTariq).toContain("helene");
     expect(suggestPeople(emil.id, 3).map((person) => person.username)).not.toContain("helene");
     expect(suggestPeople(null, 2).length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * Was öffentlich nicht zu sehen ist, wird auch nicht gezählt: Jede Zahl gehört zu einer Liste und
+ * muss dasselbe zeigen wie sie – auch nachdem ein Konto gesperrt oder ein Beitrag ausgeblendet wurde.
+ */
+describe("Zahlen folgen den Listen", () => {
+  let nora: Person, bert: Person, carl: Person, dora: Person;
+  let root: string;
+  let bertReply: string;
+  let carlReply: string;
+  const suspend = (person: Person) => db.update(schema.users).set({ status: "suspended" }).where(eq(schema.users.id, person.id)).run();
+
+  /** Vergleicht jede Zahl rund um Noras Beitrag und Profil mit der Liste, zu der sie gehört. */
+  function expectCountsMatchLists() {
+    const religion = topicId("religion");
+    const listed = listByTopic({ topicId: religion, sort: "neu", viewer: null, limit: 50 }).posts;
+    const topic = getTopicBySlug("religion", null)!;
+    expect(topic.postCount).toBe(listed.length);
+    expect(topic.recentCount).toBe(listed.length);
+
+    const thread = getThread(root, null)!;
+    expect(thread.post.replyCount).toBe(thread.replies.length);
+    expect(listByTopic({ topicId: religion, sort: "neu", viewer: null }).posts.find((post) => post.id === root)!.replyCount).toBe(thread.replies.length);
+
+    const followers = listFollowers(nora.id, null);
+    expect(getProfile("nora", null)!.followerCount).toBe(followers.length);
+    expect(listPeople({ viewerId: null, limit: 60 }).find((person) => person.id === nora.id)!.followerCount).toBe(followers.length);
+    expect(searchPeople("nora", null)[0]!.followerCount).toBe(followers.length);
+
+    const notes = listNotifications(nora.id);
+    expect(unreadNotificationCount(nora.id)).toBe(notes.filter((note) => !note.read).length);
+    return { listed, thread, followers, notes, topic };
+  }
+
+  beforeAll(() => {
+    nora = makeUser("nora");
+    bert = makeUser("bert");
+    carl = makeUser("carl");
+    dora = makeUser("dora");
+    const religion = topicId("religion");
+    root = must(createThinkle({ authorId: nora.id, kind: "text", body: "Glaube ist Vertrauen ohne Beleg.", topicIds: [religion] })).id;
+    must(createThinkle({ authorId: bert.id, kind: "text", body: "Werbung: jetzt zugreifen.", topicIds: [religion] }));
+    bertReply = must(createThinkle({ authorId: bert.id, kind: "text", body: "Klick hier.", replyToId: root })).id;
+    carlReply = must(createThinkle({ authorId: carl.id, kind: "text", body: "Vertrauen braucht Gründe.", replyToId: root })).id;
+    must(setFollow(bert.id, nora.id, true));
+    must(setFollow(carl.id, nora.id, true));
+    must(setResonance(bert.id, root, true));
+    must(setTopicFollow(bert.id, religion, true));
+    must(setTopicFollow(carl.id, religion, true));
+  });
+
+  it("stimmen vor einer Sperre", () => {
+    const { listed, thread, followers, notes, topic } = expectCountsMatchLists();
+    expect(listed).toHaveLength(2);
+    expect(thread.replies).toHaveLength(2);
+    expect(followers).toHaveLength(2);
+    expect(topic.followerCount).toBe(2);
+    // Antwort, Folgen und Resonanz von Bert; Antwort und Folgen von Carl.
+    expect(notes).toHaveLength(5);
+  });
+
+  it("stimmen nach der Sperre eines Kontos: Beiträge, Antworten, Folgende und Mitteilungen", () => {
+    suspend(bert);
+    const { listed, thread, followers, notes, topic } = expectCountsMatchLists();
+    expect(listed.map((post) => post.id)).toEqual([root]);
+    expect(thread.replies.map((post) => post.id)).toEqual([carlReply]);
+    expect(followers.map((person) => person.username)).toEqual(["carl"]);
+    expect(topic.followerCount).toBe(1);
+    expect(mostActiveInTopic(topicId("religion")).map((person) => person.username)).not.toContain("bert");
+
+    // Nichts führt mehr zu Berts Profil oder zu seiner Antwort.
+    expect(notes.every((note) => note.actor?.username !== "bert")).toBe(true);
+    expect(notes.some((note) => note.postId === bertReply)).toBe(false);
+    expect(notes.map((note) => `${note.type}:${note.actor?.username}`).sort()).toEqual(["follow:carl", "reply:carl"]);
+    expect(unreadNotificationCount(nora.id)).toBe(2);
+
+    // „Folgen“ meldet dieselbe Zahl, die das Profil zeigt.
+    expect(must(setFollow(dora.id, nora.id, true)).followerCount).toBe(2);
+    expect(listFollowers(nora.id, null)).toHaveLength(2);
+    expect(must(setFollow(dora.id, nora.id, false)).followerCount).toBe(1);
+  });
+
+  it("lassen eine Mitteilung weg, deren Beitrag nicht mehr zu sehen ist – außer es ist der eigene", () => {
+    must(hidePost(carlReply, "Verstoß gegen die Richtlinien"));
+    expect(listNotifications(nora.id).some((note) => note.postId === carlReply)).toBe(false);
+    // Es bleiben die beiden „folgt dir jetzt“ (Carl und, aus dem Test davor, Dora).
+    expect(unreadNotificationCount(nora.id)).toBe(2);
+    // Carl erfährt, dass sein Beitrag ausgeblendet wurde, obwohl der Beitrag gerade nicht öffentlich ist.
+    const forCarl = listNotifications(carl.id);
+    expect(forCarl.filter((note) => note.type === "hidden" && note.postId === carlReply)).toHaveLength(1);
+    expect(unreadNotificationCount(carl.id)).toBe(forCarl.filter((note) => !note.read).length);
+
+    // Auch Resonanz auf den eigenen, inzwischen ausgeblendeten Beitrag bleibt für Nora stehen.
+    must(setResonance(carl.id, root, true));
+    must(hidePost(root, "Verstoß gegen die Richtlinien"));
+    const forNora = listNotifications(nora.id);
+    expect(forNora.map((note) => note.type).sort()).toEqual(["follow", "follow", "hidden", "resonance"]);
+    expect(unreadNotificationCount(nora.id)).toBe(4);
+    must(unhidePost(root));
+    must(unhidePost(carlReply));
+  });
+
+  it("liefern das Profilbild eines gesperrten Kontos nicht mehr aus", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    setAvatar(carl.id, png, "image/png");
+    setAvatar(bert.id, png, "image/png");
+    const get = (person: Person) => avatarRoute(new Request(`http://thinkle.example/api/avatar/${person.id}?v=1`), { params: Promise.resolve({ userId: person.id }) });
+
+    const shown = await get(carl);
+    expect(shown.status).toBe(200);
+    expect(shown.headers.get("content-type")).toBe("image/png");
+
+    const gone = await get(bert);
+    expect(gone.status).toBe(404);
+    expect(gone.headers.get("cache-control")).toBe("no-store");
+    expect((await gone.arrayBuffer()).byteLength).toBe(0);
+  });
+});
+
+describe("Antwort auf etwas, das nicht mehr zu sehen ist", () => {
+  it("nennt die Lücke, ohne Grund und ohne Namen", () => {
+    const asker = makeUser("frager");
+    const answerer = makeUser("antworter");
+    const question = must(createThinkle({ authorId: asker.id, kind: "text", body: "Eine Behauptung, die später ausgeblendet wird." })).id;
+    const answer = must(createThinkle({ authorId: answerer.id, kind: "text", body: "Das sehe ich anders.", replyToId: question })).id;
+    const deeper = must(createThinkle({ authorId: asker.id, kind: "text", body: "Warum?", replyToId: answer })).id;
+
+    expect(getThread(answer, null)).toMatchObject({ parentRemoved: false, parentHidden: false });
+
+    must(hidePost(question, "Verstoß gegen die Richtlinien"));
+    const thread = getThread(answer, null)!;
+    expect(thread).toMatchObject({ parentRemoved: false, parentHidden: true, ancestors: [], root: null });
+    // Auch eine Stufe tiefer endet der Weg an der Lücke, nicht ohne Hinweis.
+    expect(getThread(deeper, null)).toMatchObject({ parentHidden: true, root: null, ancestors: [{ id: answer }] });
+    // Wer den Beitrag noch sehen darf (die Verfasserin selbst), sieht den Weg ganz.
+    expect(getThread(answer, asker)).toMatchObject({ parentHidden: false, ancestors: [{ id: question }] });
+
+    // Dasselbe, wenn das Konto dahinter gesperrt ist.
+    must(unhidePost(question));
+    db.update(schema.users).set({ status: "suspended" }).where(eq(schema.users.id, asker.id)).run();
+    expect(getThread(answer, null)).toMatchObject({ parentRemoved: false, parentHidden: true, ancestors: [] });
+  });
+});
+
+describe("Blättern nach Resonanz und in der Bibliothek", () => {
+  it("zeigt nichts doppelt, wenn ein Beitrag zwischen zwei Seiten Resonanz gewinnt", () => {
+    const writer = makeUser("vielschreiber");
+    const fans = Array.from({ length: 7 }, (_, index) => makeUser(`fan${index}`));
+    const topic = topicId("metaphysik");
+    const now = Date.now();
+    // Sechs Beiträge mit 6, 5, 4, 3, 2 und 1 Resonanz.
+    const ranked = Array.from({ length: 6 }, (_, index) => {
+      const id = must(createThinkle({ authorId: writer.id, kind: "text", body: `Rang ${index + 1}`, topicIds: [topic], publishedAt: now - index * 1000 })).id;
+      fans.slice(0, 6 - index).forEach((fan) => must(setResonance(fan.id, id, true)));
+      return id;
+    });
+    const load = (cursor?: string | null) => listByTopic({ topicId: topic, sort: "resonanz", viewer: null, limit: 3, cursor });
+
+    const first = load();
+    expect(first.posts.map((post) => post.id)).toEqual(ranked.slice(0, 3));
+    expect(first.nextCursor).not.toBeNull();
+
+    // Der fünfte Beitrag (2 Resonanz) bekommt fünf weitere und rückt damit auf den ersten Platz.
+    fans.slice(2, 7).forEach((fan) => must(setResonance(fan.id, ranked[4]!, true)));
+    expect(getPost(ranked[4]!, null)!.resonanceCount).toBe(7);
+
+    const second = load(first.nextCursor);
+    const shown = [...first.posts, ...second.posts].map((post) => post.id);
+    expect(new Set(shown).size).toBe(shown.length);
+    // Nach Platz drei geht es mit dem weiter, was jetzt danach kommt: Rang 4 und Rang 6.
+    expect(second.posts.map((post) => post.id)).toEqual([ranked[3], ranked[5]]);
+    expect(second.nextCursor).toBeNull();
+
+    // Auch im Strom „Resonanz“ kommt beim Durchblättern nichts zweimal.
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = listStream({ tab: "resonanz", viewer: null, limit: 4, cursor });
+      seen.push(...page.posts.map((post) => post.id));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(seen.length).toBe(listStream({ tab: "resonanz", viewer: null, limit: 50 }).posts.length);
+  });
+
+  it("verliert in der Bibliothek nichts, wenn zwei Einträge dieselbe Millisekunde tragen", () => {
+    const reader = makeUser("leserin");
+    const writer = makeUser("quelle");
+    const ids = Array.from({ length: 5 }, (_, index) => must(createThinkle({ authorId: writer.id, kind: "text", body: `Merken ${index}` })).id);
+    const at = Date.now();
+    ids.forEach((postId, index) => db.insert(schema.bookmarks).values({ userId: reader.id, postId, createdAt: index < 4 ? at : at - 1 }).run());
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = listBookmarks({ viewer: reader, limit: 2, cursor });
+      seen.push(...page.posts.map((post) => post.id));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect([...seen].sort()).toEqual([...ids].sort());
+    expect(seen[seen.length - 1]).toBe(ids[4]);
   });
 });

@@ -101,6 +101,18 @@ describe("Sitemap und Feed", () => {
     expect(findAll(probe, "link")[0]?.attributes.href).toBe("https://thinkle.example/essay/xmlprobe");
   });
 
+  it("der Feed nennt ein Beispielprofil beim Namen der Verfasserin", async () => {
+    const demo = makeUser("adasommerfeld", { displayName: "Ada Sommerfeld", isDemo: true });
+    makeEssay(demo.id, "freiheit-ohne-alternative", "Freiheit ohne Alternative", Date.now() + 9000);
+
+    const feed = parseXml(await (await feedRoute()).text());
+    const names = findAll(feed, "entry").map((entry) => findAll(entry, "name")[0]?.text);
+    expect(names[0]).toBe("Ada Sommerfeld (Beispielprofil)");
+    // Echte Mitglieder bleiben, wie sie heißen.
+    expect(names).toContain("Helene");
+    expect(names.filter((name) => name?.includes("Beispielprofil"))).toHaveLength(1);
+  });
+
   it("der XML-Prüfer der Tests erkennt, was Feed-Leser ablehnen", () => {
     expect(() => parseXml("<a>T\ufffee</a>")).toThrow(/U\+FFFE/);
     expect(() => parseXml("<a>\u0001</a>")).toThrow(/U\+0001/);

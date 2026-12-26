@@ -105,7 +105,7 @@ export default async function ThinklePage({ params }: ThinklePageProps) {
   const { id } = await params;
   const { viewer, thread } = await loadThread(id);
   if (!thread) notFound();
-  const { post, ancestors, replies, parentRemoved, root } = thread;
+  const { post, ancestors, replies, parentRemoved, parentHidden, root } = thread;
   // Essays haben ihre eigene Leseansicht (Entwürfe ihren Editor).
   if (post.kind === "essay") redirect(post.href);
 
@@ -170,20 +170,21 @@ export default async function ThinklePage({ params }: ThinklePageProps) {
         ) : undefined
       }
     >
-      {path.length > 0 || parentRemoved || gapAtTop ? (
+      {path.length > 0 || parentRemoved || parentHidden || gapAtTop ? (
         <nav className="ancestors" aria-label="Worauf dieser Beitrag antwortet">
           <ol>
-            {gapAtTop && !root ? (
+            {(gapAtTop || parentHidden) && !root ? (
               <li className="ancestor ancestor--gone">
                 <Icon name="verborgen" size="s" />
-                <span>Die ursprüngliche Thinkle wurde entfernt.</span>
+                {/* Den Beitrag gibt es noch, er ist nur nicht zu sehen: kein Grund, kein Name. */}
+                <span>{gapAtTop ? "Die ursprüngliche Thinkle wurde entfernt." : "Antwort auf einen Beitrag, der nicht mehr zu sehen ist."}</span>
               </li>
             ) : null}
             {root ? <Ancestor post={root} /> : null}
             {root ? (
               <li className="ancestor ancestor--gone">
                 <Icon name="verborgen" size="s" />
-                <span>Ein Beitrag dazwischen wurde entfernt.</span>
+                <span>{parentHidden ? "Ein Beitrag dazwischen ist nicht mehr zu sehen." : "Ein Beitrag dazwischen wurde entfernt."}</span>
               </li>
             ) : null}
             {ancestors.map((ancestor) => (

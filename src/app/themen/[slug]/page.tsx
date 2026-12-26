@@ -9,6 +9,7 @@ import { Page, SideBlock } from "@/components/shell/page";
 import { TOPIC_SORTS, TOPIC_SORT_LABELS, type Query, first, parseCursor, parseTopicSort, topicHref } from "@/components/topic/logic";
 import { TopicFollowStats } from "@/components/topic/topic-follow";
 import { Avatar } from "@/components/ui/avatar";
+import { DemoBadge } from "@/components/ui/badge";
 import { LinkButton } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Tabs } from "@/components/ui/tabs";
@@ -78,7 +79,10 @@ export default async function TopicPage({ params, searchParams }: TopicPageProps
                   <li className="kopf kopf--plain" key={person.id}>
                     <Avatar name={person.displayName} userId={person.id} avatarVersion={person.avatarVersion} size={40} />
                     <Link href={`/koepfe/${person.username}`}>
-                      <span className="kopf__name">{person.displayName}</span>
+                      <span className="kopf__name">
+                        {person.displayName}
+                        {person.isDemo ? <DemoBadge className="kopf__demo" /> : null}
+                      </span>
                       {person.tagline ? <span className="kopf__bio">{person.tagline}</span> : null}
                       <span className="kopf__n">{plural(person.postCount, "Beitrag", "Beiträge")} zu diesem Thema</span>
                     </Link>

@@ -28,7 +28,7 @@ import {
   settleAiRuns,
 } from "@/server/ai";
 import { agentSystemPrompt } from "@/server/ai/prompt";
-import { listNotifications } from "@/server/notifications";
+import { listNotifications, markNotificationsRead, unreadNotificationCount } from "@/server/notifications";
 import { createThinkle, hidePost } from "@/server/posts/mutations";
 import { getPost, getThread } from "@/server/posts/queries";
 import { RATE } from "@/server/rate-limit";
@@ -185,6 +185,82 @@ describe("Entwurf: von der Anfrage bis zur Freigabe", () => {
     expect(errorOf(approveAgentDraft(draft.id, emil.id))).toMatch(/nicht mehr verfügbar/);
     expect(getAgentDraftStatus(draft.id, emil.id)?.status).toBe("ready");
     must(discardAgentDraft(draft.id, emil.id));
+  });
+});
+
+/**
+ * „Ein KI-Beitrag wartet auf deine Freigabe.“ gilt nur, solange das stimmt: Die Mitteilung folgt
+ * dem Entwurf, und der Zähler in der Navigation zählt dasselbe wie die Liste.
+ */
+describe("Mitteilung „wartet auf deine Freigabe“", () => {
+  const waiting = (userId: string) => listNotifications(userId).filter((note) => note.type === "agent_draft");
+  const expectBadgeMatchesList = (userId: string) => expect(unreadNotificationCount(userId)).toBe(listNotifications(userId).filter((note) => !note.read).length);
+
+  it("verschwindet mit der Freigabe", async () => {
+    const { draft } = must(requestAgentDraft({ postId: replyId, role: "gegenrede", userId: emil.id }, { start: false }));
+    await runAgentDraft(draft.id);
+    expect(waiting(emil.id)).toHaveLength(1);
+    expect(unreadNotificationCount(emil.id)).toBe(1);
+
+    must(approveAgentDraft(draft.id, emil.id));
+    expect(waiting(emil.id)).toHaveLength(0);
+    expect(unreadNotificationCount(emil.id)).toBe(0);
+  });
+
+  it("verschwindet mit dem Verwerfen – auch wenn sie schon gelesen war", async () => {
+    const { draft } = must(requestAgentDraft({ postId: replyId, role: "rueckfrage", userId: emil.id }, { start: false }));
+    await runAgentDraft(draft.id);
+    markNotificationsRead(emil.id);
+    expect(waiting(emil.id)).toMatchObject([{ read: true, postId: replyId }]);
+
+    must(discardAgentDraft(draft.id, emil.id));
+    expect(waiting(emil.id)).toHaveLength(0);
+    expectBadgeMatchesList(emil.id);
+  });
+
+  it("ruht, während neu erzeugt wird, und steht danach genau einmal da", async () => {
+    const { draft } = must(requestAgentDraft({ postId: replyId, role: "gegenrede", userId: emil.id }, { start: false }));
+    await runAgentDraft(draft.id);
+    markNotificationsRead(emil.id);
+
+    must(regenerateAgentDraft(draft.id, emil.id, { start: false }));
+    expect(waiting(emil.id)).toHaveLength(0);
+    expectBadgeMatchesList(emil.id);
+
+    await runAgentDraft(draft.id);
+    // Die frühere, gelesene Mitteilung ist ersetzt: eine einzige, ungelesene.
+    expect(waiting(emil.id)).toMatchObject([{ read: false, postId: replyId }]);
+    expect(unreadNotificationCount(emil.id)).toBe(1);
+  });
+
+  it("steht je Beitrag höchstens einmal da, auch nach mehreren Entwürfen", async () => {
+    for (const role of ["rueckfrage", "gegenrede"] as const) {
+      const { draft } = must(requestAgentDraft({ postId: replyId, role, userId: emil.id }, { start: false }));
+      await runAgentDraft(draft.id);
+      markNotificationsRead(emil.id);
+      if (role === "rueckfrage") must(discardAgentDraft(draft.id, emil.id));
+    }
+    // Zwei gespeicherte Mitteilungen zum selben Beitrag, aber nur ein Entwurf, der wartet.
+    expect(db.select().from(schema.notifications).where(eq(schema.notifications.type, "agent_draft")).all()).toHaveLength(2);
+    expect(waiting(emil.id)).toHaveLength(1);
+    expectBadgeMatchesList(emil.id);
+  });
+
+  it("verschwindet, wenn der Beitrag nicht mehr zu sehen ist oder die KI ausgeschaltet wird", async () => {
+    const { draft } = must(requestAgentDraft({ postId: replyId, role: "gegenrede", userId: emil.id }, { start: false }));
+    await runAgentDraft(draft.id);
+    expect(waiting(emil.id)).toHaveLength(1);
+
+    // Ohne eingerichtete KI zeigt die Oberfläche keinen Entwurf – also auch keinen Hinweis darauf.
+    setAiProviderForTests(null);
+    expect(waiting(emil.id)).toHaveLength(0);
+    expect(unreadNotificationCount(emil.id)).toBe(0);
+    setAiProviderForTests(undefined);
+    expect(waiting(emil.id)).toHaveLength(1);
+
+    must(hidePost(replyId, "Test"));
+    expect(waiting(emil.id)).toHaveLength(0);
+    expect(unreadNotificationCount(emil.id)).toBe(0);
   });
 });
 

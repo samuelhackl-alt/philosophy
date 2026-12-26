@@ -60,6 +60,13 @@ export function selectPosts(tx: DbOrTx = db) {
 
 export type PostRow = ReturnType<ReturnType<typeof selectPosts>["all"]>[number];
 
+/**
+ * Öffentlich sichtbar: veröffentlicht und von einem aktiven Konto. Jede Liste und jeder Zähler
+ * dazu benutzt diese eine Bedingung (die Abfrage muss `users` über `posts.authorId` verbinden) –
+ * so zeigt eine Zahl nie mehr an, als die Liste darunter enthält.
+ */
+export const isPublic = and(eq(posts.status, "published"), eq(users.status, "active"));
+
 /** Darf diese Person den Beitrag sehen? Öffentlich ist nur Veröffentlichtes aktiver Konten. */
 export function canSeePost(row: Pick<PostRow, "status" | "authorId" | "authorStatus">, viewer: ViewerRef): boolean {
   if (row.status === "published" && row.authorStatus === "active") return true;
@@ -108,7 +115,8 @@ export function hydratePosts(rows: PostRow[], viewer: ViewerRef, tx: DbOrTx = db
     tx
       .select({ postId: posts.replyToId, total: count() })
       .from(posts)
-      .where(and(inArray(posts.replyToId, ids), eq(posts.status, "published")))
+      .innerJoin(users, eq(users.id, posts.authorId))
+      .where(and(inArray(posts.replyToId, ids), isPublic))
       .groupBy(posts.replyToId)
       .all()
       .map((row) => [row.postId, row.total]),

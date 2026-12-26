@@ -2,6 +2,7 @@ import "server-only";
 
 import { inArray, sql } from "drizzle-orm";
 
+import type { AgentRole } from "@/config/site";
 import { db, getSqlite, schema } from "@/db";
 import type { PostKind } from "@/db/schema";
 import { excerpt } from "@/lib/text";
@@ -247,7 +248,7 @@ export function searchPeople(q: string, viewerId: string | null, limit = 12): Pe
   const rows = db.all<PersonRow>(sql`
     SELECT * FROM (
       SELECT u.id, u.username, u.display_name AS displayName, u.tagline, a.updated_at AS avatarVersion, u.is_demo AS isDemo,
-             (SELECT count(*) FROM follows f WHERE f.followee_id = u.id) AS followerCount,
+             (SELECT count(*) FROM follows f JOIN users fu ON fu.id = f.follower_id WHERE f.followee_id = u.id AND fu.status = 'active') AS followerCount,
              (SELECT count(*) FROM posts p WHERE p.author_id = u.id AND p.status = 'published' AND p.is_reply = 0) AS postCount,
              EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ${viewerId} AND f.followee_id = u.id) AS viewerFollows,
              min(coalesce(thinkle_name_rank(u.username, ${needle}), 9), coalesce(thinkle_name_rank(u.display_name, ${needle}), 9)) AS matchRank
@@ -277,8 +278,20 @@ export function searchPeople(q: string, viewerId: string | null, limit = 12): Pe
 
 export type Suggestion =
   | { type: "topic"; id: string; label: string; href: string; hue: number }
-  | { type: "person"; id: string; label: string; detail: string; href: string; avatarVersion: number | null }
-  | { type: "post"; id: string; kind: PostKind; label: string; detail: string; href: string };
+  | { type: "person"; id: string; label: string; detail: string; href: string; avatarVersion: number | null; isDemo: boolean }
+  | {
+      type: "post";
+      id: string;
+      kind: PostKind;
+      label: string;
+      /** wer es verfasst hat – bei einem KI-Beitrag „KI-Agent · freigegeben von …“ */
+      detail: string;
+      href: string;
+      /** gesetzt, wenn der Text von einem KI-Agenten stammt: die Schnellsuche zeigt dann „KI“ */
+      agentRole: AgentRole | null;
+      /** das Profil dahinter gehört zu den Beispielinhalten */
+      isDemo: boolean;
+    };
 
 export type SuggestResult = { query: string; items: Suggestion[] };
 
@@ -304,14 +317,17 @@ export function suggest(q: string, viewer: ViewerRef): SuggestResult {
     detail: `@${person.username}`,
     href: `/koepfe/${person.username}`,
     avatarVersion: person.avatarVersion,
+    isDemo: person.isDemo,
   }));
   const posts: Suggestion[] = searchPosts(query, viewer, { limit: 4 }).hits.map(({ post }) => ({
     type: "post",
     id: post.id,
     kind: post.kind,
     label: post.kind === "essay" && post.essay?.title ? post.essay.title : excerpt(post.body, 90),
-    detail: post.author.displayName,
+    detail: post.agentRole ? `KI-Agent · freigegeben von ${post.author.displayName}` : post.author.displayName,
     href: post.href,
+    agentRole: post.agentRole,
+    isDemo: post.author.isDemo,
   }));
   return { query, items: [...topics, ...people, ...posts] };
 }

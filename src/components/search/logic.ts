@@ -77,8 +77,19 @@ export function chooseKind(wanted: SearchKind | null, counts: Record<SearchKind,
 /** Ein Vorschlag von GET /api/search (siehe `Suggestion` in src/server/search/query.ts). */
 export type PaletteSuggestion =
   | { type: "topic"; id: string; label: string; href: string; hue: number }
-  | { type: "person"; id: string; label: string; detail: string; href: string; avatarVersion: number | null }
-  | { type: "post"; id: string; kind: "text" | "audio" | "video" | "essay"; label: string; detail: string; href: string };
+  | { type: "person"; id: string; label: string; detail: string; href: string; avatarVersion: number | null; isDemo: boolean }
+  | {
+      type: "post";
+      id: string;
+      kind: "text" | "audio" | "video" | "essay";
+      label: string;
+      detail: string;
+      href: string;
+      /** der Text stammt von einem KI-Agenten: die Zeile trägt das Zeichen „KI“ */
+      ki: boolean;
+      /** das Profil dahinter gehört zu den Beispielinhalten */
+      isDemo: boolean;
+    };
 
 /** Eine Zeile der Liste: ein Vorschlag, ein Ziel der Navigation oder „Alle Ergebnisse für …“. */
 export type PaletteOption =
@@ -118,9 +129,9 @@ export function parseSuggestions(data: unknown): { query: string; items: Palette
     if (item.type === "topic" && typeof item.hue === "number") {
       items.push({ type: "topic", id: item.id, label: item.label, href: item.href, hue: item.hue });
     } else if (item.type === "person" && typeof item.detail === "string") {
-      items.push({ type: "person", id: item.id, label: item.label, detail: item.detail, href: item.href, avatarVersion: typeof item.avatarVersion === "number" ? item.avatarVersion : null });
+      items.push({ type: "person", id: item.id, label: item.label, detail: item.detail, href: item.href, avatarVersion: typeof item.avatarVersion === "number" ? item.avatarVersion : null, isDemo: item.isDemo === true });
     } else if (item.type === "post" && typeof item.detail === "string" && (item.kind === "text" || item.kind === "audio" || item.kind === "video" || item.kind === "essay")) {
-      items.push({ type: "post", id: item.id, kind: item.kind, label: item.label, detail: item.detail, href: item.href });
+      items.push({ type: "post", id: item.id, kind: item.kind, label: item.label, detail: item.detail, href: item.href, ki: typeof item.agentRole === "string" && item.agentRole !== "", isDemo: item.isDemo === true });
     }
   }
   return { query: data.query, items };
@@ -130,6 +141,7 @@ export function parseSuggestions(data: unknown): { query: string; items: Palette
 export function suggestionTag(suggestion: PaletteSuggestion): string {
   if (suggestion.type === "topic") return "Thema";
   if (suggestion.type === "person") return "Kopf";
+  if (suggestion.ki) return "KI-Beitrag";
   if (suggestion.kind === "essay") return "Essay";
   if (suggestion.kind === "audio") return "Audio";
   if (suggestion.kind === "video") return "Video";

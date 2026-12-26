@@ -23,7 +23,7 @@ type LibraryPageProps = { searchParams: Promise<Query> };
 
 /** `?vor=`: der Cursor von „Mehr laden“ ohne Skript (Zeitpunkt des Merkens). */
 function parseCursor(value: string | undefined): string | null {
-  return value && /^\d{1,16}$/.test(value) ? value : null;
+  return value && /^\d{1,16}(_[a-z0-9]{6,40})?$/.test(value) ? value : null;
 }
 
 /**

@@ -35,7 +35,8 @@ export async function GET(): Promise<Response> {
         `    <link rel="alternate" type="text/html" href="${xml(url)}"/>`,
         `    <published>${new Date(post.publishedAt).toISOString()}</published>`,
         `    <updated>${new Date(updatedAt).toISOString()}</updated>`,
-        `    <author><name>${xml(post.author.displayName)}</name><uri>${xml(`${origin}/koepfe/${post.author.username}`)}</uri></author>`,
+        // Erfundene Profile aus den Beispielinhalten sind auch im Feed als solche benannt.
+        `    <author><name>${xml(post.author.isDemo ? `${post.author.displayName} (Beispielprofil)` : post.author.displayName)}</name><uri>${xml(`${origin}/koepfe/${post.author.username}`)}</uri></author>`,
         ...post.topics.map((topic) => `    <category term="${xml(topic.slug)}" label="${xml(topic.name)}"/>`),
         `    <summary>${xml([post.essay?.subtitle, post.body].filter(Boolean).join(" – "))}</summary>`,
         "  </entry>",

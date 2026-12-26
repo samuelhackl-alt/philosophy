@@ -6,6 +6,7 @@ import { topicSeeds } from "@/config/topics";
 import { db, schema } from "@/db";
 import { newId } from "@/lib/ids";
 
+import { isPublic } from "./posts/queries";
 import type { Result } from "./posts/mutations";
 import type { TopicRef } from "./posts/types";
 
@@ -49,8 +50,9 @@ export type TopicView = TopicRef & {
 
 const DAY = 24 * 60 * 60 * 1000;
 
+/** Was die Liste eines Themas zeigt: öffentlich sichtbare Beiträge, die ein Gespräch eröffnen (braucht `users`). */
 function publishedTopLevel() {
-  return and(eq(posts.status, "published"), eq(posts.isReply, false));
+  return and(isPublic, eq(posts.isReply, false));
 }
 
 export function listTopicRefs(): TopicRef[] {
@@ -71,6 +73,7 @@ export function listTopics(viewerId: string | null): TopicView[] {
       .select({ topicId: postTopics.topicId, total: count() })
       .from(postTopics)
       .innerJoin(posts, eq(posts.id, postTopics.postId))
+      .innerJoin(users, eq(users.id, posts.authorId))
       .where(publishedTopLevel())
       .groupBy(postTopics.topicId)
       .all()
@@ -81,6 +84,7 @@ export function listTopics(viewerId: string | null): TopicView[] {
       .select({ topicId: postTopics.topicId, total: count() })
       .from(postTopics)
       .innerJoin(posts, eq(posts.id, postTopics.postId))
+      .innerJoin(users, eq(users.id, posts.authorId))
       .where(and(publishedTopLevel(), gt(posts.publishedAt, Date.now() - 14 * DAY)))
       .groupBy(postTopics.topicId)
       .all()
@@ -90,6 +94,8 @@ export function listTopics(viewerId: string | null): TopicView[] {
     db
       .select({ topicId: topicFollows.topicId, total: count() })
       .from(topicFollows)
+      .innerJoin(users, eq(users.id, topicFollows.userId))
+      .where(eq(users.status, "active"))
       .groupBy(topicFollows.topicId)
       .all()
       .map((row) => [row.topicId, row.total]),
@@ -142,7 +148,7 @@ export function relatedTopics(topicId: string, limit = 6): TopicRef[] {
   return [...rows, ...filler];
 }
 
-export type ActivePerson = { id: string; username: string; displayName: string; tagline: string; avatarVersion: number | null; postCount: number };
+export type ActivePerson = { id: string; username: string; displayName: string; tagline: string; avatarVersion: number | null; isDemo: boolean; postCount: number };
 
 /** Wer zu einem Thema am meisten beiträgt. */
 export function mostActiveInTopic(topicId: string, limit = 5): ActivePerson[] {
@@ -153,6 +159,7 @@ export function mostActiveInTopic(topicId: string, limit = 5): ActivePerson[] {
       displayName: users.displayName,
       tagline: users.tagline,
       avatarVersion: userAvatars.updatedAt,
+      isDemo: users.isDemo,
       postCount: countDistinct(posts.id),
     })
     .from(postTopics)

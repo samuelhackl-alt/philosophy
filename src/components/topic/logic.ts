@@ -27,12 +27,14 @@ export function topicHref(slug: string, sort: TopicSort = "neu"): string {
 }
 
 /**
- * Cursor aus `?vor=`: nur die zwei Formen, die die Listen selbst ausgeben (Zeit_Kennung oder
- * eine Zahl). Alles andere zählt als „von vorn“.
+ * Cursor aus `?vor=`: nur die Formen, die die Listen selbst ausgeben – nach Zeit
+ * „<Zeitpunkt>_<Kennung>“, nach Resonanz „<Resonanz>_<Zeitpunkt>_<Kennung>“. Eine bloße Zahl
+ * (die frühere Form für Resonanz, noch in alten Links) bleibt erlaubt; die Liste beginnt damit
+ * von vorn. Alles andere zählt als „von vorn“.
  */
 export function parseCursor(value: string | undefined): string | null {
   if (!value) return null;
-  return /^(\d{1,16}_[a-z0-9]{6,40}|\d{1,6})$/.test(value) ? value : null;
+  return /^((\d{1,9}_)?\d{1,16}_[a-z0-9]{6,40}|\d{1,6})$/.test(value) ? value : null;
 }
 
 /** Gefolgte Themen zuerst; innerhalb beider Gruppen bleibt die kuratierte Reihenfolge. */

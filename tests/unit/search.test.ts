@@ -323,4 +323,19 @@ describe("Suche: Themen und Köpfe", () => {
     expect(suggest("", null).items).toEqual([]);
     expect(suggest("x", null).items).toEqual([]);
   });
+
+  it("kennzeichnet in den Vorschlägen KI-Beiträge und Beispielprofile", () => {
+    const ada = makeUser("adasommerfeld", { displayName: "Ada Sommerfeld", isDemo: true });
+    const demoPost = thinkle(ada.id, "Sternwartenlicht ist älter als jede Meinung darüber.");
+    db.update(schema.posts).set({ isDemo: true }).where(eq(schema.posts.id, demoPost)).run();
+    const machine = must(createThinkle({ authorId: tariq.id, kind: "text", body: "Die Ausgangsthese zum Sternwartenlicht nimmt zu viel an.", replyToId: demoPost, agentRole: "gegenrede" })).id;
+
+    const items = suggest("sternwartenlicht", null).items;
+    expect(items.find((item) => item.id === machine)).toMatchObject({ type: "post", agentRole: "gegenrede", isDemo: false, detail: "KI-Agent · freigegeben von Tariq Özdemir" });
+    expect(items.find((item) => item.id === demoPost)).toMatchObject({ type: "post", agentRole: null, isDemo: true, detail: "Ada Sommerfeld" });
+
+    const people = suggest("sommerfeld", null).items.filter((item) => item.type === "person");
+    expect(people).toMatchObject([{ label: "Ada Sommerfeld", isDemo: true }]);
+    expect(suggest("helene", null).items.find((item) => item.type === "person")).toMatchObject({ isDemo: false });
+  });
 });

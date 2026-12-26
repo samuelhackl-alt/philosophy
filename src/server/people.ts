@@ -149,11 +149,14 @@ function toPerson(row: PersonRow, viewerId: string | null): PersonView {
   };
 }
 
-/** Die gemeinsamen Spalten jeder Personenliste. `viewer` darf null sein. */
+/**
+ * Die gemeinsamen Spalten jeder Personenliste. `viewer` darf null sein. Gezählt werden nur
+ * Folgende mit aktivem Konto – dieselben, die die Liste „Folgende“ zeigt.
+ */
 function personColumns(viewerId: string | null) {
   return sql`
     u.id, u.username, u.display_name AS displayName, u.tagline, a.updated_at AS avatarVersion, u.is_demo AS isDemo,
-    (SELECT count(*) FROM follows f WHERE f.followee_id = u.id) AS followerCount,
+    (SELECT count(*) FROM follows f JOIN users fu ON fu.id = f.follower_id WHERE f.followee_id = u.id AND fu.status = 'active') AS followerCount,
     (SELECT count(*) FROM posts p WHERE p.author_id = u.id AND p.status = 'published' AND p.is_reply = 0) AS postCount,
     EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ${viewerId} AND f.followee_id = u.id) AS viewerFollows
   `;
@@ -275,7 +278,13 @@ export function setFollow(followerId: string, followeeId: string, on?: boolean):
     } else if (!next && exists) {
       tx.delete(follows).where(key).run();
     }
-    const total = tx.select({ total: count() }).from(follows).where(eq(follows.followeeId, followeeId)).get();
+    // Dieselbe Zahl wie im Profil: nur Folgende mit aktivem Konto.
+    const total = tx
+      .select({ total: count() })
+      .from(follows)
+      .innerJoin(users, eq(users.id, follows.followerId))
+      .where(and(eq(follows.followeeId, followeeId), eq(users.status, "active")))
+      .get();
     return { following: next, followerCount: total?.total ?? 0 };
   });
   return { ok: true, ...result };
@@ -339,12 +348,30 @@ export function removeAvatar(userId: string): void {
   db.delete(userAvatars).where(eq(userAvatars.userId, userId)).run();
 }
 
-export function getAvatar(userId: string): { mime: string; bytes: Buffer; updatedAt: number } | undefined {
-  return db
-    .select({ mime: userAvatars.mime, bytes: userAvatars.bytes, updatedAt: userAvatars.updatedAt })
+/**
+ * Das Profilbild samt der Angabe, ob das Konto aktiv ist. Öffentlich ausgeliefert wird nur das
+ * Bild eines aktiven Kontos: Mit einem gesperrten Profil verschwindet auch sein Bild.
+ */
+export function getAvatar(userId: string): { mime: string; bytes: Buffer; updatedAt: number; active: boolean } | undefined {
+  const row = db
+    .select({ mime: userAvatars.mime, bytes: userAvatars.bytes, updatedAt: userAvatars.updatedAt, status: users.status })
     .from(userAvatars)
+    .innerJoin(users, eq(users.id, userAvatars.userId))
     .where(eq(userAvatars.userId, userId))
     .get();
+  return row ? { mime: row.mime, bytes: row.bytes, updatedAt: row.updatedAt, active: row.status === "active" } : undefined;
+}
+
+/** Gibt es gerade Beispielinhalte – also erfundene Profile, die öffentlich zu sehen sind? */
+export function hasDemoProfiles(): boolean {
+  return Boolean(
+    db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.isDemo, true), eq(users.status, "active")))
+      .limit(1)
+      .get(),
+  );
 }
 
 /** Für Listen von Beiträgen eines Kopfes: gibt es das Konto und ist es aktiv? */

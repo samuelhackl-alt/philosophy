@@ -304,6 +304,7 @@ test("Betrieb: Beispielinhalte entfernen und wieder einspielen", async ({ page, 
 
   // die Beispielinhalte sind wieder öffentlich zu sehen
   await page.goto("/");
-  await expect(page.getByText("Beispielprofil").first()).toBeVisible();
+  // (das Kennzeichen steht auch in der Seitenspalte, die am Telefon in der Blasenansicht nicht zu sehen ist)
+  await expect(page.getByText("Beispielprofil").filter({ visible: true }).first()).toBeVisible();
   expectNoProblems(problems);
 });

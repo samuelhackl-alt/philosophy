@@ -95,6 +95,26 @@ describe("Schnellsuche", () => {
     expect(parseSuggestions("kaputt")).toBeNull();
   });
 
+  it("trägt die Kennzeichen „KI“ und „Beispielprofil“ bis in die Zeile", () => {
+    const marked = parseSuggestions({
+      query: "these",
+      items: [
+        ...answer.items.slice(1, 3),
+        { type: "person", id: "u9", label: "Ada Sommerfeld", detail: "@adasommerfeld", href: "/koepfe/adasommerfeld", avatarVersion: null, isDemo: true },
+        { type: "post", id: "p9", kind: "text", label: "Die Ausgangsthese nimmt an …", detail: "KI-Agent · freigegeben von Emil Varga", href: "/t/p9", agentRole: "gegenrede", isDemo: false },
+        { type: "post", id: "p8", kind: "essay", label: "Freiheit ohne Alternative", detail: "Ada Sommerfeld", href: "/essay/freiheit", agentRole: null, isDemo: true },
+      ],
+    })!;
+    expect(marked.items.map((item) => item.id)).toEqual(["u1", "p1", "u9", "p9", "p8"]);
+    // Fehlt die Angabe (ältere Antwort), gilt sie als nein.
+    expect(marked.items.map((item) => (item.type === "topic" ? null : item.isDemo))).toEqual([false, false, true, false, true]);
+    expect(marked.items.map((item) => (item.type === "post" ? item.ki : null))).toEqual([null, false, null, true, false]);
+
+    const options = buildOptions("these", marked.items, false);
+    expect(options.find((option) => option.key === "post:p9")).toMatchObject({ tag: "KI-Beitrag", detail: "KI-Agent · freigegeben von Emil Varga" });
+    expect(options.find((option) => option.key === "post:p8")).toMatchObject({ tag: "Essay", detail: "Ada Sommerfeld" });
+  });
+
   it("zeigt ohne Eingabe die Ziele, Mitgliedern mehr als Gästen", () => {
     expect(buildOptions("", [], false).map((option) => option.href)).toEqual(["/", "/themen", "/koepfe"]);
     expect(buildOptions("", [], true).map((option) => option.href)).toContain("/bibliothek");
@@ -137,7 +157,7 @@ describe("Mitteilungen", () => {
   const now = Date.UTC(2026, 11, 21, 12, 0, 0);
   const actor = { id: "u2", username: "jonas", displayName: "Jonas Okafor", avatarVersion: null };
   const source = (over: Partial<NotificationSource>): NotificationSource => ({ id: "n1", type: "follow", createdAt: now - 60_000, read: false, postId: null, actor, ...over });
-  const post = (over: Partial<NotificationPost> = {}): NotificationPost => ({ id: "p1", kind: "text", body: "Ein Gedanke über die Zeit.", isReply: false, href: "/t/p1", hiddenReason: null, essay: null, ...over });
+  const post = (over: Partial<NotificationPost> = {}): NotificationPost => ({ id: "p1", kind: "text", body: "Ein Gedanke über die Zeit.", isReply: false, href: "/t/p1", hiddenReason: null, essay: null, agentRole: null, ...over });
 
   it("beschreibt Folgen, Resonanz, Antwort und Replik", () => {
     expect(describeNotification(source({}), null, now)).toMatchObject({ lead: "Jonas Okafor", text: "folgt dir jetzt.", href: "/koepfe/jonas", unread: true, note: null });
@@ -145,6 +165,18 @@ describe("Mitteilungen", () => {
     expect(describeNotification(source({ type: "resonance", postId: "p1" }), post({ kind: "essay", essay: { title: "Über die Frist" }, href: "/essay/frist" }), now)).toMatchObject({ text: "hat deinem Essay Resonanz gegeben.", quote: "Über die Frist" });
     expect(describeNotification(source({ type: "reply", postId: "p1" }), post({ isReply: true }), now).text).toBe("hat dir geantwortet.");
     expect(describeNotification(source({ type: "replik", postId: "p1" }), post({ kind: "essay", isReply: true, essay: { title: "Widerspruch" } }), now)).toMatchObject({ text: "hat dir mit einer Replik geantwortet.", quote: "Widerspruch" });
+  });
+
+  it("nennt einen freigegebenen KI-Beitrag nie die Antwort eines Mitglieds", () => {
+    const machine = post({ id: "p7", isReply: true, href: "/t/p7", body: "Die Ausgangsthese nimmt an, dass aus der Beobachtung schon folgt, was daraus zu schließen ist.", agentRole: "gegenrede" });
+    const reply = describeNotification(source({ type: "reply", postId: "p7" }), machine, now);
+    expect(reply).toMatchObject({ lead: "Jonas Okafor", text: "hat einen KI-Beitrag zu deinem Beitrag freigegeben.", ki: "Gegenrede", href: "/t/p7" });
+    expect(reply.quote).toContain("Die Ausgangsthese nimmt an");
+    // Resonanz auf einen KI-Beitrag, den man selbst freigegeben hat: nicht „deine Antwort“.
+    expect(describeNotification(source({ type: "resonance", postId: "p7" }), machine, now)).toMatchObject({ text: "hat dem KI-Beitrag, den du freigegeben hast, Resonanz gegeben.", ki: "Gegenrede" });
+    // Beiträge von Menschen tragen das Zeichen nicht.
+    expect(describeNotification(source({ type: "reply", postId: "p1" }), post({ isReply: true }), now)).toMatchObject({ text: "hat dir geantwortet.", ki: null });
+    expect(describeNotification(source({ type: "resonance", postId: "p1" }), post(), now).ki).toBeNull();
   });
 
   it("führt den KI-Beitrag zum Anker und nennt den Grund einer Ausblendung", () => {
