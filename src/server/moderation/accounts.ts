@@ -6,8 +6,9 @@ import { db, schema } from "@/db";
 import { endSessionsBySuspension, forgetSuspensionMarks } from "@/server/auth/session";
 import type { Result } from "@/server/posts/mutations";
 import { clearPresence } from "@/server/presence";
-import { reindexPostsOfAuthor } from "@/server/search/indexer";
+import { indexMissingPostsOfAuthor } from "@/server/search/indexer";
 import { foldText, normalizeQuery } from "@/server/search/query";
+import { forgetShared } from "@/server/shared-memory";
 
 import { fail, isActiveAdmin, NOT_ALLOWED } from "./guard";
 
@@ -95,6 +96,10 @@ export function listAccounts(adminId: string, filter: AccountFilter = {}): Resul
  * es abgemeldet ist), die Beiträge verschwinden aus der Öffentlichkeit und aus der Suche (sie
  * bleiben gespeichert). Niemand sperrt sich selbst oder ein anderes
  * Mitglied der Moderation.
+ *
+ * Der Suchindex bleibt dabei, wie er ist: Die Suche lässt bei jeder Abfrage weg, was von einem
+ * gesperrten Konto stammt. Die Sperre kostet deshalb gleich viel, ob das Konto drei Beiträge hat
+ * oder dreitausend.
  */
 export function suspendAccount(userId: string, adminId: string): Result {
   if (!isActiveAdmin(adminId)) return fail(NOT_ALLOWED);
@@ -119,7 +124,8 @@ export function suspendAccount(userId: string, adminId: string): Result {
   });
   endSessionsBySuspension(userId);
   clearPresence(userId);
-  reindexPostsOfAuthor(userId);
+  // Zahlen und Rangfolgen, die sich der Server kurz merkt, zählen das Konto ab sofort nicht mehr mit.
+  forgetShared();
   return { ok: true };
 }
 
@@ -131,6 +137,8 @@ export function reinstateAccount(userId: string, adminId: string): Result {
   if (target.status === "active") return { ok: true };
   db.update(users).set({ status: "active", updatedAt: Date.now() }).where(eq(users.id, userId)).run();
   forgetSuspensionMarks(userId);
-  reindexPostsOfAuthor(userId);
+  // Nur was im Suchindex fehlt, wird nachgetragen – in aller Regel nichts (siehe `suspendAccount`).
+  indexMissingPostsOfAuthor(userId);
+  forgetShared();
   return { ok: true };
 }

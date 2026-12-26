@@ -210,12 +210,24 @@ test("„Mehr laden“ bei den Köpfen", async ({ page, context }) => {
   await expect(tabs.getByRole("link", { name: "Neu" })).toHaveAttribute("aria-current", "page");
   const rows = page.locator(".koepfe__list .kopf");
   await expect(rows).toHaveCount(20);
+  // Die erste Seite dürfen Suchmaschinen aufnehmen.
+  const robots = page.locator('head meta[name="robots"]');
+  await expect(robots).toHaveCount(0);
 
   const more = page.getByRole("link", { name: "Mehr laden" });
   await expect(more).toHaveAttribute("href", "/koepfe?sort=neu&seite=2");
   await more.click();
   await expect(page).toHaveURL(/\/koepfe\?sort=neu&seite=2$/);
   await expect.poll(() => rows.count()).toBeGreaterThan(20);
+  // Ab der zweiten Seite nicht mehr: Sie folgen den Links zu den Profilen, nehmen die längere Liste aber nicht auf.
+  await expect(robots).toHaveAttribute("content", "noindex, follow");
+  await expect(page.locator('head link[rel="canonical"]')).toHaveAttribute("href", /\/koepfe$/);
+
+  // Weiter als Seite zehn (200 Köpfe) geht es nicht: eine größere Zahl zeigt dasselbe wie die zehnte.
+  await page.goto("/koepfe?sort=neu&seite=9999");
+  await expect(robots).toHaveAttribute("content", "noindex, follow");
+  await expect.poll(() => rows.count()).toBeLessThanOrEqual(200);
+  await expect(page.getByRole("link", { name: "Mehr laden" })).toHaveCount(0);
 
   await tabs.getByRole("link", { name: "Folgende" }).click();
   await expect(page).toHaveURL(/\/koepfe\?sort=folgende$/);

@@ -1,10 +1,17 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { db, getSqlite, schema } from "@/db";
+import { openDatabase } from "@/db/client";
 import { newId } from "@/lib/ids";
-import { setFollow } from "@/server/people";
-import { createThinkle, hidePost, unhidePost } from "@/server/posts/mutations";
+import { deleteAccount } from "@/server/auth/accounts";
+import { reinstateAccount, suspendAccount } from "@/server/moderation";
+import { setFollow, updateProfile } from "@/server/people";
+import { createThinkle, deletePost, hidePost, unhidePost } from "@/server/posts/mutations";
 import { indexPost, reindexPostsOfAuthor } from "@/server/search/indexer";
 import { buildMatchExpression, foldText, nameRank, normalizeQuery, searchPeople, searchPosts, searchTopics, suggest } from "@/server/search/query";
 import { listTopicRefs } from "@/server/topics";
@@ -254,6 +261,151 @@ describe("Suche: Sichtbarkeit", () => {
     db.insert(schema.essays).values({ postId: id, title: "Geheimer Entwurfsgedanke", draftUpdatedAt: now, updatedAt: now }).run();
     indexPost(id);
     expect(searchPosts("entwurfsgedanke", helene).hits).toHaveLength(0);
+  });
+});
+
+/**
+ * Der Index kennt die Zeile eines Beitrags nur über `posts_fts_rows` (Beitrag → rowid). Ein Zugriff
+ * über `post_id` läse den ganzen Index – bei großem Bestand stand der Server dabei sekundenlang.
+ */
+describe("Suche: Pflege des Index", () => {
+  type Mapping = { postId: string; rowid: number };
+  /** Die Zeile des Index, auf die die Zuordnung für diesen Beitrag zeigt (oder nichts). */
+  function rowOf(postId: string): { rowid: number; author: string; body: string } | undefined {
+    const map = getSqlite().prepare("SELECT fts_rowid AS rowid FROM posts_fts_rows WHERE post_id = ?").get(postId) as { rowid: number } | undefined;
+    if (!map) return undefined;
+    const row = getSqlite().prepare("SELECT rowid, post_id AS postId, author, body FROM posts_fts WHERE rowid = ?").get(map.rowid) as
+      | { rowid: number; postId: string; author: string; body: string }
+      | undefined;
+    expect(row?.postId, "die Zuordnung zeigt auf die Zeile dieses Beitrags").toBe(postId);
+    return row;
+  }
+  const profile = (displayName: string, bio = "") => ({ displayName, tagline: "", bio, website: "" });
+
+  it("führt für jede Zeile des Index genau eine Zuordnung – und umgekehrt", () => {
+    const sqlite = getSqlite();
+    const rows = sqlite.prepare("SELECT post_id AS postId, rowid FROM posts_fts ORDER BY rowid").all() as Mapping[];
+    const maps = sqlite.prepare("SELECT post_id AS postId, fts_rowid AS rowid FROM posts_fts_rows ORDER BY fts_rowid").all() as Mapping[];
+    expect(rows.length).toBeGreaterThan(4);
+    expect(maps).toEqual(rows);
+    expect(new Set(rows.map((row) => row.postId)).size).toBe(rows.length);
+  });
+
+  it("ersetzt beim erneuten Eintragen die alte Zeile, statt eine zweite anzulegen", () => {
+    const id = thinkle(helene.id, "Ein Gedanke über Quittenkompottlogik.");
+    indexPost(id);
+    indexPost(id);
+    expect(rowOf(id)?.body).toContain("Quittenkompottlogik");
+    const total = getSqlite().prepare("SELECT count(*) AS n FROM posts_fts WHERE posts_fts MATCH ?").get("quittenkompottlogik") as { n: number };
+    expect(total.n).toBe(1);
+    expect(searchPosts("quittenkompottlogik", null).hits).toHaveLength(1);
+  });
+
+  it("nimmt mit dem Beitrag auch Zeile und Zuordnung heraus (Ausblenden, Löschen)", async () => {
+    const hidden = thinkle(tariq.id, "Ein Gedanke über Wacholderdrosselzeit.");
+    const deleted = thinkle(tariq.id, "Ein Gedanke über Wacholderdrosselraum.");
+    must(hidePost(hidden, "Test"));
+    must(await deletePost(deleted, tariq));
+    expect(rowOf(hidden)).toBeUndefined();
+    expect(rowOf(deleted)).toBeUndefined();
+    const left = getSqlite().prepare("SELECT count(*) AS n FROM posts_fts WHERE posts_fts MATCH ?").get("wacholderdrosselzeit OR wacholderdrosselraum") as { n: number };
+    expect(left.n).toBe(0);
+    must(unhidePost(hidden));
+    expect(rowOf(hidden)?.body).toContain("Wacholderdrosselzeit");
+  });
+
+  it("trägt beim Speichern des Profils nur neu ein, wenn sich der Anzeigename geändert hat", () => {
+    const mira = makeUser("mira", { displayName: "Mira Lindqvist" });
+    const first = thinkle(mira.id, "Ein Gedanke über Brombeerheckenpolitik.");
+    const second = thinkle(mira.id, "Noch ein Gedanke über Brombeerheckenpolitik.");
+    const before = [rowOf(first)!.rowid, rowOf(second)!.rowid];
+
+    // Nur die Biografie: Der Index bleibt, wie er ist – dieselben Zeilen, nichts gelöscht, nichts eingetragen.
+    updateProfile(mira.id, profile("Mira Lindqvist", "Schreibt über Hecken."));
+    expect([rowOf(first)!.rowid, rowOf(second)!.rowid]).toEqual(before);
+
+    // Neuer Name: Die Beiträge sind unter dem neuen zu finden und unter dem alten nicht mehr.
+    updateProfile(mira.id, profile("Mira Sandström", "Schreibt über Hecken."));
+    expect(rowOf(first)!.author).toBe("Mira Sandström mira");
+    expect(rowOf(first)!.rowid).not.toBe(before[0]);
+    expect(searchPosts("sandström", null).hits.map((hit) => hit.post.id).sort()).toEqual([first, second].sort());
+    expect(searchPosts("lindqvist", null).hits).toHaveLength(0);
+    const rows = getSqlite().prepare("SELECT count(*) AS n FROM posts_fts WHERE posts_fts MATCH ?").get("brombeerheckenpolitik") as { n: number };
+    expect(rows.n).toBe(2);
+  });
+
+  it("lässt den Index beim Sperren und Entsperren in Ruhe – die Abfrage filtert", () => {
+    const stur = makeUser("sturkopf", { displayName: "Stefan Sturkopf" });
+    const id = thinkle(stur.id, "Ein Gedanke über Haselmausdiplomatie.");
+    // Ein späterer Beitrag: Würde der erste neu eingetragen, bekäme er eine neue Zeile hinter diesem.
+    thinkle(helene.id, "Helene schreibt danach etwas anderes.");
+    const before = rowOf(id)!.rowid;
+
+    must(suspendAccount(stur.id, admin.id));
+    expect(rowOf(id)?.rowid, "die Sperre schreibt nichts in den Index").toBe(before);
+    expect(searchPosts("haselmausdiplomatie", null).hits).toHaveLength(0);
+    expect(searchPosts("haselmausdiplomatie", admin).hits).toHaveLength(0);
+
+    must(reinstateAccount(stur.id, admin.id));
+    expect(rowOf(id)?.rowid, "das Entsperren ebenso wenig").toBe(before);
+    expect(searchPosts("haselmausdiplomatie", null).hits).toHaveLength(1);
+  });
+
+  it("trägt beim Entsperren nach, was während der Sperre aus dem Index gefallen ist", () => {
+    const stur = makeUser("querkopf", { displayName: "Quirin Querkopf" });
+    const kept = thinkle(stur.id, "Ein Gedanke über Zaunkönigrecht.");
+    const dropped = thinkle(stur.id, "Noch ein Gedanke über Zaunkönigrecht.");
+    must(hidePost(dropped, "Test"));
+    must(suspendAccount(stur.id, admin.id));
+    // Die Moderation stellt den Beitrag wieder her, während das Konto gesperrt ist: Er bleibt aus dem Index.
+    must(unhidePost(dropped));
+    expect(rowOf(dropped)).toBeUndefined();
+    // So sah der Index nach einer Sperre früher aus: alle Beiträge des Kontos entfernt.
+    reindexPostsOfAuthor(stur.id);
+    expect(rowOf(kept)).toBeUndefined();
+
+    must(reinstateAccount(stur.id, admin.id));
+    expect(searchPosts("zaunkönigrecht", null).hits.map((hit) => hit.post.id).sort()).toEqual([kept, dropped].sort());
+    expect(searchPosts("querkopf", null).hits).toHaveLength(2);
+  });
+
+  it("entfernt mit einem Konto dessen Zeilen und Zuordnungen – und nur die", async () => {
+    const fort = makeUser("fortgeher", { displayName: "Fritz Fortgeher" });
+    const own = [thinkle(fort.id, "Ein Gedanke über Moorfroschmusik."), thinkle(fort.id, "Noch ein Gedanke über Moorfroschmusik.")];
+    const other = thinkle(helene.id, "Helene antwortet auf die Moorfroschmusik.");
+    const totalBefore = (getSqlite().prepare("SELECT count(*) AS n FROM posts_fts").get() as { n: number }).n;
+
+    await deleteAccount(fort.id);
+    const sqlite = getSqlite();
+    expect((sqlite.prepare("SELECT count(*) AS n FROM posts_fts").get() as { n: number }).n).toBe(totalBefore - 2);
+    expect((sqlite.prepare("SELECT count(*) AS n FROM posts_fts_rows WHERE post_id IN (?, ?)").get(...own) as { n: number }).n).toBe(0);
+    expect((sqlite.prepare("SELECT count(*) AS n FROM posts_fts WHERE posts_fts MATCH ?").get("moorfroschmusik") as { n: number }).n).toBe(1);
+    expect(rowOf(other)?.body).toContain("Helene antwortet");
+  });
+
+  it("legt die Zuordnung für eine ältere Datenbank einmalig an und füllt sie aus dem Index", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "thinkle-index-"));
+    try {
+      const file = path.join(dir, "thinkle.db");
+      // Eine Datenbank im Stand von vorher: Zeilen im Index, aber keine Zuordnung.
+      const old = openDatabase(file).sqlite;
+      const insert = old.prepare("INSERT INTO posts_fts (post_id, title, body, author) VALUES (?, '', ?, 'x')");
+      const rowids = ["alpha1", "beta22", "gamma3"].map((id) => [id, Number(insert.run(id, `Text ${id}`).lastInsertRowid)] as const);
+      old.exec("DROP TABLE posts_fts_rows");
+      old.close();
+
+      const opened = openDatabase(file).sqlite;
+      const maps = opened.prepare("SELECT post_id AS postId, fts_rowid AS rowid FROM posts_fts_rows ORDER BY fts_rowid").all() as Mapping[];
+      expect(maps).toEqual(rowids.map(([postId, rowid]) => ({ postId, rowid })));
+      // Beim nächsten Öffnen geschieht nichts mehr: Was die Zuordnung inzwischen nicht kennt, bleibt ihr fremd.
+      opened.prepare("DELETE FROM posts_fts_rows WHERE post_id = 'beta22'").run();
+      opened.close();
+      const again = openDatabase(file).sqlite;
+      expect((again.prepare("SELECT count(*) AS n FROM posts_fts_rows").get() as { n: number }).n).toBe(2);
+      again.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

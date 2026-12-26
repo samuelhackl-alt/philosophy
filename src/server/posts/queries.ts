@@ -3,6 +3,7 @@ import "server-only";
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, lt, ne, or, type SQL, sql } from "drizzle-orm";
 
 import { db, schema } from "@/db";
+import { forgetShared, remember } from "@/server/shared-memory";
 
 import { canSeePost, hydratePosts, isPublic, selectPosts } from "./hydrate";
 import type { PostPage, PostView, StreamTab, ViewerRef } from "./types";
@@ -49,12 +50,43 @@ function pageByTime(where: SQL | undefined, viewer: ViewerRef, limit: number, cu
 }
 
 /**
+ * Woher die Reihenfolge nach Resonanz ihre Beiträge nimmt. `CROSS JOIN` legt für SQLite die
+ * Reihenfolge fest, in der es die Tabellen liest (es stellt sie sonst selbst um – ohne Statistik
+ * nicht immer klug): Der Strom beginnt bei den Beiträgen, ein Thema bei seinen eigenen Zeilen in
+ * `post_topics`. So kostet die Liste eines Themas, was das Thema groß ist, nicht was die Plattform groß ist.
+ */
+const FROM_STREAM = sql`${posts} CROSS JOIN ${users} ON ${users.id} = ${posts.authorId}`;
+const FROM_TOPIC = sql`${postTopics} CROSS JOIN ${posts} ON ${posts.id} = ${postTopics.postId} CROSS JOIN ${users} ON ${users.id} = ${posts.authorId}`;
+
+/** Die Reihenfolge nach Resonanz schaut zuerst auf einen Monat; ist dort zu wenig los, weiter zurück. */
+const RESONANCE_WINDOW_DAYS = [30, 90, 365];
+
+/**
+ * Das Zeitfenster für die Reihenfolge nach Resonanz: das kleinste, in dem es eine volle Seite gibt.
+ * Ohne Fenster müsste jede Anfrage die Resonanz aller Beiträge zählen, um die ersten zwanzig zu
+ * finden. Nur solange es im ganzen letzten Jahr keine volle Seite gibt (junge Plattform, stilles
+ * Thema), gilt alles – dann ist es auch wenig.
+ */
+function resonanceWindow(from: SQL, where: SQL | undefined, size: number, now: number): SQL | undefined {
+  for (const days of RESONANCE_WINDOW_DAYS) {
+    const recent = gt(posts.publishedAt, now - days * DAY);
+    // Gefragt ist nur „mindestens eine Seite?“ – gezählt wird deshalb höchstens bis dorthin.
+    const found = db.all<{ hit: number }>(sql`SELECT 1 AS hit FROM ${from} WHERE ${and(where, recent)} LIMIT ${size}`);
+    if (found.length >= size) return recent;
+  }
+  return undefined;
+}
+
+/**
  * Seiten nach Resonanz: der Cursor ist „<Resonanz>_<Zeitpunkt>_<Kennung>“ des letzten gezeigten
  * Beitrags. Es geht mit dem weiter, was in der Reihenfolge danach kommt – so erscheint nichts
  * doppelt, auch wenn sich die Resonanz zwischen zwei Seiten ändert. (Ein Beitrag, der inzwischen
  * nach vorn gerückt ist, fehlt dann auf der nächsten Seite; er steht beim nächsten Besuch oben.)
+ *
+ * Zwei Schritte: zuerst nur die Kennungen in der richtigen Reihenfolge (aus `from`, im Zeitfenster),
+ * dann die Beiträge dazu.
  */
-function pageByResonance(where: SQL | undefined, viewer: ViewerRef, limit: number, cursor?: string | null): PostPage {
+function pageByResonance(from: SQL, where: SQL | undefined, viewer: ViewerRef, limit: number, cursor?: string | null): PostPage {
   let after: SQL | undefined;
   const match = cursor?.match(/^(\d{1,9})_(\d{1,16})_([a-z0-9]{6,40})$/);
   if (match) {
@@ -65,16 +97,19 @@ function pageByResonance(where: SQL | undefined, viewer: ViewerRef, limit: numbe
       and(eq(resonanceTotal, total), or(lt(posts.publishedAt, time), and(eq(posts.publishedAt, time), lt(posts.id, match[3]!)))),
     );
   }
-  const rows = selectPosts()
-    .where(and(where, after))
-    .orderBy(desc(resonanceTotal), desc(posts.publishedAt), desc(posts.id))
-    .limit(limit + 1)
-    .all();
-  const page = hydratePosts(rows.slice(0, limit), viewer);
+  const window = resonanceWindow(from, where, limit, Date.now());
+  const ids = db
+    .all<{ id: string }>(
+      sql`SELECT ${posts.id} AS id FROM ${from} WHERE ${and(where, window, after)} ORDER BY ${resonanceTotal} DESC, ${posts.publishedAt} DESC, ${posts.id} DESC LIMIT ${limit + 1}`,
+    )
+    .map((row) => row.id);
+  const pageIds = ids.slice(0, limit);
+  const byId = new Map((pageIds.length > 0 ? selectPosts().where(inArray(posts.id, pageIds)).all() : []).map((row) => [row.id, row]));
+  const page = hydratePosts(pageIds.flatMap((id) => byId.get(id) ?? []), viewer);
   const last = page[page.length - 1];
   return {
     posts: page,
-    nextCursor: rows.length > limit && last ? `${last.resonanceCount}_${last.publishedAt}_${last.id}` : null,
+    nextCursor: ids.length > limit && last ? `${last.resonanceCount}_${last.publishedAt}_${last.id}` : null,
   };
 }
 
@@ -164,18 +199,7 @@ export function listStream({ tab, viewer, limit, cursor }: StreamOptions): PostP
   const size = clampLimit(limit);
   const base = and(isPublic, isTopLevel);
 
-  if (tab === "resonanz") {
-    const since = Date.now() - 30 * DAY;
-    const recent = db
-      .select({ total: count() })
-      .from(posts)
-      .innerJoin(users, eq(users.id, posts.authorId))
-      .where(and(base, gt(posts.publishedAt, since)))
-      .get();
-    // Solange die Plattform jung ist, reicht ein Monat nicht für eine volle Seite.
-    const window = (recent?.total ?? 0) >= size ? gt(posts.publishedAt, since) : undefined;
-    return pageByResonance(and(base, window), viewer, size, cursor);
-  }
+  if (tab === "resonanz") return pageByResonance(FROM_STREAM, base, viewer, size, cursor);
 
   if (tab === "fuer-dich") {
     if (!viewer) return { posts: [], nextCursor: null };
@@ -235,11 +259,12 @@ export function listByAuthor(options: { authorId: string; tab: AuthorTab; viewer
 }
 
 export function listByTopic(options: { topicId: string; sort: "neu" | "resonanz"; viewer: ViewerRef; limit?: number; cursor?: string | null }): PostPage {
+  if (options.sort === "resonanz") {
+    const ofTopic = and(eq(postTopics.topicId, options.topicId), isPublic, isTopLevel);
+    return pageByResonance(FROM_TOPIC, ofTopic, options.viewer, clampLimit(options.limit), options.cursor);
+  }
   const inTopic = inArray(posts.id, db.select({ id: postTopics.postId }).from(postTopics).where(eq(postTopics.topicId, options.topicId)));
-  const where = and(isPublic, isTopLevel, inTopic);
-  return options.sort === "resonanz"
-    ? pageByResonance(where, options.viewer, clampLimit(options.limit), options.cursor)
-    : pageByTime(where, options.viewer, clampLimit(options.limit), options.cursor);
+  return pageByTime(and(isPublic, isTopLevel, inTopic), options.viewer, clampLimit(options.limit), options.cursor);
 }
 
 /**
@@ -271,20 +296,43 @@ export function listBookmarks(options: { viewer: NonNullable<ViewerRef>; limit?:
 
 /* ─────────────────────────────── Essays ─────────────────────────────── */
 
+const FEATURED_ESSAY = "essay:featured";
+
 /**
- * „Essay der Woche“: der zuletzt von der Moderation ausgewählte; sonst der mit der meisten
- * Resonanz aus den letzten 14 Tagen; sonst der neueste.
+ * Welcher Essay „Essay der Woche“ ist: der zuletzt von der Moderation ausgewählte; sonst der mit
+ * der meisten Resonanz aus den letzten 14 Tagen; sonst der neueste. Die Abfrage beginnt bei den
+ * Essays (`CROSS JOIN` hält die Reihenfolge fest) – es gibt hundertmal weniger davon als Beiträge.
+ */
+function featuredEssayId(): string | null {
+  const pick = (extra: SQL, order: SQL) =>
+    db.get<{ id: string } | undefined>(sql`
+      SELECT ${essays.postId} AS id
+        FROM ${essays}
+        CROSS JOIN ${posts} ON ${posts.id} = ${essays.postId}
+        CROSS JOIN ${users} ON ${users.id} = ${posts.authorId}
+       WHERE ${and(isPublic, eq(posts.kind, "essay"), isNotNull(essays.slug), extra)}
+       ORDER BY ${order}
+       LIMIT 1
+    `);
+  const chosen =
+    pick(isNotNull(essays.featuredAt), sql`${essays.featuredAt} DESC`) ??
+    pick(and(gt(posts.publishedAt, Date.now() - 14 * DAY), gt(resonanceTotal, 0))!, sql`${resonanceTotal} DESC, ${posts.publishedAt} DESC`) ??
+    pick(sql`1`, sql`${posts.publishedAt} DESC`);
+  return chosen?.id ?? null;
+}
+
+/**
+ * „Essay der Woche“ für die schauende Person. Welcher es ist, gilt für alle und wird kurz gemerkt
+ * (`remember`); der Beitrag selbst – mit eigener Resonanz und Bibliothek – wird jedes Mal gelesen.
  */
 export function getFeaturedEssay(viewer: ViewerRef): PostView | null {
-  const essayBase = and(isPublic, eq(posts.kind, "essay"), isNotNull(essays.slug));
-  const row =
-    selectPosts().where(and(essayBase, isNotNull(essays.featuredAt))).orderBy(desc(essays.featuredAt)).limit(1).get() ??
-    selectPosts()
-      .where(and(essayBase, gt(posts.publishedAt, Date.now() - 14 * DAY), gt(resonanceTotal, 0)))
-      .orderBy(desc(resonanceTotal), desc(posts.publishedAt))
-      .limit(1)
-      .get() ??
-    selectPosts().where(essayBase).orderBy(desc(posts.publishedAt)).limit(1).get();
+  const read = (id: string | null) => (id ? selectPosts().where(and(eq(posts.id, id), isPublic)).get() : undefined);
+  let row = read(remember(FEATURED_ESSAY, featuredEssayId));
+  if (!row) {
+    // Der gemerkte Essay ist nicht mehr öffentlich (oder es war keiner gemerkt): neu bestimmen.
+    forgetShared(FEATURED_ESSAY);
+    row = read(remember(FEATURED_ESSAY, featuredEssayId));
+  }
   return row ? (hydratePosts([row], viewer)[0] ?? null) : null;
 }
 

@@ -1,7 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { describe, expect, it, vi } from "vitest";
 
+import { updateProfileAction } from "@/app/_actions/settings";
 import { limits } from "@/config/site";
+import { db, schema } from "@/db";
 import { normalizeWebsite, profileSchema } from "@/lib/validation/profile";
+import { RATE } from "@/server/rate-limit";
+
+import { makeUser } from "../helpers/factories";
+
+// Die Action fragt, wer angemeldet ist, und lässt Next.js die Seiten neu zeichnen: beides gibt es im Test nicht.
+const session = vi.hoisted(() => ({ viewer: null as { id: string; isAdmin: boolean } | null }));
+vi.mock("@/server/auth/viewer", () => ({ getViewer: async () => session.viewer }));
+vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 
 describe("Profil: Eingaben", () => {
   it("ergänzt bei der Webadresse das Protokoll und lässt nur http und https zu", () => {
@@ -72,3 +83,43 @@ describe("Profil: Eingaben", () => {
     expect(padded.success && padded.data).toMatchObject({ displayName: "Helene Brandt", tagline: "Philosophin", bio: "Erste Zeile.\n\nZweite." });
   });
 });
+
+describe("Profil speichern: Grenze", () => {
+  const form = (displayName: string, bio: string) => {
+    const data = new FormData();
+    data.set("displayName", displayName);
+    data.set("tagline", "");
+    data.set("bio", bio);
+    data.set("website", "");
+    return data;
+  };
+  const bioOf = (id: string) => db.select({ bio: schema.users.bio }).from(schema.users).where(eq(schema.users.id, id)).get()!.bio;
+
+  it("nimmt zwanzig Änderungen in zehn Minuten an, die nächste nicht – und sagt, wann es weitergeht", async () => {
+    // Ein neuer Anzeigename trägt jeden Beitrag neu in den Suchindex ein: beliebig oft darf das niemand auslösen.
+    const vera = makeUser("vielaendern", { displayName: "Vera Viel" });
+    const otto = makeUser("selten", { displayName: "Otto Selten" });
+    expect(RATE.profilePerUser.limit).toBe(20);
+
+    session.viewer = { id: vera.id, isAdmin: false };
+    // Eine Eingabe, die gar nicht gespeichert wird, zählt nicht mit.
+    expect((await updateProfileAction({ ok: false }, form("", "ohne Namen"))).errors?.displayName).toBeTruthy();
+    for (let index = 0; index < RATE.profilePerUser.limit; index += 1) {
+      expect(await updateProfileAction({ ok: false }, form("Vera Viel", `Fassung ${index}`))).toMatchObject({ ok: true, message: "Dein Profil ist gespeichert." });
+    }
+    expect(bioOf(vera.id)).toBe("Fassung 19");
+
+    const blocked = await updateProfileAction({ ok: false }, form("Vera Viel", "Eine Fassung zu viel"));
+    expect(blocked.ok).toBe(false);
+    expect(blocked.message).toMatch(/^Das waren viele Änderungen in kurzer Zeit\. Versuch es in \d+ (Sekunden|Minuten) noch einmal\.$/);
+    // Nichts gespeichert – und die Eingabe steht weiter im Formular.
+    expect(bioOf(vera.id)).toBe("Fassung 19");
+    expect(blocked.values?.bio).toBe("Eine Fassung zu viel");
+
+    // Die Grenze gilt je Mitglied.
+    session.viewer = { id: otto.id, isAdmin: false };
+    expect((await updateProfileAction({ ok: false }, form("Otto Selten", "Zum ersten Mal"))).ok).toBe(true);
+    expect(bioOf(otto.id)).toBe("Zum ersten Mal");
+  });
+});
+

@@ -11,15 +11,24 @@ import { LoginPrompt } from "@/components/ui/login-prompt";
 import { Tabs } from "@/components/ui/tabs";
 import { site } from "@/config/site";
 import { getViewer } from "@/server/auth/viewer";
-import { type PersonView, listPeople, suggestPeople } from "@/server/people";
-
-export const metadata: Metadata = {
-  title: "Köpfe",
-  description: `Die Köpfe auf ${site.name}: Menschen, die originelle Gedanken teilen. Entdecke, wer gerade schreibt, und folge denen, deren Denken dich weiterbringt.`,
-  alternates: { canonical: "/koepfe" },
-};
+import { listPeople, suggestPeople } from "@/server/people";
 
 type PeoplePageProps = { searchParams: Promise<Query> };
+
+/**
+ * Ab der zweiten Seite steht „noindex, follow“ dabei: Suchmaschinen folgen den Links zu den
+ * Profilen, nehmen die immer längeren Fassungen derselben Liste aber nicht auf (und laufen die
+ * Kette „Mehr laden“ nicht Seite für Seite ab).
+ */
+export async function generateMetadata({ searchParams }: PeoplePageProps): Promise<Metadata> {
+  const page = parsePeoplePage(first((await searchParams).seite));
+  return {
+    title: "Köpfe",
+    description: `Die Köpfe auf ${site.name}: Menschen, die originelle Gedanken teilen. Entdecke, wer gerade schreibt, und folge denen, deren Denken dich weiterbringt.`,
+    alternates: { canonical: "/koepfe" },
+    ...(page > 1 ? { robots: { index: false, follow: true } } : {}),
+  };
+}
 
 const SORT_HINTS: Record<PeopleSort, string> = {
   aktiv: "Wer zuletzt etwas geteilt hat, steht oben.",
@@ -27,20 +36,10 @@ const SORT_HINTS: Record<PeopleSort, string> = {
   neu: "Wer zuletzt dazugekommen ist, steht oben.",
 };
 
-/** Liest die ersten `count` Köpfe in Blöcken (die Abfrage liefert höchstens 60 je Zugriff). */
-function readPeople(viewerId: string | null, sort: PeopleSort, count: number): PersonView[] {
-  const people: PersonView[] = [];
-  while (people.length < count) {
-    const chunk = listPeople({ viewerId, sort, limit: Math.min(60, count - people.length), offset: people.length });
-    people.push(...chunk);
-    if (chunk.length === 0) break;
-  }
-  return people;
-}
-
 /**
  * Die Köpfe: Reiter „Aktiv“, „Folgende“, „Neu“; „Mehr laden“ ist ein Link (?seite=) und zeigt
- * alle Seiten bis dorthin, damit nichts springt. Mitglieder sehen zuerst „Köpfe mit ähnlichen Themen“.
+ * alle Seiten bis dorthin, damit nichts springt – gelesen in einem Zugriff, höchstens
+ * `PEOPLE_MAX_PAGE` Seiten. Mitglieder sehen zuerst „Köpfe mit ähnlichen Themen“.
  */
 export default async function PeoplePage({ searchParams }: PeoplePageProps) {
   const [query, viewer] = await Promise.all([searchParams, getViewer()]);
@@ -49,7 +48,8 @@ export default async function PeoplePage({ searchParams }: PeoplePageProps) {
   const page = parsePeoplePage(first(query.seite));
 
   const wanted = page * PEOPLE_PAGE_SIZE;
-  const rows = readPeople(viewer?.id ?? null, sort, wanted + 1);
+  // Einer mehr als gezeigt wird: Gibt es ihn, gibt es auch „Mehr laden“.
+  const rows = listPeople({ viewerId: viewer?.id ?? null, sort, limit: wanted + 1 });
   const people = rows.slice(0, wanted);
   const hasMore = rows.length > wanted && page < PEOPLE_MAX_PAGE;
   const suggestions = viewer && page === 1 ? suggestPeople(viewer.id, 3) : [];

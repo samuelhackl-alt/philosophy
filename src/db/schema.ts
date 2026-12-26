@@ -5,6 +5,8 @@
  * - Kennungen sind zufällige Texte (src/lib/ids.ts).
  * - Zeitpunkte sind ganze Zahlen: Millisekunden seit 1970 (Date.now()).
  * - Es gibt keine mitgeführten Zähler; Zahlen (Resonanz, Antworten, Folgende) werden gezählt.
+ * - Jede Spalte mit `references(…)` steht vorn in einem Index: sonst durchsucht SQLite beim Löschen
+ *   des Ziels die ganze Tabelle (tests/unit/plaene.test.ts prüft das).
  * - Nach einer Änderung hier: `npm run db:generate` erzeugt die Migration in /drizzle.
  * - Die Volltextsuche (posts_fts) ist eine virtuelle Tabelle und wird in src/db/client.ts angelegt.
  */
@@ -168,9 +170,17 @@ export const posts = sqliteTable(
   (table) => [
     index("posts_stream_idx").on(table.status, table.isReply, table.publishedAt),
     index("posts_author_idx").on(table.authorId, table.status, table.publishedAt),
+    // „Beiträge eines Kopfes, die ein Gespräch eröffnen“ steht in jeder Zeile einer Personenliste:
+    // mit `isReply` im Index zählt SQLite das, ohne die Beiträge selbst zu lesen.
+    index("posts_author_top_idx").on(table.authorId, table.status, table.isReply, table.publishedAt),
     index("posts_reply_to_idx").on(table.replyToId),
+    // Antworten zählen und lesen: mit `status`, damit die Abfrage bei den Antworten bleibt und nie
+    // über alle veröffentlichten Beiträge geht (ohne Statistik wählte SQLite sonst `posts_stream_idx`).
+    index("posts_reply_status_idx").on(table.replyToId, table.status),
     index("posts_root_idx").on(table.rootId),
     index("posts_origin_idx").on(table.originId),
+    // Jede Anfrage nach einer Aufnahme fragt, zu welchem Beitrag sie gehört.
+    index("posts_media_idx").on(table.mediaId),
   ],
 );
 
@@ -179,31 +189,36 @@ export const posts = sqliteTable(
  * `draft*`-Spalten sind die Arbeitsfassung. Bearbeiten ändert den öffentlichen Text erst mit
  * „Änderungen veröffentlichen“.
  */
-export const essays = sqliteTable("essays", {
-  postId: text("post_id")
-    .primaryKey()
-    .references(() => posts.id, { onDelete: "cascade" }),
-  /** entsteht bei der ersten Veröffentlichung aus dem Titel und bleibt dann stabil */
-  slug: text("slug").unique(),
-  title: text("title").notNull().default(""),
-  subtitle: text("subtitle").notNull().default(""),
-  contentJson: text("content_json").notNull().default(""),
-  contentHtml: text("content_html").notNull().default(""),
-  contentText: text("content_text").notNull().default(""),
-  wordCount: integer("word_count").notNull().default(0),
-  readingMinutes: integer("reading_minutes").notNull().default(1),
-  draftTitle: text("draft_title").notNull().default(""),
-  draftSubtitle: text("draft_subtitle").notNull().default(""),
-  draftJson: text("draft_json").notNull().default(""),
-  draftTopicIds: text("draft_topic_ids", { mode: "json" }).$type<string[]>().notNull().default([]),
-  draftUpdatedAt: integer("draft_updated_at").notNull(),
-  /** zählt bei jedem Speichern hoch; schützt vor dem Überschreiben aus einem zweiten Fenster */
-  revision: integer("revision").notNull().default(0),
-  hasUnpublishedChanges: integer("has_unpublished_changes", { mode: "boolean" }).notNull().default(true),
-  updatedAt: integer("updated_at").notNull(),
-  /** „Essay der Woche“, von der Moderation gesetzt */
-  featuredAt: integer("featured_at"),
-});
+export const essays = sqliteTable(
+  "essays",
+  {
+    postId: text("post_id")
+      .primaryKey()
+      .references(() => posts.id, { onDelete: "cascade" }),
+    /** entsteht bei der ersten Veröffentlichung aus dem Titel und bleibt dann stabil */
+    slug: text("slug").unique(),
+    title: text("title").notNull().default(""),
+    subtitle: text("subtitle").notNull().default(""),
+    contentJson: text("content_json").notNull().default(""),
+    contentHtml: text("content_html").notNull().default(""),
+    contentText: text("content_text").notNull().default(""),
+    wordCount: integer("word_count").notNull().default(0),
+    readingMinutes: integer("reading_minutes").notNull().default(1),
+    draftTitle: text("draft_title").notNull().default(""),
+    draftSubtitle: text("draft_subtitle").notNull().default(""),
+    draftJson: text("draft_json").notNull().default(""),
+    draftTopicIds: text("draft_topic_ids", { mode: "json" }).$type<string[]>().notNull().default([]),
+    draftUpdatedAt: integer("draft_updated_at").notNull(),
+    /** zählt bei jedem Speichern hoch; schützt vor dem Überschreiben aus einem zweiten Fenster */
+    revision: integer("revision").notNull().default(0),
+    hasUnpublishedChanges: integer("has_unpublished_changes", { mode: "boolean" }).notNull().default(true),
+    updatedAt: integer("updated_at").notNull(),
+    /** „Essay der Woche“, von der Moderation gesetzt */
+    featuredAt: integer("featured_at"),
+  },
+  // „Essay der Woche“: der zuletzt ausgewählte steht am Ende dieses Index.
+  (table) => [index("essays_featured_idx").on(table.featuredAt)],
+);
 
 export const postTopics = sqliteTable(
   "post_topics",
@@ -317,6 +332,7 @@ export const agentDrafts = sqliteTable(
     index("agent_drafts_requester_idx").on(table.requestedBy, table.status),
     index("agent_drafts_post_idx").on(table.postId),
     index("agent_drafts_created_idx").on(table.createdAt),
+    index("agent_drafts_published_post_idx").on(table.publishedPostId),
   ],
 );
 
@@ -358,7 +374,12 @@ export const reports = sqliteTable(
     resolvedAt: integer("resolved_at"),
     resolvedBy: text("resolved_by").references(() => users.id, { onDelete: "set null" }),
   },
-  (table) => [index("reports_status_idx").on(table.status, table.createdAt), index("reports_target_idx").on(table.targetType, table.targetId)],
+  (table) => [
+    index("reports_status_idx").on(table.status, table.createdAt),
+    index("reports_target_idx").on(table.targetType, table.targetId),
+    index("reports_reporter_idx").on(table.reporterId),
+    index("reports_resolved_by_idx").on(table.resolvedBy),
+  ],
 );
 
 /**
@@ -388,7 +409,12 @@ export const moderationReviews = sqliteTable(
     decidedAt: integer("decided_at"),
     createdAt: integer("created_at").notNull(),
   },
-  (table) => [index("moderation_reviews_post_idx").on(table.postId), index("moderation_reviews_status_idx").on(table.status)],
+  (table) => [
+    index("moderation_reviews_post_idx").on(table.postId),
+    index("moderation_reviews_status_idx").on(table.status),
+    index("moderation_reviews_report_idx").on(table.reportId),
+    index("moderation_reviews_decided_by_idx").on(table.decidedBy),
+  ],
 );
 
 /* ─────────────────────────────── Mitteilungen und Anwesenheit ─────────────────────────────── */
@@ -409,7 +435,12 @@ export const notifications = sqliteTable(
     createdAt: integer("created_at").notNull(),
     readAt: integer("read_at"),
   },
-  (table) => [index("notifications_user_idx").on(table.userId, table.readAt, table.createdAt)],
+  (table) => [
+    index("notifications_user_idx").on(table.userId, table.readAt, table.createdAt),
+    // Wird ein Beitrag oder ein Konto gelöscht, gehen die Mitteilungen dazu mit – über diese beiden.
+    index("notifications_post_idx").on(table.postId),
+    index("notifications_actor_idx").on(table.actorId),
+  ],
 );
 
 /**
@@ -424,7 +455,7 @@ export const presence = sqliteTable(
     postId: text("post_id"),
     lastSeen: integer("last_seen").notNull(),
   },
-  (table) => [index("presence_last_seen_idx").on(table.lastSeen)],
+  (table) => [index("presence_last_seen_idx").on(table.lastSeen), index("presence_user_idx").on(table.userId)],
 );
 
 /* ─────────────────────────────── Typen ─────────────────────────────── */

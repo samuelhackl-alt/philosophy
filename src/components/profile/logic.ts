@@ -15,8 +15,12 @@ export function parsePeopleSort(value: string | undefined): PeopleSort {
 
 /** So viele Köpfe kommen mit jedem „Mehr laden“ dazu. */
 export const PEOPLE_PAGE_SIZE = 20;
-/** Weiter als bis hier blättert die Übersicht nicht (die Abfrage liefert höchstens 60 je Zugriff). */
-export const PEOPLE_MAX_PAGE = 50;
+/**
+ * Weiter als bis hier blättert die Übersicht nicht: zehn Seiten sind 200 Köpfe. Jede Seite zeigt
+ * alle davor mit – eine höhere Grenze ließe eine einzelne Anfrage (auch die eines Suchroboters)
+ * den Server sekundenlang beschäftigen. Wer jemanden Bestimmtes sucht, nimmt die Suche.
+ */
+export const PEOPLE_MAX_PAGE = 10;
 
 /** `?seite=` der Köpfe: eine ganze Zahl ab 1, begrenzt. */
 export function parsePeoplePage(value: string | undefined): number {

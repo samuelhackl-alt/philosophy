@@ -23,6 +23,9 @@ Freigabe. Was der Auftraggeber will, steht in `README.md` (von ihm geschrieben).
   `params` und `searchParams` sind Promises (`await`). Middleware heißt `src/proxy.ts`.
 - **SQLite** über `better-sqlite3` + **Drizzle**. Abfragen sind **synchron** (`.get()`, `.all()`, `.run()`);
   in `db.transaction((tx) => …)` kein `await` und immer `tx` benutzen.
+  Die Datenbank bekommt nie Statistiken (kein ANALYZE): Pläne stehen über Indexe fest. Jede Spalte mit
+  `references(…)` steht vorn in einem Index; eine neue Abfrage auf einer Seite, die oft geladen wird, bekommt
+  einen Fall in `tests/unit/plaene.test.ts` (verboten: ganze `posts` lesen, `posts_stream_idx` nur mit `status`).
 - **zod 4** für jede Eingabe. **Eigenes CSS** mit Design-Tokens (kein Tailwind, keine UI-Bibliothek).
 - Tests: **vitest** (`tests/unit`, eigene leere Datenbank je Datei), **Playwright** (`tests/e2e`).
 
@@ -78,7 +81,9 @@ Leerzeichen ( – ), geschütztes Leerzeichen in „9 Min.“; Zahlen und Daten 
 - Was öffentlich ist, sagt allein `isPublic` aus `@/server/posts/queries` (veröffentlicht **und** Verfasser
   nicht gesperrt): Jede Liste und jede Zahl über Beiträge geht darüber. Mitteilungen liest man nur über
   `listNotifications()` / `unreadNotificationCount()` – sie lassen weg, was nicht mehr sichtbar ist.
-- Nach Veröffentlichen, Ändern, Ausblenden, Löschen: `indexPost(id)` (Suchindex).
+- Nach Veröffentlichen, Ändern, Ausblenden, Löschen: `indexPost(id)` (Suchindex; leert auch das kurze
+  Gedächtnis, siehe `shared-memory`). `posts_fts` nur über `@/server/search/indexer` ändern – nie über
+  `post_id` (das liest den ganzen Index); welche Zeile zu welchem Beitrag gehört, steht in `posts_fts_rows`.
 - Keine mitgeführten Zähler in der Datenbank; Zeitpunkte sind Millisekunden (`Date.now()`).
 - Server Actions liegen in `actions.ts` neben der Seite oder in `src/app/_actions/`; sie prüfen selbst
   die Sitzung. Schreibende Route Handler prüfen zusätzlich `verifyOrigin(request)`.
@@ -200,6 +205,9 @@ setBookmark, deletePost), `social` (setFollow, setTopicFollow), `settings`, `not
 erzeugen, verwerfen), `compose` (Themenvorschläge, Antwortziel), `stream` (Mehr laden), `theme`.
 
 **Server (`src/server/*`).** `posts/queries` und `posts/mutations`, `essays`, `topics`, `people`,
+`shared-memory` (`remember(key, compute)`: hält für 45 s, was für alle gleich ist und über den ganzen Bestand
+rechnet – Zahlen der Themen, Rangfolgen der Köpfe, Essay der Woche; nur Kennungen und Zahlen, nie etwas, das von
+der schauenden Person abhängt; `forgetShared()` nach allem, was Sichtbares ändert; unter vitest aus),
 `notifications`, `search/query`, `presence` (`recordPulse()`; `leavePresence()` streicht den Eintrag eines Gastes,
 dessen Seite geht; je Anschluss zählen höchstens fünf neue Gastwerte pro Minute mit), `moderation`, `ai` (`aiEnabled()`; ohne Schlüssel
 blendet die Oberfläche alles zu KI aus; jeder Modellaufruf wird in der Transaktion, die ihn anlegt, mit

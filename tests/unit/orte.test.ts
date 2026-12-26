@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   PEOPLE_MAX_PAGE,
+  PEOPLE_PAGE_SIZE,
   parsePeoplePage,
   parsePeopleSort,
   parseProfileTab,
@@ -72,6 +73,9 @@ describe("Köpfe: Adressen", () => {
     expect(parsePeoplePage("2.5")).toBe(1);
     expect(parsePeoplePage("9999")).toBe(PEOPLE_MAX_PAGE);
     expect(parsePeoplePage(undefined)).toBe(1);
+    // Jede Seite zeigt alle davor mit: mehr als 200 Köpfe liest keine einzelne Anfrage.
+    expect(parsePeoplePage("50")).toBe(10);
+    expect(PEOPLE_MAX_PAGE * PEOPLE_PAGE_SIZE).toBeLessThanOrEqual(200);
   });
 
   it("baut Adressen ohne Standardwerte", () => {

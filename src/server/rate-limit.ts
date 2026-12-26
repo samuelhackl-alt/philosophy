@@ -77,6 +77,8 @@ export const RATE = {
   uploadPerUser: { limit: 20, windowMs: 10 * MINUTE },
   reportPerUser: { limit: 10, windowMs: HOUR },
   followPerUser: { limit: 120, windowMs: 10 * MINUTE },
+  /** Profil speichern: Ein neuer Anzeigename trägt jeden Beitrag des Mitglieds neu in den Suchindex ein. */
+  profilePerUser: { limit: 20, windowMs: 10 * MINUTE },
   reactionPerUser: { limit: 240, windowMs: 10 * MINUTE },
   searchPerClient: { limit: 120, windowMs: MINUTE },
   usernameCheckPerClient: { limit: 60, windowMs: MINUTE },

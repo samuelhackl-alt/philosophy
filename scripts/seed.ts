@@ -18,7 +18,7 @@ import path from "node:path";
 import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 
 import type { AgentRole } from "@/config/site";
-import { db, getSqlite, schema } from "@/db";
+import { db, schema } from "@/db";
 import { htmlFragmentToDoc } from "@/lib/essay";
 import { plural } from "@/lib/format";
 import { newId } from "@/lib/ids";
@@ -27,6 +27,8 @@ import { createEssayDraft, getEssayForEdit, publishEssay, saveEssayDraft, setEss
 import { removeMediaFiles } from "@/server/media/files";
 import { isFollowing, setFollow } from "@/server/people";
 import { createThinkle, setBookmark, setResonance } from "@/server/posts/mutations";
+import { unindexPost } from "@/server/search/indexer";
+import { forgetShared } from "@/server/shared-memory";
 import { followedTopicIds, listTopicRefs, setTopicFollow } from "@/server/topics";
 
 import {
@@ -533,6 +535,8 @@ export function seedDemoContent(options: { now?: number } = {}): SeedSummary {
   /* ── 7. Aufräumen ── */
   // Beim Anlegen entstehen Mitteilungen an die Beispielprofile. Niemand kann sie je lesen.
   if (demoUserIds.length > 0) db.delete(notifications).where(inArray(notifications.userId, demoUserIds)).run();
+  // Zeitpunkte, Resonanz und Folgen kamen nach dem Anlegen dazu: Was sich der Server gemerkt hat, gilt nicht mehr.
+  forgetShared();
 
   return summary;
 }
@@ -582,10 +586,9 @@ export async function removeDemoContent(): Promise<RemoveSummary> {
     }
   }
 
-  const sqlite = getSqlite();
-  const unindex = sqlite.prepare("DELETE FROM posts_fts WHERE post_id = ?");
   db.transaction((tx) => {
-    for (const id of postIds) unindex.run(id);
+    // Zuerst aus dem Suchindex – über die Zuordnung Beitrag → Zeile, nie über eine Suche im ganzen Index.
+    for (const id of postIds) unindexPost(id);
     // Meldungen über Entferntes haben kein Ziel mehr.
     for (const part of chunks(postIds)) tx.delete(reports).where(and(eq(reports.targetType, "post"), inArray(reports.targetId, part))).run();
     for (const part of chunks(demoUserIds)) tx.delete(reports).where(and(eq(reports.targetType, "user"), inArray(reports.targetId, part))).run();

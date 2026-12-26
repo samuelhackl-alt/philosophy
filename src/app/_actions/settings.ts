@@ -12,7 +12,7 @@ import { changePassword, deleteAccount, passwordMatches } from "@/server/auth/ac
 import { endSession, revokeAllSessions, revokeSession } from "@/server/auth/session";
 import { getViewer } from "@/server/auth/viewer";
 import { removeAvatar, setAvatar, sniffAvatarType, updateProfile } from "@/server/people";
-import { rateLimit, retryText } from "@/server/rate-limit";
+import { RATE, rateLimit, retryText } from "@/server/rate-limit";
 import { safeNextPath } from "@/server/request";
 import { replaceTopicFollows } from "@/server/topics";
 
@@ -33,6 +33,8 @@ export async function updateProfileAction(_previous: FormState<ProfileField>, fo
   };
   const parsed = profileSchema.safeParse(values);
   if (!parsed.success) return { ok: false, errors: fieldErrors(parsed.error), values };
+  const limit = rateLimit(`profil:${viewer.id}`, RATE.profilePerUser.limit, RATE.profilePerUser.windowMs);
+  if (!limit.ok) return { ok: false, message: `Das waren viele Änderungen in kurzer Zeit. Versuch es ${retryText(limit.retryAfterSeconds)} noch einmal.`, values };
   updateProfile(viewer.id, parsed.data);
   revalidatePath("/", "layout");
   return { ok: true, message: "Dein Profil ist gespeichert.", values: parsed.data };

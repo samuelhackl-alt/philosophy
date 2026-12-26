@@ -1,10 +1,11 @@
 import "server-only";
 
-import { and, asc, count, countDistinct, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
 
 import { topicSeeds } from "@/config/topics";
 import { db, schema } from "@/db";
 import { newId } from "@/lib/ids";
+import { forgetShared, remember } from "@/server/shared-memory";
 
 import { isPublic } from "./posts/queries";
 import type { Result } from "./posts/mutations";
@@ -64,42 +65,55 @@ export function listTopicRefs(): TopicRef[] {
     .all();
 }
 
+const TOPIC_POST_COUNTS = "topics:posts";
+const TOPIC_FOLLOWER_COUNTS = "topics:followers";
+
+/**
+ * Wie viele Beiträge jedes Thema hat (insgesamt und in den letzten 14 Tagen). Für alle gleich und
+ * über den ganzen Bestand gezählt – deshalb kurz gemerkt (`remember`), statt bei jeder Seite neu.
+ */
+function topicPostCounts(): { total: Map<string, number>; recent: Map<string, number> } {
+  return remember(TOPIC_POST_COUNTS, () => {
+    const counted = (recentOnly: boolean) =>
+      new Map(
+        db
+          .select({ topicId: postTopics.topicId, total: count() })
+          .from(postTopics)
+          .innerJoin(posts, eq(posts.id, postTopics.postId))
+          .innerJoin(users, eq(users.id, posts.authorId))
+          .where(recentOnly ? and(publishedTopLevel(), gt(posts.publishedAt, Date.now() - 14 * DAY)) : publishedTopLevel())
+          .groupBy(postTopics.topicId)
+          .all()
+          .map((row) => [row.topicId, row.total]),
+      );
+    return { total: counted(false), recent: counted(true) };
+  });
+}
+
+/** Wie viele Mitglieder jedem Thema folgen – ebenfalls für alle gleich; `setTopicFollow` leert genau das. */
+function topicFollowerCounts(): Map<string, number> {
+  return remember(
+    TOPIC_FOLLOWER_COUNTS,
+    () =>
+      new Map(
+        db
+          .select({ topicId: topicFollows.topicId, total: count() })
+          .from(topicFollows)
+          .innerJoin(users, eq(users.id, topicFollows.userId))
+          .where(eq(users.status, "active"))
+          .groupBy(topicFollows.topicId)
+          .all()
+          .map((row) => [row.topicId, row.total]),
+      ),
+  );
+}
+
 export function listTopics(viewerId: string | null): TopicView[] {
   ensureTopics();
   const rows = db.select().from(topics).orderBy(asc(topics.position), asc(topics.name)).all();
-
-  const postCounts = new Map(
-    db
-      .select({ topicId: postTopics.topicId, total: count() })
-      .from(postTopics)
-      .innerJoin(posts, eq(posts.id, postTopics.postId))
-      .innerJoin(users, eq(users.id, posts.authorId))
-      .where(publishedTopLevel())
-      .groupBy(postTopics.topicId)
-      .all()
-      .map((row) => [row.topicId, row.total]),
-  );
-  const recentCounts = new Map(
-    db
-      .select({ topicId: postTopics.topicId, total: count() })
-      .from(postTopics)
-      .innerJoin(posts, eq(posts.id, postTopics.postId))
-      .innerJoin(users, eq(users.id, posts.authorId))
-      .where(and(publishedTopLevel(), gt(posts.publishedAt, Date.now() - 14 * DAY)))
-      .groupBy(postTopics.topicId)
-      .all()
-      .map((row) => [row.topicId, row.total]),
-  );
-  const followerCounts = new Map(
-    db
-      .select({ topicId: topicFollows.topicId, total: count() })
-      .from(topicFollows)
-      .innerJoin(users, eq(users.id, topicFollows.userId))
-      .where(eq(users.status, "active"))
-      .groupBy(topicFollows.topicId)
-      .all()
-      .map((row) => [row.topicId, row.total]),
-  );
+  const postCounts = topicPostCounts();
+  const followerCounts = topicFollowerCounts();
+  // Wem die schauende Person folgt, liest jede Anfrage selbst.
   const followed = new Set(viewerId ? followedTopicIds(viewerId) : []);
 
   return rows.map((row) => ({
@@ -108,8 +122,8 @@ export function listTopics(viewerId: string | null): TopicView[] {
     name: row.name,
     hue: row.hue,
     description: row.description,
-    postCount: postCounts.get(row.id) ?? 0,
-    recentCount: recentCounts.get(row.id) ?? 0,
+    postCount: postCounts.total.get(row.id) ?? 0,
+    recentCount: postCounts.recent.get(row.id) ?? 0,
     followerCount: followerCounts.get(row.id) ?? 0,
     viewerFollows: followed.has(row.id),
   }));
@@ -150,28 +164,40 @@ export function relatedTopics(topicId: string, limit = 6): TopicRef[] {
 
 export type ActivePerson = { id: string; username: string; displayName: string; tagline: string; avatarVersion: number | null; isDemo: boolean; postCount: number };
 
-/** Wer zu einem Thema am meisten beiträgt. */
+/**
+ * Wer zu einem Thema am meisten beiträgt. Die Rangfolge (Kennungen und Zahlen) gilt für alle und
+ * wird kurz gemerkt; Name, Bild und ob das Konto noch aktiv ist, liest jede Anfrage frisch.
+ *
+ * Die Abfrage beginnt bei den Zeilen des Themas (`CROSS JOIN` hält die Reihenfolge fest): Sie
+ * kostet, was das Thema groß ist. Ohne das ging SQLite über alle veröffentlichten Beiträge.
+ */
 export function mostActiveInTopic(topicId: string, limit = 5): ActivePerson[] {
-  return db
-    .select({
-      id: users.id,
-      username: users.username,
-      displayName: users.displayName,
-      tagline: users.tagline,
-      avatarVersion: userAvatars.updatedAt,
-      isDemo: users.isDemo,
-      postCount: countDistinct(posts.id),
-    })
-    .from(postTopics)
-    .innerJoin(posts, eq(posts.id, postTopics.postId))
-    .innerJoin(users, eq(users.id, posts.authorId))
-    .leftJoin(userAvatars, eq(userAvatars.userId, users.id))
-    .where(and(eq(postTopics.topicId, topicId), eq(posts.status, "published"), eq(users.status, "active")))
-    .groupBy(users.id)
-    .orderBy(desc(countDistinct(posts.id)), asc(users.displayName))
-    .limit(limit)
-    .all()
-    .map((row) => ({ ...row, avatarVersion: row.avatarVersion ?? null }));
+  const ranking = remember(`topics:active:${topicId}:${limit}`, () =>
+    db.all<{ id: string; postCount: number }>(sql`
+      SELECT ${posts.authorId} AS id, count(*) AS postCount
+        FROM ${postTopics}
+        CROSS JOIN ${posts} ON ${posts.id} = ${postTopics.postId}
+        CROSS JOIN ${users} ON ${users.id} = ${posts.authorId}
+       WHERE ${and(eq(postTopics.topicId, topicId), eq(posts.status, "published"), eq(users.status, "active"))}
+       GROUP BY ${posts.authorId}
+       ORDER BY postCount DESC, ${users.displayName} ASC
+       LIMIT ${limit}
+    `),
+  );
+  if (ranking.length === 0) return [];
+  const people = new Map(
+    db
+      .select({ id: users.id, username: users.username, displayName: users.displayName, tagline: users.tagline, avatarVersion: userAvatars.updatedAt, isDemo: users.isDemo })
+      .from(users)
+      .leftJoin(userAvatars, eq(userAvatars.userId, users.id))
+      .where(and(inArray(users.id, ranking.map((entry) => entry.id)), eq(users.status, "active")))
+      .all()
+      .map((row) => [row.id, row]),
+  );
+  return ranking.flatMap((entry) => {
+    const person = people.get(entry.id);
+    return person ? [{ ...person, avatarVersion: person.avatarVersion ?? null, postCount: entry.postCount }] : [];
+  });
 }
 
 /* ─────────────────────────────── Vorschläge beim Erstellen ─────────────────────────────── */
@@ -251,6 +277,7 @@ export function setTopicFollow(userId: string, topicId: string, on?: boolean): R
   const target = on ?? !exists;
   if (target && !exists) db.insert(topicFollows).values({ userId, topicId, createdAt: Date.now() }).onConflictDoNothing().run();
   else if (!target && exists) db.delete(topicFollows).where(key).run();
+  forgetShared(TOPIC_FOLLOWER_COUNTS);
   return { ok: true, following: target };
 }
 
@@ -265,4 +292,5 @@ export function replaceTopicFollows(userId: string, topicIds: string[]): void {
       tx.insert(topicFollows).values({ userId, topicId, createdAt: now + index }).run();
     });
   });
+  forgetShared(TOPIC_FOLLOWER_COUNTS);
 }

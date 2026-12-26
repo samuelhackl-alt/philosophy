@@ -1,3 +1,4 @@
+import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -5,11 +6,14 @@ import { GET as avatarRoute } from "@/app/api/avatar/[userId]/route";
 
 import { forgetAllPosts, recallPosts, rememberPosts } from "@/components/post/post-list-memory";
 import { db, getSqlite, schema } from "@/db";
+import { setEssayFeatured } from "@/server/essays/mutations";
+import { reinstateAccount, suspendAccount } from "@/server/moderation";
 import { listNotifications, unreadNotificationCount } from "@/server/notifications";
 import { getProfile, listFollowers, listPeople, setAvatar, setFollow, suggestPeople } from "@/server/people";
 import { createThinkle, deletePost, hidePost, setBookmark, setResonance, unhidePost } from "@/server/posts/mutations";
-import { getPost, getThread, listBookmarks, listByAuthor, listByTopic, listOwnRecent, listStream, withOwnFirst } from "@/server/posts/queries";
+import { getFeaturedEssay, getPost, getThread, listBookmarks, listByAuthor, listByTopic, listOwnRecent, listStream, withOwnFirst } from "@/server/posts/queries";
 import { searchPeople } from "@/server/search/query";
+import { SHARED_TTL_MS, forgetShared, remember, setSharedMemory } from "@/server/shared-memory";
 import { getTopicBySlug, listTopicRefs, listTopics, mostActiveInTopic, relatedTopics, replaceTopicFollows, setTopicFollow, suggestTopicIds } from "@/server/topics";
 
 import { makeMedia, makeUser } from "../helpers/factories";
@@ -612,5 +616,255 @@ describe("Gedächtnis der Listen: Mehr laden, Beitrag öffnen, zurück", () => {
     rememberPosts(KEY, [...first.posts, ...second.posts], second.nextCursor);
     inBrowser();
     expect(recallPosts(KEY, first)).toBeNull();
+  });
+});
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+describe("Reihenfolge nach Resonanz: Zeitfenster", () => {
+  it("zeigt, was im letzten Monat geschrieben wurde – Älteres erst, wenn der Monat keine Seite füllt", () => {
+    const writer = makeUser("fenster");
+    const fans = Array.from({ length: 5 }, (_, index) => makeUser(`hoerer${index}`));
+    const topic = topicId("sprache");
+    const now = Date.now();
+    const post = (body: string, daysAgo: number, resonance: number) => {
+      const id = must(createThinkle({ authorId: writer.id, kind: "text", body, topicIds: [topic], publishedAt: now - daysAgo * DAY_MS })).id;
+      fans.slice(0, resonance).forEach((fan) => must(setResonance(fan.id, id, true)));
+      return id;
+    };
+    // Zwei alte Beiträge mit viel Resonanz, drei neue mit wenig.
+    const ancient = post("Vor über einem Jahr gesagt.", 400, 4);
+    const old = post("Vor zwei Monaten gesagt.", 60, 5);
+    const one = post("Gestern gesagt.", 1, 1);
+    const two = post("Vorgestern gesagt.", 2, 2);
+    const three = post("Vor drei Tagen gesagt.", 3, 0);
+    const load = (limit: number, cursor?: string | null) => listByTopic({ topicId: topic, sort: "resonanz", viewer: null, limit, cursor });
+
+    // Der Monat füllt eine Seite von drei: Älteres kommt nicht vor – auch nicht auf einer Folgeseite.
+    const month = load(3);
+    expect(month.posts.map((entry) => entry.id)).toEqual([two, one, three]);
+    expect(month.nextCursor).toBeNull();
+    // Geblättert wird innerhalb desselben Fensters, ohne Lücke und ohne Doppeltes.
+    const firstHalf = load(2);
+    expect(firstHalf.posts.map((entry) => entry.id)).toEqual([two, one]);
+    expect(load(2, firstHalf.nextCursor).posts.map((entry) => entry.id)).toEqual([three, ...[]]);
+
+    // Für eine Seite von vier reicht der Monat nicht: das Fenster wächst auf 90 Tage.
+    expect(load(4).posts.map((entry) => entry.id)).toEqual([old, two, one, three]);
+    // Auch das Jahr füllt keine Seite von fünf: dann gilt alles.
+    expect(load(5).posts.map((entry) => entry.id)).toEqual([old, ancient, two, one, three]);
+
+    // Im Strom ist im letzten Monat genug los: die beiden alten stehen trotz ihrer Resonanz nicht vorn.
+    const stream = listStream({ tab: "resonanz", viewer: null, limit: 3 }).posts.map((entry) => entry.id);
+    expect(stream).toHaveLength(3);
+    expect(stream).not.toContain(old);
+    expect(stream).not.toContain(ancient);
+  });
+});
+
+describe("Köpfe: viele auf einmal, Vorschläge nach dem, was gerade geschrieben wird", () => {
+  it("liefert alle Seiten der Übersicht in einem Zugriff und in fester Reihenfolge", () => {
+    const before = listPeople({ viewerId: null, sort: "neu", limit: 201 }).length;
+    const base = Date.now() + 1000;
+    for (let index = 0; index < 70; index += 1) makeUser(`reihe${index}`, { createdAt: base + index });
+    const prepare = vi.spyOn(getSqlite(), "prepare");
+    const all = listPeople({ viewerId: null, sort: "neu", limit: 201 });
+    // Zwei Abfragen: die Kennungen in Reihenfolge, dann die Zeilen dazu – gleich, wie viele Köpfe es sind.
+    expect(prepare).toHaveBeenCalledTimes(2);
+    prepare.mockRestore();
+    expect(all).toHaveLength(before + 70);
+    expect(all.slice(0, 70).map((person) => person.username)).toEqual(Array.from({ length: 70 }, (_, index) => `reihe${69 - index}`));
+    // Die Zahlen jeder Zeile stimmen weiter: Folgende wie im Profil, Beiträge wie in der Datenbank.
+    const nora = all.find((person) => person.username === "nora")!;
+    const started = getSqlite().prepare("SELECT count(*) FROM posts WHERE author_id = ? AND status = 'published' AND is_reply = 0").pluck().get(nora.id);
+    expect(started).toBeGreaterThan(0);
+    expect(nora).toMatchObject({ followerCount: getProfile("nora", null)!.followerCount, postCount: started });
+    // Mehr als alle Seiten der Übersicht und einer dazu gibt es nicht auf einmal.
+    expect(listPeople({ viewerId: null, sort: "neu", limit: 5000 }).length).toBeLessThanOrEqual(201);
+    expect(listPeople({ viewerId: null, sort: "neu", limit: 3, offset: 2 }).map((person) => person.username)).toEqual(["reihe67", "reihe66", "reihe65"]);
+  });
+
+  it("schlägt vor, wer in den letzten 30 Tagen zu den eigenen Themen Gespräche eröffnet hat", () => {
+    const topic = topicId("aesthetik");
+    const now = Date.now();
+    const frueher = makeUser("frueher", { displayName: "Frieda Früher" });
+    const heute = makeUser("heute", { displayName: "Hanno Heute" });
+    const sucht = makeUser("sucht");
+    const fans = Array.from({ length: 3 }, (_, index) => makeUser(`anhang${index}`));
+    must(createThinkle({ authorId: frueher.id, kind: "text", body: "Schön war, was blieb.", topicIds: [topic], publishedAt: now - 45 * DAY_MS }));
+    must(createThinkle({ authorId: heute.id, kind: "text", body: "Schön ist, was Zeit lässt.", topicIds: [topic], publishedAt: now - DAY_MS }));
+    // Frieda hat mit Abstand die meisten Folgenden auf der Plattform.
+    for (const fan of [...fans, helene, tariq, emil]) must(setFollow(fan.id, frueher.id, true));
+    must(setTopicFollow(sucht.id, topic, true));
+
+    // Gemeinsames Thema zählt nur aus dem letzten Monat: Hanno zuerst, obwohl Frieda mehr Folgende hat.
+    expect(suggestPeople(sucht.id, 1).map((person) => person.username)).toEqual(["heute"]);
+    // Reichen die Treffer nicht, füllen die Köpfe mit den meisten Folgenden auf – für Gäste von Anfang an.
+    expect(suggestPeople(sucht.id, 2).map((person) => person.username)).toEqual(["heute", "frueher"]);
+    expect(suggestPeople(null, 1).map((person) => person.username)).toEqual(["frueher"]);
+    // Wem man schon folgt, wird nicht vorgeschlagen; sich selbst auch nicht.
+    must(setFollow(sucht.id, heute.id, true));
+    expect(suggestPeople(sucht.id, 3).map((person) => person.username)).not.toContain("heute");
+    expect(suggestPeople(heute.id, 50).map((person) => person.username)).not.toContain("heute");
+    // Die Zeile trägt die Zahlen des Profils.
+    expect(suggestPeople(null, 1)[0]).toMatchObject({ followerCount: 6, postCount: 1, viewerFollows: false });
+  });
+});
+
+/**
+ * `remember()` hält für alle gleiche Ergebnisse kurz im Arbeitsspeicher des Servers. In Tests ist
+ * es aus (sie schreiben auch direkt in die Datenbank); hier wird es eigens eingeschaltet.
+ */
+describe("Kurzes Gedächtnis des Servers", () => {
+  afterEach(() => {
+    setSharedMemory(false);
+    vi.restoreAllMocks();
+  });
+
+  /** Schreibt an allen Fachfunktionen vorbei – so wie es sonst nur ein Test oder ein Skript tut. */
+  const rawStatus = (table: "posts" | "users", id: string, status: string) => getSqlite().prepare(`UPDATE ${table} SET status = ? WHERE id = ?`).run(status, id);
+
+  it("ist in Tests aus; eingeschaltet gilt ein Wert, bis er abläuft oder vergessen wird", () => {
+    let calls = 0;
+    const compute = () => ++calls;
+    expect(remember("probe", compute)).toBe(1);
+    expect(remember("probe", compute)).toBe(2);
+
+    setSharedMemory(true);
+    expect(remember("probe", compute)).toBe(3);
+    expect(remember("probe", compute)).toBe(3);
+    expect(remember("andere", compute)).toBe(4);
+    forgetShared("andere");
+    expect(remember("probe", compute)).toBe(3);
+    expect(remember("andere", compute)).toBe(5);
+    forgetShared();
+    expect(remember("probe", compute)).toBe(6);
+
+    // Nach Ablauf der Frist wird neu gerechnet – höchstens so alt ist eine Zahl in der Seitenspalte.
+    expect(SHARED_TTL_MS).toBeGreaterThanOrEqual(30_000);
+    expect(SHARED_TTL_MS).toBeLessThanOrEqual(60_000);
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + SHARED_TTL_MS - 1000);
+    expect(remember("probe", compute)).toBe(6);
+    vi.spyOn(Date, "now").mockReturnValue(now + SHARED_TTL_MS + 1000);
+    expect(remember("probe", compute)).toBe(7);
+  });
+
+  it("rechnet neu, sobald ein anderes Programm in die Datenbank geschrieben hat (Beispielinhalte, Sicherung)", () => {
+    setSharedMemory(true);
+    let calls = 0;
+    const compute = () => ++calls;
+    expect(remember("probe", compute)).toBe(1);
+    expect(remember("probe", compute)).toBe(1);
+    const other = new Database(getSqlite().name);
+    other.prepare("UPDATE users SET updated_at = updated_at + 1 WHERE id = ?").run(helene.id);
+    other.close();
+    expect(remember("probe", compute)).toBe(2);
+    expect(remember("probe", compute)).toBe(2);
+  });
+
+  it("Zahlen der Themen und aktivste Köpfe: gemerkt – nach Veröffentlichen, Ausblenden, Löschen und Sperren sofort neu", async () => {
+    const topic = topicId("wahrheit");
+    const writer = makeUser("zaehlt", { displayName: "Zora Zählt" });
+    // „leitung“ ist weiter oben gesperrt worden: hier handelt ein eigenes Mitglied der Moderation.
+    const moderator = makeUser("aufsicht", { role: "admin" });
+    const counts = () => {
+      const entry = listTopics(null).find((candidate) => candidate.id === topic)!;
+      return [entry.postCount, entry.recentCount];
+    };
+    const active = () => mostActiveInTopic(topic).map((person) => `${person.username}:${person.postCount}`);
+    const first = must(createThinkle({ authorId: writer.id, kind: "text", body: "Wahr ist, was bleibt.", topicIds: [topic] })).id;
+
+    setSharedMemory(true);
+    expect(counts()).toEqual([1, 1]);
+    expect(active()).toEqual(["zaehlt:1"]);
+    // Am Gedächtnis vorbei geschrieben: Die Zahlen bleiben stehen – es merkt sich wirklich etwas.
+    rawStatus("posts", first, "hidden");
+    expect(counts()).toEqual([1, 1]);
+    expect(active()).toEqual(["zaehlt:1"]);
+    rawStatus("posts", first, "published");
+
+    // Jede Fachfunktion, die etwas sichtbar oder unsichtbar macht, leert es.
+    const second = must(createThinkle({ authorId: writer.id, kind: "text", body: "Wahr ist, was sich prüfen lässt.", topicIds: [topic] })).id;
+    expect(counts()).toEqual([2, 2]);
+    expect(active()).toEqual(["zaehlt:2"]);
+    must(hidePost(second, "Probe"));
+    expect(counts()).toEqual([1, 1]);
+    must(unhidePost(second));
+    expect(counts()).toEqual([2, 2]);
+    must(await deletePost(second, writer));
+    expect(counts()).toEqual([1, 1]);
+    expect(active()).toEqual(["zaehlt:1"]);
+    must(suspendAccount(writer.id, moderator.id));
+    expect(counts()).toEqual([0, 0]);
+    expect(active()).toEqual([]);
+    must(reinstateAccount(writer.id, moderator.id));
+    expect(counts()).toEqual([1, 1]);
+    expect(active()).toEqual(["zaehlt:1"]);
+
+    // Namen und Sperren liest jede Anfrage frisch: Ein gesperrtes Konto zeigt auch eine gemerkte Rangfolge nie.
+    rawStatus("users", writer.id, "suspended");
+    expect(active()).toEqual([]);
+    rawStatus("users", writer.id, "active");
+    db.update(schema.users).set({ displayName: "Zora Neu" }).where(eq(schema.users.id, writer.id)).run();
+    expect(mostActiveInTopic(topic)[0]!.displayName).toBe("Zora Neu");
+  });
+
+  it("was von der schauenden Person abhängt, liest jede Anfrage selbst", () => {
+    const topic = topicId("ideengeschichte");
+    const gast = makeUser("schaut");
+    const kopf = makeUser("kopfmitidee", { displayName: "Ada Idee" });
+    must(createThinkle({ authorId: kopf.id, kind: "text", body: "Ideen haben Eltern.", topicIds: [topic] }));
+    const entry = (viewerId: string | null) => listTopics(viewerId).find((candidate) => candidate.id === topic)!;
+
+    setSharedMemory(true);
+    expect(entry(gast.id)).toMatchObject({ viewerFollows: false, followerCount: 0, postCount: 1 });
+    must(setTopicFollow(gast.id, topic, true));
+    // „Du folgst“ und die Zahl der Folgenden stimmen sofort; für andere bleibt es bei „folgt nicht“.
+    expect(entry(gast.id)).toMatchObject({ viewerFollows: true, followerCount: 1, postCount: 1 });
+    expect(entry(null)).toMatchObject({ viewerFollows: false, followerCount: 1 });
+    replaceTopicFollows(gast.id, []);
+    expect(entry(gast.id)).toMatchObject({ viewerFollows: false, followerCount: 0 });
+
+    // Vorschläge: die Rangfolge ist gemerkt, aber wem man gerade gefolgt ist, fällt sofort heraus.
+    must(setTopicFollow(gast.id, topic, true));
+    expect(suggestPeople(gast.id, 1).map((person) => person.username)).toEqual(["kopfmitidee"]);
+    must(setFollow(gast.id, kopf.id, true));
+    expect(suggestPeople(gast.id, 50).map((person) => person.username)).not.toContain("kopfmitidee");
+    // Für andere steht der Kopf weiter in der Liste – mit der Zahl der Folgenden von jetzt.
+    expect(suggestPeople(null, 50).find((person) => person.username === "kopfmitidee")).toMatchObject({ followerCount: 1, viewerFollows: false });
+  });
+
+  it("Essay der Woche: gemerkt wird nur, welcher – ist er nicht mehr öffentlich, kommt sofort der nächste", () => {
+    const writer = makeUser("essayistin");
+    const now = Date.now();
+    const essay = (id: string, title: string, publishedAt: number) => {
+      db.insert(schema.posts).values({ id, authorId: writer.id, kind: "essay", status: "published", body: title, createdAt: publishedAt, publishedAt }).run();
+      db.insert(schema.essays).values({ postId: id, slug: `essay-${id}`, title, contentText: title, draftUpdatedAt: publishedAt, updatedAt: publishedAt }).run();
+      return id;
+    };
+    const older = essay("essaygedaechtnis01", "Der ältere Essay", now - 2000);
+    const newer = essay("essaygedaechtnis02", "Der neuere Essay", now - 1000);
+
+    setSharedMemory(true);
+    // Ohne Auswahl und ohne Resonanz: der neueste.
+    expect(getFeaturedEssay(null)?.id).toBe(newer);
+    // Die Auswahl der Moderation gilt sofort, ebenso ihre Rücknahme.
+    expect(must(setEssayFeatured(older, true)).featured).toBe(true);
+    expect(getFeaturedEssay(null)?.id).toBe(older);
+    must(setEssayFeatured(older, false));
+    expect(getFeaturedEssay(null)?.id).toBe(newer);
+    // Eigene Resonanz gehört zur Anfrage, nicht ins Gedächtnis.
+    must(setResonance(helene.id, newer, true));
+    expect(getFeaturedEssay({ id: helene.id, isAdmin: false })).toMatchObject({ id: newer, resonanceCount: 1, viewer: { resonated: true } });
+    expect(getFeaturedEssay(null)).toMatchObject({ id: newer, resonanceCount: 1, viewer: { resonated: false } });
+
+    // Am Gedächtnis vorbei ausgeblendet: Der gemerkte Essay wird nicht mehr gezeigt, der nächste rückt nach.
+    rawStatus("posts", newer, "hidden");
+    expect(getFeaturedEssay(null)?.id).toBe(older);
+    rawStatus("posts", older, "hidden");
+    expect(getFeaturedEssay(null)?.id).not.toBe(older);
+    rawStatus("posts", newer, "published");
+    rawStatus("posts", older, "published");
   });
 });

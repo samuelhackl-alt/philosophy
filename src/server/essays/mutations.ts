@@ -19,6 +19,7 @@ import { cleanLine, countChars, excerpt, slugify } from "@/lib/text";
 import { notify } from "@/server/notifications";
 import type { Result } from "@/server/posts/mutations";
 import { indexPost } from "@/server/search/indexer";
+import { forgetShared } from "@/server/shared-memory";
 
 import { existingTopicIds, findOwnEssay, getEssayForEdit, publishedTopicIds } from "./queries";
 import type { EssayEditState, PublishEssayResult, SaveEssayDraftInput, SaveEssayDraftResult } from "./types";
@@ -450,5 +451,7 @@ export function setEssayFeatured(postId: string, on: boolean): Result<{ featured
     .set({ featuredAt: on ? Date.now() : null })
     .where(eq(essays.postId, postId))
     .run();
+  // Welcher Essay der Woche ist, merkt sich der Server kurz – die Auswahl gilt sofort.
+  forgetShared();
   return { ok: true, featured: on };
 }

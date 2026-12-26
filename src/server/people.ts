@@ -2,9 +2,11 @@ import "server-only";
 
 import { and, count, eq, sql } from "drizzle-orm";
 
+import { PEOPLE_MAX_PAGE, PEOPLE_PAGE_SIZE } from "@/components/profile/logic";
 import { db, schema } from "@/db";
 import { notify } from "@/server/notifications";
 import { reindexPostsOfAuthor } from "@/server/search/indexer";
+import { remember } from "@/server/shared-memory";
 
 import type { Result } from "./posts/mutations";
 import type { TopicRef } from "./posts/types";
@@ -149,39 +151,61 @@ function toPerson(row: PersonRow, viewerId: string | null): PersonView {
   };
 }
 
-/**
- * Die gemeinsamen Spalten jeder Personenliste. `viewer` darf null sein. Gezählt werden nur
- * Folgende mit aktivem Konto – dieselben, die die Liste „Folgende“ zeigt.
- */
+/** Folgende mit aktivem Konto – dieselben, die die Liste „Folgende“ zeigt. Erwartet `users u`. */
+const followerCountOf = sql`(SELECT count(*) FROM follows f JOIN users fu ON fu.id = f.follower_id WHERE f.followee_id = u.id AND fu.status = 'active')`;
+/** Veröffentlichte Beiträge, die ein Gespräch eröffnen (zählt allein aus dem Index `posts_author_top_idx`). Erwartet `users u`. */
+const postCountOf = sql`(SELECT count(*) FROM posts p WHERE p.author_id = u.id AND p.status = 'published' AND p.is_reply = 0)`;
+
+/** Die gemeinsamen Spalten jeder Personenliste. `viewer` darf null sein. */
 function personColumns(viewerId: string | null) {
   return sql`
     u.id, u.username, u.display_name AS displayName, u.tagline, a.updated_at AS avatarVersion, u.is_demo AS isDemo,
-    (SELECT count(*) FROM follows f JOIN users fu ON fu.id = f.follower_id WHERE f.followee_id = u.id AND fu.status = 'active') AS followerCount,
-    (SELECT count(*) FROM posts p WHERE p.author_id = u.id AND p.status = 'published' AND p.is_reply = 0) AS postCount,
+    ${followerCountOf} AS followerCount,
+    ${postCountOf} AS postCount,
     EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ${viewerId} AND f.followee_id = u.id) AS viewerFollows
   `;
 }
 
+/** Die Zeilen zu diesen Konten, in dieser Reihenfolge. Was nicht (mehr) aktiv ist, fehlt. */
+function loadPeople(ids: string[], viewerId: string | null): PersonRow[] {
+  if (ids.length === 0) return [];
+  const rows = db.all<PersonRow>(sql`
+    SELECT ${personColumns(viewerId)}
+      FROM users u
+      LEFT JOIN user_avatars a ON a.user_id = u.id
+     WHERE u.status = 'active' AND u.id IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})
+  `);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return ids.flatMap((id) => byId.get(id) ?? []);
+}
+
 export type PeopleSort = "aktiv" | "folgende" | "neu";
 
+/** So viele Köpfe liefert eine Liste höchstens auf einmal: alle Seiten der Übersicht und einer mehr („gibt es weitere?“). */
+const PEOPLE_LIST_MAX = PEOPLE_MAX_PAGE * PEOPLE_PAGE_SIZE + 1;
+
+/**
+ * Die Köpfe in einer der drei Reihenfolgen. Zwei Schritte: zuerst nur die Kennungen der Seite in
+ * der richtigen Reihenfolge, dann die Zeilen dazu. So rechnet die Datenbank für alle Konten nur,
+ * was die Reihenfolge braucht – und die Zahlen der Zeile nur für die, die gezeigt werden.
+ */
 export function listPeople(options: { viewerId: string | null; sort?: PeopleSort; limit?: number; offset?: number }): PersonView[] {
-  const limit = Math.min(Math.max(1, options.limit ?? 30), 60);
+  const limit = Math.min(Math.max(1, options.limit ?? 30), PEOPLE_LIST_MAX);
   const offset = Math.max(0, options.offset ?? 0);
   const order =
     options.sort === "neu"
       ? sql`u.created_at DESC`
       : options.sort === "folgende"
-        ? sql`followerCount DESC, postCount DESC, u.display_name ASC`
-        : sql`(SELECT max(p.published_at) FROM posts p WHERE p.author_id = u.id AND p.status = 'published') DESC NULLS LAST, followerCount DESC`;
-  const rows = db.all<PersonRow>(sql`
-    SELECT ${personColumns(options.viewerId)}
+        ? sql`${followerCountOf} DESC, ${postCountOf} DESC, u.display_name ASC`
+        : sql`(SELECT max(p.published_at) FROM posts p WHERE p.author_id = u.id AND p.status = 'published') DESC NULLS LAST, ${followerCountOf} DESC`;
+  const ids = db.all<{ id: string }>(sql`
+    SELECT u.id
       FROM users u
-      LEFT JOIN user_avatars a ON a.user_id = u.id
      WHERE u.status = 'active'
      ORDER BY ${order}
      LIMIT ${limit} OFFSET ${offset}
   `);
-  return rows.map((row) => toPerson(row, options.viewerId));
+  return loadPeople(ids.map((row) => row.id), options.viewerId).map((row) => toPerson(row, options.viewerId));
 }
 
 export function listFollowers(userId: string, viewerId: string | null, limit = 100): PersonView[] {
@@ -210,55 +234,104 @@ export function listFollowing(userId: string, viewerId: string | null, limit = 1
   return rows.map((row) => toPerson(row, viewerId));
 }
 
+const DAY = 24 * 60 * 60 * 1000;
+/** Die Themen eines Kopfes sind die seiner Gesprächsanfänge aus diesem Zeitraum. */
+const SUGGEST_WINDOW_DAYS = 30;
+
+/**
+ * Alle aktiven Köpfe mit mindestens einem veröffentlichten Beitrag – die mit den meisten Folgenden
+ * zuerst, dann nach Beiträgen, dann nach Namen. Nur Kennungen: Die Reihenfolge gilt für alle und
+ * wird kurz gemerkt (`remember`); sie zu rechnen heißt, die Folgenden jedes Kontos zu zählen.
+ */
+function rankedHeads(): string[] {
+  return remember("people:ranked", () =>
+    db
+      .all<{ id: string }>(sql`
+        SELECT u.id
+          FROM users u
+         WHERE u.status = 'active'
+           AND EXISTS (SELECT 1 FROM posts p WHERE p.author_id = u.id AND p.status = 'published')
+         ORDER BY ${followerCountOf} DESC, ${postCountOf} DESC, u.display_name ASC
+      `)
+      .map((row) => row.id),
+  );
+}
+
+/**
+ * Worüber jeder Kopf zuletzt Gespräche eröffnet hat: Konto → Themen seiner Gesprächsanfänge der
+ * letzten 30 Tage. Für alle gleich, kurz gemerkt. Das Zeitfenster hält die Abfrage bei dem, was
+ * gerade geschieht – ohne es ginge sie über jeden Beitrag, der je geschrieben wurde.
+ */
+function recentTopicsByHead(): Map<string, Set<string>> {
+  return remember("people:topics", () => {
+    const rows = db.all<{ id: string; topicId: string }>(sql`
+      SELECT DISTINCT p.author_id AS id, pt.topic_id AS topicId
+        FROM posts p
+        CROSS JOIN post_topics pt ON pt.post_id = p.id
+       WHERE p.status = 'published' AND p.is_reply = 0 AND p.published_at > ${Date.now() - SUGGEST_WINDOW_DAYS * DAY}
+    `);
+    const byHead = new Map<string, Set<string>>();
+    for (const row of rows) {
+      const topics = byHead.get(row.id);
+      if (topics) topics.add(row.topicId);
+      else byHead.set(row.id, new Set([row.topicId]));
+    }
+    return byHead;
+  });
+}
+
 /**
  * „Köpfe mit ähnlichen Themen“: Menschen, denen man noch nicht folgt, geordnet nach der Zahl der
- * gemeinsamen Themen (eigene gefolgte und verwendete Themen gegen die Themen ihrer Beiträge).
- * Für Gäste und wenn es zu wenige Treffer gibt: die Köpfe mit den meisten Folgenden.
+ * gemeinsamen Themen (eigene gefolgte und verwendete Themen gegen die Themen ihrer Gesprächsanfänge
+ * der letzten 30 Tage); bei gleich vielen zuerst, wer mehr Folgende hat. Für Gäste und wenn es zu
+ * wenige Treffer gibt: die Köpfe mit den meisten Folgenden.
+ *
+ * Was für alle gleich ist (die Rangfolge der Köpfe, ihre Themen), kommt aus dem kurzen Gedächtnis
+ * des Servers. Was von der schauenden Person abhängt – eigene Themen, wem sie schon folgt –, liest
+ * jede Anfrage selbst, ebenso die Zeilen der zwei, drei Köpfe, die am Ende gezeigt werden.
  */
 export function suggestPeople(viewerId: string | null, limit = 3): PersonView[] {
-  const picked: PersonRow[] = [];
+  const heads = rankedHeads();
+  const picked: string[] = [];
+  const skip = new Set<string>();
+
   if (viewerId) {
-    picked.push(
-      ...db.all<PersonRow>(sql`
-        WITH mine AS (
-          SELECT topic_id FROM topic_follows WHERE user_id = ${viewerId}
+    skip.add(viewerId);
+    for (const row of db.select({ id: follows.followeeId }).from(follows).where(eq(follows.followerId, viewerId)).all()) skip.add(row.id);
+    const mine = new Set(
+      db
+        .all<{ topicId: string }>(sql`
+          SELECT topic_id AS topicId FROM topic_follows WHERE user_id = ${viewerId}
           UNION
           SELECT pt.topic_id FROM post_topics pt JOIN posts p ON p.id = pt.post_id WHERE p.author_id = ${viewerId}
-        )
-        SELECT ${personColumns(viewerId)}, count(DISTINCT pt.topic_id) AS shared
-          FROM users u
-          LEFT JOIN user_avatars a ON a.user_id = u.id
-          JOIN posts p ON p.author_id = u.id AND p.status = 'published'
-          JOIN post_topics pt ON pt.post_id = p.id
-         WHERE u.status = 'active'
-           AND u.id <> ${viewerId}
-           AND pt.topic_id IN (SELECT topic_id FROM mine)
-           AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ${viewerId} AND f.followee_id = u.id)
-         GROUP BY u.id
-         ORDER BY shared DESC, followerCount DESC, u.display_name ASC
-         LIMIT ${limit}
-      `),
+        `)
+        .map((row) => row.topicId),
     );
-  }
-  if (picked.length < limit) {
-    const have = new Set(picked.map((row) => row.id));
-    const filler = db.all<PersonRow>(sql`
-      SELECT ${personColumns(viewerId)}
-        FROM users u
-        LEFT JOIN user_avatars a ON a.user_id = u.id
-       WHERE u.status = 'active'
-         AND u.id IS NOT ${viewerId}
-         AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ${viewerId} AND f.followee_id = u.id)
-         AND EXISTS (SELECT 1 FROM posts p WHERE p.author_id = u.id AND p.status = 'published')
-       ORDER BY followerCount DESC, postCount DESC, u.display_name ASC
-       LIMIT ${limit + picked.length}
-    `);
-    for (const row of filler) {
-      if (picked.length >= limit) break;
-      if (!have.has(row.id)) picked.push(row);
+    if (mine.size > 0) {
+      const topicsOf = recentTopicsByHead();
+      const shared = (id: string) => {
+        let total = 0;
+        for (const topic of topicsOf.get(id) ?? []) if (mine.has(topic)) total++;
+        return total;
+      };
+      // `heads` steht schon in der Reihenfolge, die bei gleich vielen gemeinsamen Themen entscheidet;
+      // `sort` ist stabil und behält sie.
+      const similar = heads
+        .filter((id) => !skip.has(id))
+        .map((id) => ({ id, shared: shared(id) }))
+        .filter((entry) => entry.shared > 0)
+        .sort((a, b) => b.shared - a.shared);
+      for (const entry of similar.slice(0, limit)) picked.push(entry.id);
     }
   }
-  return picked.map((row) => toPerson(row, viewerId));
+  if (picked.length < limit) {
+    const have = new Set(picked);
+    for (const id of heads) {
+      if (picked.length >= limit) break;
+      if (!skip.has(id) && !have.has(id)) picked.push(id);
+    }
+  }
+  return loadPeople(picked, viewerId).map((row) => toPerson(row, viewerId));
 }
 
 /* ─────────────────────────────── Folgen ─────────────────────────────── */
@@ -295,12 +368,14 @@ export function setFollow(followerId: string, followeeId: string, on?: boolean):
 export type ProfileInput = { displayName: string; tagline: string; bio: string; website: string };
 
 export function updateProfile(userId: string, input: ProfileInput): void {
+  const before = db.select({ displayName: users.displayName }).from(users).where(eq(users.id, userId)).get();
   db.update(users)
     .set({ displayName: input.displayName, tagline: input.tagline, bio: input.bio, website: input.website, updatedAt: Date.now() })
     .where(eq(users.id, userId))
     .run();
-  // Der Name steht im Suchindex bei jedem Beitrag.
-  reindexPostsOfAuthor(userId);
+  // Der Name steht im Suchindex bei jedem Beitrag – und nur er: Ändert sich etwas anderes
+  // (Kurzbeschreibung, Biografie, Website), bleibt der Index unberührt.
+  if (before && before.displayName !== input.displayName) reindexPostsOfAuthor(userId);
 }
 
 export function getOwnProfile(userId: string) {

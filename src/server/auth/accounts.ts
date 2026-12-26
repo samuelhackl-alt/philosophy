@@ -3,13 +3,14 @@ import "server-only";
 import { eq, inArray, or } from "drizzle-orm";
 
 import { site } from "@/config/site";
-import { db, getSqlite, schema } from "@/db";
+import { db, schema } from "@/db";
 import { env, isProduction } from "@/lib/env";
 import { newId } from "@/lib/ids";
 import { usernameFromName, usernameSchema } from "@/lib/validation/auth";
 import { type MailOutcome, sendMail, skipMail } from "@/server/mail";
 import { removeMediaFiles } from "@/server/media/files";
 import { RATE, clearRateLimit, rateLimit, refundRateLimit } from "@/server/rate-limit";
+import { unindexPostsOfAuthor } from "@/server/search/indexer";
 
 import { hashPassword, needsRehash, verifyAgainstNothing, verifyPassword } from "./password";
 import { revokeAllSessions } from "./session";
@@ -370,10 +371,10 @@ export async function deleteAccount(userId: string): Promise<void> {
     .where(eq(schema.media.ownerId, userId))
     .all();
 
-  const sqlite = getSqlite();
   db.transaction((tx) => {
     const ownPosts = tx.select({ id: schema.posts.id }).from(schema.posts).where(eq(schema.posts.authorId, userId));
-    sqlite.prepare("DELETE FROM posts_fts WHERE post_id IN (SELECT id FROM posts WHERE author_id = ?)").run(userId);
+    // Zuerst der Suchindex: Nach dem Löschen wüsste niemand mehr, welche Zeilen dem Konto gehörten.
+    unindexPostsOfAuthor(userId);
     // Meldungen ÜBER dieses Konto oder seine Beiträge haben kein Ziel mehr.
     tx.delete(schema.reports).where(or(eq(schema.reports.targetId, userId), inArray(schema.reports.targetId, ownPosts))).run();
     tx.delete(users).where(eq(users.id, userId)).run();
