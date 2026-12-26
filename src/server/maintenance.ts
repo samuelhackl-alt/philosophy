@@ -8,7 +8,8 @@ import "server-only";
  * anderen trotzdem, und im Protokoll steht eine Zeile dazu:
  *  - nie geteilte Aufnahmen nach 24 Stunden löschen (`sweepAbandonedMedia`),
  *  - abgelaufene Sitzungen löschen,
- *  - abgelaufene Links zum Bestätigen und Zurücksetzen löschen,
+ *  - abgelaufene Links zum Bestätigen und Zurücksetzen löschen (und, in derselben Tabelle, alte
+ *    Vermerke über Sitzungen, die eine Sperre beendet hat),
  *  - alte Einträge der Anwesenheit löschen.
  *
  * Angestoßen wird er auf zwei Wegen:

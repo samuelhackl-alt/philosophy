@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, type KeyboardEvent, type RefObject, useActionState, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type FormEvent, type KeyboardEvent, type RefObject, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { suggestTopicsAction } from "@/app/_actions/compose";
 import { createThinkleAction } from "@/app/_actions/posts";
@@ -16,6 +16,7 @@ import { SubmitButton } from "@/components/ui/submit-button";
 import { limits } from "@/config/site";
 import { initialThinkleFormState } from "@/lib/action-result";
 import { discardRecording, keepRecording, releaseRecording } from "@/lib/media/upload";
+import { useFormAction } from "@/lib/use-form-action";
 import type { TopicRef } from "@/server/posts/types";
 
 import { useDrafts } from "./drafts";
@@ -103,12 +104,14 @@ function useHydrated(): boolean {
  *
  * Text sitzt in einer Blase, die mit ihm wächst. Audio und Video kommen aus den Rekordern; sie
  * brauchen einen Satz dazu („Worum geht es?“), der als Text des Beitrags erscheint. Geteilt wird
- * über `createThinkleAction`; solange eine Aufnahme noch hochlädt, wartet „Teilen“ auf sie.
+ * über `createThinkleAction`; solange eine Aufnahme noch hochlädt, wartet „Teilen“ auf sie. Kommt das
+ * Teilen nicht beim Server an (kurz ohne Netz, neue Version), bleibt alles stehen – Text, Aufnahme,
+ * Themen – und eine Meldung sagt, was zu tun ist (`useFormAction`).
  */
 export function Composer({ variant, mode, topics, suggestion, replyTo, replyMissing = false, presetTopicId = null, handle, onRecordingChange, onShared, autoFocus = false }: ComposerProps) {
   const drafts = useDrafts();
   const key = draftKey(replyTo?.id ?? null);
-  const [state, formAction, pending] = useActionState(createThinkleAction, initialThinkleFormState);
+  const { state, pending, form, submit, formRef } = useFormAction(createThinkleAction, initialThinkleFormState);
 
   // Angefangenes aus diesem Besuch wieder aufnehmen (nur Text; Aufnahmen überdauern das Schließen nicht).
   const [draft] = useState(() => drafts.read(key));
@@ -126,7 +129,6 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
   const [waiting, setWaiting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
-  const formRef = useRef<HTMLFormElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const captionRef = useRef<HTMLTextAreaElement>(null);
   const audioPane = useRef<HTMLElement>(null);
@@ -287,6 +289,7 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
         keepRecording(current.mediaId);
         sharing.current = current.mediaId;
       }
+      submit(event);
       return;
     }
     event.preventDefault();
@@ -301,7 +304,8 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
     if (check.focus === "caption") captionRef.current?.focus();
   }
 
-  // Der Server hat das Teilen abgelehnt: die Aufnahme ist weiter ungeteilt und lässt sich wieder verwerfen.
+  // Der Server hat das Teilen abgelehnt oder gar nicht erreicht: die Aufnahme ist weiter ungeteilt und
+  // lässt sich wieder verwerfen.
   useEffect(() => {
     if (state.ok || !sharing.current) return;
     releaseRecording(sharing.current);
@@ -311,7 +315,7 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
   // Die Aufnahme ist da: jetzt teilen, worauf „Teilen“ gewartet hat.
   useEffect(() => {
     if (waiting && current.status === "ready" && !pending) formRef.current?.requestSubmit();
-  }, [waiting, current.status, pending]);
+  }, [waiting, current.status, pending, formRef]);
 
   function onShortcut(event: KeyboardEvent<HTMLTextAreaElement>) {
     // Cmd/Strg + Eingabe teilt; die Eingabetaste allein macht im Gedanken eine neue Zeile.
@@ -362,7 +366,7 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
   const liveCount = counterAnnouncement(mode === "text" ? thought : showCaption ? captionCount : { left: 1, show: false, over: false });
 
   return (
-    <form ref={formRef} className={cx("composer", `composer--${variant}`)} action={formAction} onSubmit={onSubmit} aria-label={isReply ? replyTo.label : "Thinkle erstellen"} noValidate>
+    <form {...form} className={cx("composer", `composer--${variant}`)} onSubmit={onSubmit} aria-label={isReply ? replyTo.label : "Thinkle erstellen"} noValidate>
       <input type="hidden" name="kind" value={mode} />
       {isReply ? <input type="hidden" name="replyToId" value={replyTo.id} /> : null}
       {mode !== "text" && current.mediaId ? <input type="hidden" name="mediaId" value={current.mediaId} /> : null}

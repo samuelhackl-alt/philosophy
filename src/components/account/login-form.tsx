@@ -1,22 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState } from "react";
 
 import { loginAction } from "@/app/_actions/auth";
 import { Input } from "@/components/ui/field";
-import { FormMessage } from "@/components/ui/notice";
+import { FormMessage, Notice } from "@/components/ui/notice";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { type FormState, initialFormState } from "@/lib/form-state";
+import { useFormAction } from "@/lib/use-form-action";
 
 import { withNext } from "./logic";
 import { PasswordField } from "./password-field";
 
-/** Anmelden mit E-Mail-Adresse oder Benutzername. `next` ist das schon geprüfte Ziel danach. */
-export function LoginForm({ next }: { next: string }) {
-  const [state, action] = useActionState<FormState<"identifier" | "password">, FormData>(loginAction, initialFormState);
+/**
+ * Anmelden mit E-Mail-Adresse oder Benutzername. `next` ist das schon geprüfte Ziel danach;
+ * `notice` ein Hinweis der Seite über dem Formular (z. B. warum man abgemeldet wurde).
+ */
+export function LoginForm({ next, notice }: { next: string; notice?: string }) {
+  const { state, form } = useFormAction<FormState<"identifier" | "password">>(loginAction, initialFormState);
   return (
-    <form action={action} className="form" noValidate>
+    <form {...form} className="form" noValidate>
+      {notice ? <Notice>{notice}</Notice> : null}
       <FormMessage state={state} />
       <input type="hidden" name="weiter" value={next} />
       <Input

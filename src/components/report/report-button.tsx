@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { reportAction, type ReportField } from "@/app/_actions/reports";
@@ -13,6 +13,7 @@ import { MenuButton } from "@/components/ui/menu";
 import { FormMessage, Notice } from "@/components/ui/notice";
 import { limits, REPORT_REASONS, reportReasonLabels } from "@/config/site";
 import type { FormState } from "@/lib/form-state";
+import { useFormAction } from "@/lib/use-form-action";
 import { countChars } from "@/lib/text";
 
 export type ReportTarget = "post" | "user";
@@ -45,7 +46,7 @@ export function ReportDialog(props: ReportDialogProps) {
 }
 
 function ReportSheet({ open, onClose, targetType, targetId, subject }: ReportDialogProps) {
-  const [state, formAction, pending] = useActionState(reportAction, INITIAL);
+  const { state, pending, form, submit } = useFormAction(reportAction, INITIAL);
   const [reason, setReason] = useState("");
   const [details, setDetails] = useState("");
   const [reasonMissing, setReasonMissing] = useState<string | null>(null);
@@ -74,7 +75,9 @@ function ReportSheet({ open, onClose, targetType, targetId, subject }: ReportDia
       event.preventDefault();
       setDetailsError("Beschreib kurz, worum es geht – bei „Etwas anderes“ braucht die Moderation deine Erläuterung.");
       document.getElementById(detailsId)?.focus();
+      return;
     }
+    submit(event);
   }
 
   return (
@@ -108,7 +111,7 @@ function ReportSheet({ open, onClose, targetType, targetId, subject }: ReportDia
           <p className="sheet__text">Ein Mensch aus der Moderation sieht sich die Meldung an. Bis dahin bleibt {what} sichtbar – eine Meldung allein blendet nichts aus.</p>
         </div>
       ) : (
-        <form id={formId} className="form report__form" action={formAction} onSubmit={onSubmit} noValidate>
+        <form {...form} id={formId} className="form report__form" onSubmit={onSubmit} noValidate>
           <input type="hidden" name="targetType" value={targetType} />
           <input type="hidden" name="targetId" value={targetId} />
           <p className="sheet__text">

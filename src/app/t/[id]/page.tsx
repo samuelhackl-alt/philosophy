@@ -177,7 +177,7 @@ export default async function ThinklePage({ params }: ThinklePageProps) {
               <li className="ancestor ancestor--gone">
                 <Icon name="verborgen" size="s" />
                 {/* Den Beitrag gibt es noch, er ist nur nicht zu sehen: kein Grund, kein Name. */}
-                <span>{gapAtTop ? "Die ursprüngliche Thinkle wurde entfernt." : "Antwort auf einen Beitrag, der nicht mehr zu sehen ist."}</span>
+                <span>{gapAtTop ? "Der ursprüngliche Beitrag wurde entfernt." : "Antwort auf einen Beitrag, der nicht mehr zu sehen ist."}</span>
               </li>
             ) : null}
             {root ? <Ancestor post={root} /> : null}

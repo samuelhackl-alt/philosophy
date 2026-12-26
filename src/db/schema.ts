@@ -77,7 +77,12 @@ export const authTokens = sqliteTable(
     userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    type: text("type", { enum: ["verify_email", "reset_password"] }).notNull(),
+    /**
+     * "verify_email" und "reset_password": einmal gültige Links aus E-Mails (src/server/auth/tokens.ts).
+     * "suspended_session": Vermerk, dass eine Sperre diese Sitzung beendet hat – `tokenHash` ist dann
+     * der Hash des Sitzungs-Cookies (src/server/auth/session.ts). Er gewährt nichts.
+     */
+    type: text("type", { enum: ["verify_email", "reset_password", "suspended_session"] }).notNull(),
     tokenHash: text("token_hash").notNull().unique(),
     createdAt: integer("created_at").notNull(),
     expiresAt: integer("expires_at").notNull(),

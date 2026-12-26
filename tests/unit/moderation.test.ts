@@ -5,6 +5,7 @@ import { limits } from "@/config/site";
 import { db, schema } from "@/db";
 import { newId } from "@/lib/ids";
 import { syncAllRoles } from "@/server/auth/accounts";
+import { hashSecret, wasEndedBySuspension } from "@/server/auth/session";
 import {
   countOpenReports,
   createReport,
@@ -423,6 +424,38 @@ describe("Moderation: Konten", () => {
     expect(getPost(post, null)).not.toBeNull();
     expect(searchPosts("pfefferminzmetaphysik", null).hits).toHaveLength(1);
     must(reinstateAccount(stoerer.id, admin.id));
+  });
+
+  it("merkt sich, welche Browser eine Sperre abgemeldet hat – nur solange die Sperre gilt", () => {
+    const stoerer = makeUser(`stoerer${newId(4)}`);
+    const unbeteiligt = makeUser(`ruhig${newId(4)}`);
+    const now = Date.now();
+    const session = (userId: string, secret: string) =>
+      db.insert(schema.sessions).values({ id: newId(), tokenHash: hashSecret(secret), userId, createdAt: now, lastUsedAt: now, expiresAt: now + 60_000 }).run();
+    session(stoerer.id, "geheimnis-telefon");
+    session(stoerer.id, "geheimnis-rechner");
+    session(unbeteiligt.id, "geheimnis-anderes-konto");
+    expect(wasEndedBySuspension("geheimnis-telefon")).toBe(false);
+
+    must(suspendAccount(stoerer.id, admin.id));
+
+    // Die Sitzungen selbst sind fort; geblieben ist nur das Wissen, warum.
+    expect(db.select().from(schema.sessions).where(eq(schema.sessions.userId, stoerer.id)).all()).toHaveLength(0);
+    expect(wasEndedBySuspension("geheimnis-telefon")).toBe(true);
+    expect(wasEndedBySuspension("geheimnis-rechner")).toBe(true);
+    // Fremde, erfundene und leere Werte erfahren nichts.
+    expect(wasEndedBySuspension("geheimnis-anderes-konto")).toBe(false);
+    expect(wasEndedBySuspension("geraten")).toBe(false);
+    expect(wasEndedBySuspension("")).toBe(false);
+    // Mit einem solchen Wert lässt sich weder ein Passwort zurücksetzen noch eine Adresse bestätigen.
+    const marks = db.select().from(schema.authTokens).where(eq(schema.authTokens.userId, stoerer.id)).all();
+    expect(marks.map((mark) => mark.type)).toEqual(["suspended_session", "suspended_session"]);
+    // Nach 30 Tagen ist der Vermerk abgelaufen.
+    expect(wasEndedBySuspension("geheimnis-telefon", now + 31 * 24 * 60 * 60 * 1000)).toBe(false);
+
+    must(reinstateAccount(stoerer.id, admin.id));
+    expect(wasEndedBySuspension("geheimnis-telefon")).toBe(false);
+    expect(db.select().from(schema.authTokens).where(eq(schema.authTokens.userId, stoerer.id)).all()).toHaveLength(0);
   });
 
   it("sperrt nie das eigene Konto und nie ein anderes Mitglied der Moderation", () => {

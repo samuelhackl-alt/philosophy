@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { checkUsernameAction, registerAction, suggestUsernameAction } from "@/app/_actions/auth";
 import { cx } from "@/components/ui/cx";
@@ -10,6 +10,7 @@ import { FormMessage } from "@/components/ui/notice";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { limits } from "@/config/site";
 import { type FormState, initialFormState } from "@/lib/form-state";
+import { useFormAction } from "@/lib/use-form-action";
 
 import { tidyUsername, withNext } from "./logic";
 import { PasswordField } from "./password-field";
@@ -25,13 +26,17 @@ const IDLE: Availability = { state: "idle", message: "" };
  * ändert; ob er frei ist, wird beim Tippen (mit kurzer Pause) geprüft und höflich angesagt.
  */
 export function RegisterForm({ next }: { next: string }) {
-  const [state, action] = useActionState<FormState<RegisterField>, FormData>(registerAction, initialFormState);
-  const [displayName, setDisplayName] = useState("");
-  const [username, setUsername] = useState("");
+  const { state, form } = useFormAction<FormState<RegisterField>>(registerAction, initialFormState);
+  // Ohne JavaScript kommt die Seite nach einem Fehler neu vom Server: die Namen stehen dann in der
+  // Antwort der Action und füllen die Felder wieder (das Passwort nie).
+  const [displayName, setDisplayName] = useState(state.values?.displayName ?? "");
+  const [username, setUsername] = useState(state.values?.username ?? "");
   const [consent, setConsent] = useState(false);
   const [availability, setAvailability] = useState<Availability>(IDLE);
   /** Hat das Mitglied den Benutzernamen selbst angefasst? Dann schlagen wir nichts mehr vor. */
-  const edited = useRef(false);
+  const edited = useRef(Boolean(state.values?.username));
+  /** Die Antwort, deren Fehler am Benutzernamen durch Weitertippen überholt ist. */
+  const [outdated, setOutdated] = useState<FormState<RegisterField> | null>(null);
   /** Laufende Nummer der Anfragen: nur die jüngste Antwort zählt. */
   const request = useRef(0);
 
@@ -52,6 +57,8 @@ export function RegisterForm({ next }: { next: string }) {
 
   function onUsernameChange(value: string) {
     edited.current = true;
+    // Der Fehler des Servers galt dem alten Namen; ab jetzt spricht wieder die Prüfung beim Tippen.
+    setOutdated(state);
     const tidy = tidyUsername(value);
     setUsername(tidy);
     const id = ++request.current;
@@ -69,11 +76,14 @@ export function RegisterForm({ next }: { next: string }) {
     }, DEBOUNCE_MS);
   }
 
-  const usernameError = state.errors?.username;
+  // Zum Benutzernamen spricht immer nur einer: der Fehler des Servers – oder, sobald weitergetippt
+  // wird, die Prüfung beim Tippen. Sonst stünde derselbe Satz zweimal da und würde doppelt vorgelesen.
+  const usernameError = outdated === state ? undefined : state.errors?.username;
   const statusId = "register-username-status";
+  const statusText = usernameError ? "" : availability.state === "checking" ? "Wird geprüft …" : availability.message;
 
   return (
-    <form action={action} className="form" noValidate>
+    <form {...form} className="form" noValidate>
       <FormMessage state={state} />
       <Input
         label="Anzeigename"
@@ -113,7 +123,7 @@ export function RegisterForm({ next }: { next: string }) {
         </div>
         {/* Bleibt immer im Dokument, damit die Änderung vorgelesen wird. */}
         <p id={statusId} className={cx("userfield__status", `userfield__status--${availability.state}`)} role="status" aria-live="polite">
-          {availability.state === "checking" ? "Wird geprüft …" : availability.message}
+          {statusText}
         </p>
       </Field>
       <Input

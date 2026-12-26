@@ -1,23 +1,22 @@
 "use client";
 
-import { useActionState } from "react";
-
 import { updateProfileAction } from "@/app/_actions/settings";
 import { Input, Textarea } from "@/components/ui/field";
 import { FormMessage } from "@/components/ui/notice";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { limits } from "@/config/site";
 import type { FormState } from "@/lib/form-state";
+import { useFormAction } from "@/lib/use-form-action";
 import type { ProfileField } from "@/lib/validation/profile";
 
 type ProfileValues = Record<ProfileField, string>;
 
 /** Anzeigename, Kurzzeile, Biografie, Website. Nach einem Fehler bleibt die Eingabe stehen. */
 export function ProfileForm({ initial }: { initial: ProfileValues }) {
-  const [state, action] = useActionState<FormState<ProfileField>, FormData>(updateProfileAction, { ok: false, values: initial });
+  const { state, form } = useFormAction<FormState<ProfileField>>(updateProfileAction, { ok: false, values: initial });
   const values = { ...initial, ...state.values };
   return (
-    <form action={action} className="form" noValidate>
+    <form {...form} className="form" noValidate>
       <Input
         label="Anzeigename"
         name="displayName"

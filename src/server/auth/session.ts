@@ -112,6 +112,58 @@ export function revokeAllSessions(userId: string, exceptSessionId?: string): voi
     .run();
 }
 
+/* ─────────────────────────────── Abgemeldet durch eine Sperre ─────────────────────────────── */
+
+/**
+ * Wird ein Konto gesperrt, enden seine Sitzungen sofort. Der Browser des Mitglieds merkt davon
+ * nur, dass er abgemeldet ist. Damit die Anmeldeseite sagen kann, warum, bleibt je Sitzung ein
+ * Vermerk: der Hash ihres Cookies (nie der Wert selbst) in `auth_tokens`, Art "suspended_session".
+ * Der Vermerk gewährt nichts; die Hausarbeit löscht ihn, wenn er abgelaufen ist.
+ */
+const SUSPENSION_MARK = "suspended_session" as const;
+
+/** Beendet alle Sitzungen eines Kontos, das gesperrt wird, und vermerkt, welche Browser das betrifft. */
+export function endSessionsBySuspension(userId: string, now = Date.now()): void {
+  db.transaction((tx) => {
+    const open = tx.select({ tokenHash: schema.sessions.tokenHash }).from(schema.sessions).where(eq(schema.sessions.userId, userId)).all();
+    for (const { tokenHash } of open) {
+      tx.insert(schema.authTokens)
+        .values({ id: newId(), userId, type: SUSPENSION_MARK, tokenHash, createdAt: now, expiresAt: now + SESSION_TTL_MS })
+        .onConflictDoNothing()
+        .run();
+    }
+    tx.delete(schema.sessions).where(eq(schema.sessions.userId, userId)).run();
+  });
+}
+
+/** Die Sperre ist aufgehoben: die Vermerke dazu gehen. */
+export function forgetSuspensionMarks(userId: string): void {
+  db.delete(schema.authTokens)
+    .where(and(eq(schema.authTokens.userId, userId), eq(schema.authTokens.type, SUSPENSION_MARK)))
+    .run();
+}
+
+/**
+ * Gehörte dieser Cookie-Wert zu einer Sitzung, die eine Sperre beendet hat – und gilt die Sperre
+ * noch? Das erfährt nur, wer den geheimen Wert der Sitzung besitzt, also der Browser des Mitglieds.
+ */
+export function wasEndedBySuspension(secret: string, now = Date.now()): boolean {
+  if (!secret || secret.length > 200) return false;
+  const row = db
+    .select({ status: schema.users.status })
+    .from(schema.authTokens)
+    .innerJoin(schema.users, eq(schema.users.id, schema.authTokens.userId))
+    .where(and(eq(schema.authTokens.tokenHash, hashSecret(secret)), eq(schema.authTokens.type, SUSPENSION_MARK), gt(schema.authTokens.expiresAt, now)))
+    .get();
+  return row?.status === "suspended";
+}
+
+/** Dasselbe für die laufende Anfrage: liest das Cookie, schreibt nichts. */
+export async function signedOutBySuspension(): Promise<boolean> {
+  const secret = (await cookies()).get(SESSION_COOKIE)?.value;
+  return secret ? wasEndedBySuspension(secret) : false;
+}
+
 /** Die laufenden Sitzungen eines Kontos, zuletzt benutzte zuerst. Abgelaufene gehören nicht dazu. */
 export function listSessions(userId: string, now = Date.now()) {
   return db

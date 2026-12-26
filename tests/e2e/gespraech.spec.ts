@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { dataDir, seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
+import { CONNECTION_FAILED, dataDir, makeActionsStale, seedDemoContent, signInAs, uniqueName, watchForProblems, withoutConnectionNoise } from "./support";
 
 /**
  * Die Seite einer Thinkle und ihr Gespräch: antworten, Resonanz, Melden, Löschen, KI-Agent
@@ -119,9 +119,58 @@ test("ein Mitglied antwortet, gibt Resonanz, meldet und löscht die eigene Antwo
   await expect(confirm).toBeVisible();
   await confirm.getByRole("button", { name: "Löschen" }).click();
   await expect(confirm).toBeHidden();
+  // die Meldung dazu ist ein ganzer Satz
+  await expect(page.locator(".toast").filter({ hasText: "Die Antwort ist gelöscht." })).toBeVisible();
   await expect(page.locator(`#${ownId}`)).toHaveCount(0);
   await expect(page.getByText(text)).toHaveCount(0);
   expectNoProblems(problems);
+});
+
+test("Antwortleiste im Funkloch, nach einer neuen Version und ohne Sitzung: der Text bleibt", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  const member = uniqueName("funkloch");
+  await signInAs(context, member);
+  await page.goto(`/t/${thinkleId}`);
+  const field = page.getByRole("textbox", { name: /als Text schreiben/ });
+  const send = page.getByRole("button", { name: "Antwort senden" });
+  const message = page.locator(".replybar__msg");
+  const text = `Eine Antwort aus dem Funkloch ${Date.now()}.`;
+  await field.fill(text);
+
+  // Kein Netz – nur für diesen einen Klick: keine Fehlerseite, der Text steht noch im Feld.
+  await context.setOffline(true);
+  await send.click();
+  await expect(message).toHaveText(CONNECTION_FAILED);
+  await expect(field).toHaveValue(text);
+  // … und die Meldung ist zu lesen (sie stand hier einmal weiß auf weiß).
+  expect(await message.evaluate((element) => getComputedStyle(element).color)).not.toBe("rgb(255, 255, 255)");
+  await context.setOffline(false);
+
+  // Die Seite ist älter als der Server (neue Version eingespielt).
+  const fresh = await makeActionsStale(page);
+  await send.click();
+  await expect(message).toHaveText("Thinkle wurde gerade aktualisiert. Lade die Seite neu – dein Text bleibt bis dahin hier stehen.");
+  await expect(field).toHaveValue(text);
+  await fresh();
+
+  // Die Sitzung ist weg: der Hinweis spricht vom Antworten und führt zur Anmeldung.
+  await context.clearCookies();
+  await send.click();
+  await expect(message).toContainText("Melde dich an, um zu antworten.");
+  const login = message.getByRole("link", { name: "Anmelden" });
+  await expect(login).toHaveAttribute("href", `/anmelden?weiter=${encodeURIComponent(`/t/${thinkleId}#antworten-feld`)}`);
+  await expect(field).toHaveValue(text);
+  await login.click();
+  await expect(page).toHaveURL(/\/anmelden\?weiter=/);
+
+  // Wieder angemeldet (hier per Cookie) und zurück im Gespräch: der Text ist mitgereist und geht jetzt durch.
+  await signInAs(context, member);
+  await page.goto(`/t/${thinkleId}#antworten-feld`);
+  await expect(page.getByRole("textbox", { name: /als Text schreiben/ })).toHaveValue(text);
+  await page.getByRole("button", { name: "Antwort senden" }).click();
+  await expect(page.locator("#antworten article").filter({ hasText: text })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: /als Text schreiben/ })).toHaveValue("");
+  expectNoProblems(withoutConnectionNoise(problems));
 });
 
 test("KI-Agent: Rückfrage anfordern, Entwurf lesen, freigeben", async ({ page, context }) => {

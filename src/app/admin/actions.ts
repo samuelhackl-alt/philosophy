@@ -6,6 +6,7 @@ import { z } from "zod";
 import { ADMIN_PATH, removeSummaryText, seedSummaryText } from "@/components/admin/params";
 import { type FormState, formText } from "@/lib/form-state";
 import { plural } from "@/lib/format";
+import { topicPositionField } from "@/lib/validation/topic";
 import { aiEnabled, decideModerationReview, requestModerationReview } from "@/server/ai";
 import { requireAdmin, type Viewer } from "@/server/auth/viewer";
 import { removeDemo, seedDemo } from "@/server/demo";
@@ -123,7 +124,7 @@ const topicSchema = z.object({
     .string()
     .regex(/^\d{1,3}$/, "Der Farbton ist eine ganze Zahl von 0 bis 359.")
     .transform(Number),
-  position: z.union([z.literal(""), z.string().regex(/^\d{1,4}$/, "Die Position ist eine ganze Zahl ab 0.")]),
+  position: topicPositionField,
 });
 
 /**

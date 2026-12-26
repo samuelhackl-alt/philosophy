@@ -15,6 +15,13 @@ export type ThinkleFormState = {
   /** nach dem Teilen: die neue Thinkle */
   postId?: string;
   href?: string;
+  /** Die Sitzung fehlt (abgelaufen, abgemeldet): die Oberfläche bietet den Weg zur Anmeldung an. */
+  needsLogin?: boolean;
 };
 
 export const initialThinkleFormState: ThinkleFormState = { ok: false };
+
+/** Teilen ohne Sitzung: bei einer Antwort ist vom Antworten die Rede, nicht von einer Thinkle. */
+export function thinkleLoginRequired(isReply: boolean): ThinkleFormState {
+  return { ok: false, message: isReply ? "Melde dich an, um zu antworten." : "Melde dich an, um eine Thinkle zu teilen.", needsLogin: true };
+}

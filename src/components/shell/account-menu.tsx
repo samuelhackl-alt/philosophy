@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
 
-import { logoutAction } from "@/app/_actions/auth";
 import { Avatar } from "@/components/ui/avatar";
 import { Icon } from "@/components/ui/icon";
-import { Menu, MenuButton, MenuLabel, MenuLink, MenuSeparator } from "@/components/ui/menu";
+import { Menu, MenuLabel, MenuLink, MenuSeparator } from "@/components/ui/menu";
 import type { Viewer } from "@/server/auth/viewer";
 
+import { LogoutForm } from "./logout-form";
 import { ThemeSwitch } from "./theme";
 
 type AccountMenuProps = {
@@ -58,11 +58,7 @@ export function AccountMenu({ viewer, trigger, triggerClassName, align, side, co
       <MenuLabel>Darstellung</MenuLabel>
       <ThemeSwitch className="menu__block" />
       <MenuSeparator />
-      <form action={logoutAction}>
-        <MenuButton type="submit" icon="abmelden">
-          Abmelden
-        </MenuButton>
-      </form>
+      <LogoutForm />
     </Menu>
   );
 }

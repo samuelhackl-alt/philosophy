@@ -1,12 +1,11 @@
 "use client";
 
-import { useActionState } from "react";
-
 import { startEssayAction } from "@/app/_actions/essays";
 import { Button } from "@/components/ui/button";
 import { useLoginPrompt } from "@/components/ui/login-prompt-dialog";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { initialFormState } from "@/lib/form-state";
+import { useFormAction } from "@/lib/use-form-action";
 
 type ReplikFormProps = {
   /** der Essay, auf den geantwortet wird */
@@ -20,7 +19,7 @@ type ReplikFormProps = {
  * den Editor. Scheitert das, steht der Grund unter dem Knopf.
  */
 export function ReplikForm({ postId, guest = false }: ReplikFormProps) {
-  const [state, action] = useActionState(startEssayAction, initialFormState);
+  const { state, form } = useFormAction(startEssayAction, initialFormState);
   const askLogin = useLoginPrompt();
 
   if (guest) {
@@ -33,7 +32,7 @@ export function ReplikForm({ postId, guest = false }: ReplikFormProps) {
     );
   }
   return (
-    <form className="replik" action={action}>
+    <form {...form} className="replik">
       <input type="hidden" name="replyToId" value={postId} />
       <SubmitButton icon="essay">Replik schreiben</SubmitButton>
       <p className="replik__msg" role="status" aria-live="polite">

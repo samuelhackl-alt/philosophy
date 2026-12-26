@@ -160,6 +160,9 @@
   justify-content: center;
   gap: var(--s-3);
 }
+.welcome__actions > .notice {
+  flex: 1 0 100%;
+}
 .welcome__mail {
   display: grid;
   gap: var(--s-3);

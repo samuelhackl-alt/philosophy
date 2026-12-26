@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { mailLink, signInAs, uniqueName, watchForProblems } from "./support";
+import { CONNECTION_FAILED, mailLink, signInAs, slowActions, uniqueName, watchForProblems, withoutConnectionNoise } from "./support";
 
 /**
  * Die Kontoseiten von Anfang bis Ende: Konto erstellen, Themen wählen, abmelden, anmelden,
@@ -50,6 +50,10 @@ test("Konto erstellen, Themen wählen, anmelden, Passwort zurücksetzen, Profil 
   await page.getByRole("button", { name: "Konto erstellen" }).click();
   await expect(page.getByText("Mindestens 10 Zeichen.", { exact: true })).toBeVisible();
   await expect(page.getByText("Bitte stimme den Richtlinien und der Datenschutzerklärung zu.")).toBeVisible();
+  // Die Fehler werden angesagt, und das erste falsche Feld hat den Fokus (am Telefon liegt es sonst unter der Tastatur).
+  await expect(page.getByRole("alert").filter({ hasText: "2 Angaben stimmen noch nicht. Die Hinweise stehen bei den Feldern." })).toBeVisible();
+  await expect(page.getByLabel("Passwort", { exact: true })).toBeFocused();
+  await expect(page.getByLabel("Passwort", { exact: true })).toHaveAttribute("aria-invalid", "true");
   await expect(page.getByLabel("Anzeigename")).toHaveValue("Karla Probe");
   await expect(page.getByLabel("Benutzername")).toHaveValue(username);
   await expect(page.getByLabel("E-Mail-Adresse")).toHaveValue(email);
@@ -94,9 +98,18 @@ test("Konto erstellen, Themen wählen, anmelden, Passwort zurücksetzen, Profil 
   await expect(page.getByLabel("E-Mail-Adresse oder Benutzername")).toHaveValue(nobody);
   await expect(page.getByRole("alert").filter({ hasText: generic })).toBeVisible();
 
-  // Mit dem richtigen Passwort geht es weiter zum Ziel aus „weiter“.
+  // Im Funkloch: keine Fehlerseite, eine ruhige Meldung – und nichts muss neu getippt werden.
   await page.getByLabel("E-Mail-Adresse oder Benutzername").fill(email);
   await page.getByLabel("Passwort", { exact: true }).fill(firstPassword);
+  await page.context().setOffline(true);
+  await page.getByRole("button", { name: "Anmelden" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: CONNECTION_FAILED })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Anmelden" })).toBeVisible();
+  await expect(page.getByLabel("E-Mail-Adresse oder Benutzername")).toHaveValue(email);
+  await expect(page.getByLabel("Passwort", { exact: true })).toHaveValue(firstPassword);
+  await page.context().setOffline(false);
+
+  // Mit dem richtigen Passwort geht es weiter zum Ziel aus „weiter“.
   await page.getByRole("button", { name: "Anmelden" }).click();
   await expect(page).toHaveURL(/\/einstellungen$/);
   await expect(page.getByRole("heading", { level: 1, name: "Einstellungen" })).toBeVisible();
@@ -131,8 +144,13 @@ test("Konto erstellen, Themen wählen, anmelden, Passwort zurücksetzen, Profil 
   await page.goto("/einstellungen");
   await page.getByLabel("Anzeigename").fill("Karla Neuname");
   await page.getByLabel("Kurzzeile").fill("Denkt gern in Fußnoten.");
+  // Solange die Anfrage läuft, zeigt der Knopf das an und nimmt keinen zweiten Klick.
+  const unslow = await slowActions(page, 1_200);
   await page.getByRole("button", { name: "Profil speichern" }).click();
+  await expect(page.getByRole("button", { name: "Profil speichern" })).toHaveAttribute("aria-busy", "true");
   await expect(page.getByText("Dein Profil ist gespeichert.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Profil speichern" })).not.toHaveAttribute("aria-busy", "true");
+  await unslow();
   await expect(page.locator("summary[aria-label='Konto von Karla Neuname']").first()).toBeAttached();
   await page.reload();
   await expect(page.getByLabel("Anzeigename")).toHaveValue("Karla Neuname");
@@ -155,7 +173,54 @@ test("Konto erstellen, Themen wählen, anmelden, Passwort zurücksetzen, Profil 
   await page.getByRole("button", { name: "Anmelden" }).click();
   await expect(page.getByRole("alert").filter({ hasText: generic })).toBeVisible();
 
-  expect(relevant(problems)).toEqual([]);
+  expect(withoutConnectionNoise(relevant(problems))).toEqual([]);
+});
+
+test.describe("ohne JavaScript", () => {
+  // „Weniger Bewegung“ nur des Werkzeugs wegen: Ohne Skripte bleibt die Prüfung „das Element steht still“ des
+  // Test-Browsers hängen, sobald die Seite einmal weich gerollt ist (Fokus auf ein Feld unter dem Bildschirmrand
+  // am Telefon). Mit dieser Einstellung rollt die Seite sofort (motion.css); am Formular ändert das nichts.
+  test.use({ javaScriptEnabled: false, contextOptions: { reducedMotion: "reduce" } });
+
+  test("Konto erstellen behält nach einem Fehler die Namen; Anmelden führt zum Ziel", async ({ page, context }) => {
+    const username = uniqueName("ohnejs");
+    const email = `${username}@example.org`;
+    const password = "ein-stiller-gedanke-42";
+
+    // Ein Fehler: die Seite kommt vom Server zurück – mit den Namen, die schon dastanden.
+    await page.goto("/registrieren");
+    await page.getByLabel("Anzeigename").fill("Ole Ohneskript");
+    await page.getByLabel("Benutzername").fill(username);
+    await page.getByLabel("E-Mail-Adresse").fill(email);
+    await page.getByLabel("Passwort", { exact: true }).fill("kurz");
+    await page.getByRole("button", { name: "Konto erstellen" }).click();
+    await expect(page.getByText("Mindestens 10 Zeichen.", { exact: true })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "2 Angaben stimmen noch nicht. Die Hinweise stehen bei den Feldern." })).toBeVisible();
+    await expect(page.getByLabel("Anzeigename")).toHaveValue("Ole Ohneskript");
+    await expect(page.getByLabel("Benutzername")).toHaveValue(username);
+    await expect(page.getByLabel("E-Mail-Adresse")).toHaveValue(email);
+    await expect(page.getByLabel("Passwort", { exact: true })).toHaveValue("");
+
+    // Mit gültigen Angaben entsteht das Konto, und der Weg führt weiter.
+    await page.getByLabel("Passwort", { exact: true }).fill(password);
+    await page.getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Konto erstellen" }).click();
+    await expect(page).toHaveURL(/\/willkommen$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Willkommen, Ole" })).toBeVisible();
+
+    // Anmelden ohne Skript: falsches Passwort bleibt auf der Seite, das richtige führt zum Ziel aus „weiter“.
+    await context.clearCookies();
+    await page.goto("/anmelden?weiter=%2Fthemen");
+    await page.getByLabel("E-Mail-Adresse oder Benutzername").fill(username);
+    await page.getByLabel("Passwort", { exact: true }).fill("ganz-sicher-falsch-99");
+    await page.getByRole("button", { name: "Anmelden" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Die Zugangsdaten stimmen nicht." })).toBeVisible();
+    await expect(page.getByLabel("E-Mail-Adresse oder Benutzername")).toHaveValue(username);
+    await page.getByLabel("Passwort", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Anmelden" }).click();
+    await expect(page).toHaveURL(/\/themen$/);
+    await expect(page.locator("summary[aria-label='Konto von Ole Ohneskript']").first()).toBeAttached();
+  });
 });
 
 test("Einstellungen: Profilbild, Passwort anzeigen, Geräte abmelden, Bestätigungslink", async ({ page, context, browser }) => {

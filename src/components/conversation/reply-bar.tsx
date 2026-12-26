@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { type FormEvent, type KeyboardEvent, useActionState, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { type FormEvent, type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { startEssayAction } from "@/app/_actions/essays";
 import { createThinkleAction } from "@/app/_actions/posts";
@@ -10,10 +10,12 @@ import { postNoun, remainingChars } from "@/components/post/post-menu-rules";
 import { Avatar } from "@/components/ui/avatar";
 import { cx } from "@/components/ui/cx";
 import { Icon } from "@/components/ui/icon";
+import { loginHref } from "@/components/ui/login-prompt";
 import { limits } from "@/config/site";
 import { initialThinkleFormState } from "@/lib/action-result";
 import { initialFormState } from "@/lib/form-state";
 import { cleanText, countChars, hasVisibleText } from "@/lib/text";
+import { useFormAction } from "@/lib/use-form-action";
 
 type ReplyBarProps = {
   /** Beitrag, auf den geantwortet wird */
@@ -48,15 +50,46 @@ export function revealPost(element: HTMLElement): void {
 }
 
 /**
+ * Wer zum Antworten erst zur Anmeldung muss, findet seinen Text danach wieder: er reist in diesem
+ * Tab mit (sessionStorage – nichts davon verlässt das Gerät) und gehört dem Konto, das ihn schrieb.
+ */
+const CARRY_KEY = "thinkle:antwort";
+
+function carryReply(postId: string, userId: string, text: string): void {
+  try {
+    window.sessionStorage.setItem(CARRY_KEY, JSON.stringify({ postId, userId, text }));
+  } catch {
+    /* ohne Speicher (privater Modus, voll) geht es ohne den Text weiter */
+  }
+}
+
+function takeCarriedReply(postId: string, userId: string): string {
+  try {
+    const raw = window.sessionStorage.getItem(CARRY_KEY);
+    if (!raw) return "";
+    const carried: unknown = JSON.parse(raw);
+    if (!carried || typeof carried !== "object") return "";
+    const { postId: forPost, userId: byUser, text } = carried as Record<string, unknown>;
+    if (forPost !== postId || byUser !== userId || typeof text !== "string") return "";
+    window.sessionStorage.removeItem(CARRY_KEY);
+    return text;
+  } catch {
+    return "";
+  }
+}
+
+/**
  * Die Antwortleiste: am iPhone unten angedockt (über dem sicheren Bereich), ab 700 px im Fluss
  * der Seite. Ein Textfeld, das mit dem Text wächst; daneben die anderen Wege zu antworten –
  * Audio, Video (beides öffnet den Composer) und „Replik schreiben“ (ein Essay als Antwort).
- * Nach dem Senden steht die neue Antwort im Gespräch, die Seite rollt zu ihr.
+ * Nach dem Senden steht die neue Antwort im Gespräch, die Seite rollt zu ihr. Kommt das Senden
+ * nicht beim Server an, bleibt der Text im Feld und eine Meldung sagt, was zu tun ist.
  */
 export function ReplyBar({ postId, toName, viewer, toEssay = false }: ReplyBarProps) {
   const router = useRouter();
-  const [state, formAction, pending] = useActionState(createThinkleAction, initialThinkleFormState);
-  const [essayState, essayAction, essayPending] = useActionState(startEssayAction, initialFormState);
+  const pathname = usePathname();
+  const { state, pending, form, submit } = useFormAction(createThinkleAction, initialThinkleFormState);
+  const { state: essayState, pending: essayPending, form: essayForm } = useFormAction(startEssayAction, initialFormState);
   const [text, setText] = useState("");
   const [announcement, setAnnouncement] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
@@ -75,10 +108,11 @@ export function ReplyBar({ postId, toName, viewer, toEssay = false }: ReplyBarPr
 
   // Das Feld kommt vom Server: Wer bei langsamer Verbindung schon tippt, bevor die Skripte geladen
   // sind, behält seinen Text – sonst schriebe der nächste Durchlauf den leeren Stand ins Feld zurück.
+  // Kommt jemand gerade von der Anmeldung zurück, steht hier wieder, was vorher geschrieben war.
   useLayoutEffect(() => {
-    const typed = fieldRef.current?.value ?? "";
+    const typed = (fieldRef.current?.value ?? "") || takeCarriedReply(postId, viewer.id);
     if (typed !== "") setText((known) => (known === "" ? typed : known));
-  }, []);
+  }, [postId, viewer.id]);
 
   // Das Feld wächst mit dem Text (bis zur Höchsthöhe aus dem Stylesheet, dann rollt es).
   useEffect(() => {
@@ -157,6 +191,7 @@ export function ReplyBar({ postId, toName, viewer, toEssay = false }: ReplyBarPr
     }
     setLocalError(null);
     setAnnouncement("");
+    submit(event);
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -169,16 +204,28 @@ export function ReplyBar({ postId, toName, viewer, toEssay = false }: ReplyBarPr
 
   const error = localError ?? (!state.ok && state.message ? state.message : null) ?? (!essayState.ok && essayState.message ? essayState.message : null);
   const target = toEssay ? postNoun({ kind: "essay", isReply: false, agentRole: null }).dative : null;
+  // Die Sitzung ist weg (abgelaufen, woanders abgemeldet): der Weg zur Anmeldung steht gleich dabei.
+  const needsLogin = !localError && !state.ok && Boolean(state.needsLogin);
 
   return (
     <div ref={barRef} className={cx("replybar", !empty && "replybar--typing")} id="antworten-feld">
       {error ? (
         <p className="replybar__msg" id={messageId} role="alert">
           <Icon name="warnung" />
-          <span>{error}</span>
+          <span>
+            {error}
+            {needsLogin ? (
+              <>
+                {" "}
+                <Link className="link" href={loginHref(`${pathname}#antworten-feld`)} onClick={() => carryReply(postId, viewer.id, text)} prefetch={false}>
+                  Anmelden
+                </Link>
+              </>
+            ) : null}
+          </span>
         </p>
       ) : null}
-      <form id={formId} className="replybar__form" action={formAction} onSubmit={onSubmit} aria-label={`Auf ${target ?? toName} antworten`}>
+      <form {...form} id={formId} className="replybar__form" onSubmit={onSubmit} aria-label={`Auf ${target ?? toName} antworten`}>
         <input type="hidden" name="kind" value="text" />
         <input type="hidden" name="replyToId" value={postId} />
         <Avatar name={viewer.displayName} userId={viewer.id} avatarVersion={viewer.avatarVersion} size={32} />
@@ -225,7 +272,7 @@ export function ReplyBar({ postId, toName, viewer, toEssay = false }: ReplyBarPr
           </button>
         </span>
       </form>
-      <form id={essayFormId} action={essayAction} hidden>
+      <form {...essayForm} id={essayFormId} hidden>
         <input type="hidden" name="replyToId" value={postId} />
       </form>
       <p className="visually-hidden" role="status" aria-live="polite">

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { POLL_MS, quotaText, regenerationText } from "@/components/agent/agent-rules";
-import { afterDeleteHref, canExpandToEssay, postNoun, postTitle, remainingChars } from "@/components/post/post-menu-rules";
+import { afterDeleteHref, canExpandToEssay, deletedMessage, postNoun, postTitle, remainingChars } from "@/components/post/post-menu-rules";
 import { excerpt } from "@/lib/text";
 
 /** Regeln der Thinkle-Seite und des Gesprächs, die ohne Oberfläche auskommen. */
@@ -26,6 +26,14 @@ describe("postNoun", () => {
     expect(`Mehr zu ${postNoun(essay).dative}`).toBe("Mehr zu diesem Essay");
     expect(`Rund um ${postNoun(agent).accusative}`).toBe("Rund um diesen KI-Beitrag");
     expect(`Rund um ${postNoun(reply).accusative}`).toBe("Rund um diese Antwort");
+  });
+
+  it("meldet das Löschen als ganzen Satz", () => {
+    expect(deletedMessage(thinkle)).toBe("Die Thinkle ist gelöscht.");
+    expect(deletedMessage(reply)).toBe("Die Antwort ist gelöscht.");
+    expect(deletedMessage(essay)).toBe("Der Essay ist gelöscht.");
+    expect(deletedMessage(replik)).toBe("Die Replik ist gelöscht.");
+    expect(deletedMessage(agent)).toBe("Der KI-Beitrag ist gelöscht.");
   });
 });
 

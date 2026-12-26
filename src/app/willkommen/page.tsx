@@ -1,16 +1,13 @@
 import type { Metadata } from "next";
 
 import { ResendVerification } from "@/components/account/resend-verification";
+import { WelcomeForm } from "@/components/account/welcome-form";
 import { TopicBubblePicker } from "@/components/bubbles/topic-bubble-picker";
 import { Page } from "@/components/shell/page";
-import { LinkButton } from "@/components/ui/button";
-import { SubmitButton } from "@/components/ui/submit-button";
 import { site } from "@/config/site";
 import { requireViewer } from "@/server/auth/viewer";
 import { MAIL_LOGGED_FOR_MODERATION, MAIL_NOT_SET_UP, mailCanBeSent, mailIsLoggedForModeration } from "@/server/mail";
 import { listTopics } from "@/server/topics";
-
-import { saveTopicFollowsAction } from "../_actions/settings";
 
 export const metadata: Metadata = {
   title: "Willkommen",
@@ -32,17 +29,10 @@ export default async function WelcomePage() {
       width="text"
       className="page--welcome"
     >
-      <form action={saveTopicFollowsAction} className="welcome">
-        <input type="hidden" name="weiter" value="/" />
+      <WelcomeForm>
         <h2 className="visually-hidden">Themen wählen</h2>
         <TopicBubblePicker topics={topics} defaultValue={followed} label="Themen, denen du folgst" className="welcome__pick" />
-        <div className="welcome__actions">
-          <SubmitButton size="l">Auswahl speichern</SubmitButton>
-          <LinkButton href="/" variant="quiet">
-            Später
-          </LinkButton>
-        </div>
-      </form>
+      </WelcomeForm>
       {viewer.emailVerified ? null : (
         <section className="welcome__mail" aria-labelledby="welcome-mail">
           <h2 className="sectionlabel" id="welcome-mail">

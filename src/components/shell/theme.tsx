@@ -1,11 +1,14 @@
 "use client";
 
+import { unstable_rethrow } from "next/navigation";
 import { createContext, useCallback, useContext, useState, useTransition, type ReactNode } from "react";
 
 import { setThemeAction, setThemeChoice } from "@/app/_actions/theme";
 import { cx, vars } from "@/components/ui/cx";
 import { Icon } from "@/components/ui/icon";
+import { useToast } from "@/components/ui/toast";
 import { THEME_CHOICES, THEME_COLORS, themeChoiceLabels, type ThemeChoice } from "@/lib/theme";
+import { useSubmitAction } from "@/lib/use-form-action";
 
 type ThemeContextValue = {
   /** die gespeicherte Wahl: "system", "light" oder "dark" */
@@ -42,7 +45,13 @@ export function ThemeProvider({ initial, children }: { initial: ThemeChoice; chi
     setChoice(next);
     if (remember) {
       startTransition(async () => {
-        await setThemeChoice(next);
+        try {
+          await setThemeChoice(next);
+        } catch (error) {
+          unstable_rethrow(error);
+          // Ohne Netz bleibt die Seite umgeschaltet; nur gemerkt ist die Wahl dann nicht – kein Grund
+          // für die Fehlerseite. Beim nächsten Umschalten wird sie wieder gespeichert.
+        }
       });
     }
   }, []);
@@ -73,12 +82,15 @@ export function ThemeToggle({ className }: { className?: string }) {
 
 /**
  * Die Wahl der Darstellung als Umschalter: System · Hell · Dunkel. Ein echtes Formular –
- * funktioniert auch ohne Skript (dann mit Neuladen); mit Skript wechselt die Seite sofort.
+ * funktioniert auch ohne Skript (dann mit Neuladen); mit Skript wechselt die Seite sofort. Lässt
+ * sich die Wahl gerade nicht merken (kein Netz), sagt es eine kurze Meldung.
  */
 export function ThemeSwitch({ className }: { className?: string }) {
   const { choice, choose } = useTheme();
+  const toast = useToast();
+  const { form } = useSubmitAction(setThemeAction, (message) => toast(message, { tone: "error" }));
   return (
-    <form action={setThemeAction} className={className}>
+    <form {...form} className={className}>
       <div className="seg seg--wide" role="group" aria-label="Darstellung" style={vars({ "--n": THEME_CHOICES.length, "--i": THEME_CHOICES.indexOf(choice) })}>
         {THEME_CHOICES.map((option) => (
           <button

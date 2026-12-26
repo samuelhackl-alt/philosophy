@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { limits } from "@/config/site";
-import { type ActionResult, loginRequired, type ThinkleFormState } from "@/lib/action-result";
+import { type ActionResult, loginRequired, thinkleLoginRequired, type ThinkleFormState } from "@/lib/action-result";
 import { formText } from "@/lib/form-state";
 import { getViewer } from "@/server/auth/viewer";
 import { createThinkle, deletePost, setBookmark, setResonance } from "@/server/posts/mutations";
@@ -28,7 +28,7 @@ const INVALID = { ok: false as const, error: "Das hat nicht geklappt. Bitte lade
  */
 export async function createThinkleAction(_previous: ThinkleFormState, formData: FormData): Promise<ThinkleFormState> {
   const viewer = await getViewer();
-  if (!viewer) return { ok: false, message: "Melde dich an, um eine Thinkle zu teilen." };
+  if (!viewer) return thinkleLoginRequired(formText(formData, "replyToId") !== "");
 
   const parsed = thinkleSchema.safeParse({
     kind: formText(formData, "kind") || "text",

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-import type { BrowserContext, Page } from "@playwright/test";
+import type { BrowserContext, Page, Route } from "@playwright/test";
 
 /**
  * Gemeinsame Hilfen für die Browser-Tests. Jeder Test legt seine eigenen Konten an (eindeutige
@@ -73,6 +73,43 @@ export async function mailLink(page: Page, options: { to: string; contains: stri
     await page.waitForTimeout(250);
   }
   throw new Error(`Keine E-Mail an ${options.to} mit einem Link auf ${options.contains} im Protokoll gefunden.`);
+}
+
+/** Die Meldung eines Formulars, dessen Absenden den Server nicht erreicht hat. */
+export const CONNECTION_FAILED = "Das hat gerade nicht geklappt. Prüf deine Verbindung und versuch es noch einmal.";
+
+function isServerAction(request: { method(): string; headers(): Record<string, string> }): boolean {
+  return request.method() === "POST" && Boolean(request.headers()["next-action"]);
+}
+
+/**
+ * Tut so, als sei inzwischen eine neue Version eingespielt: Jede Server Action dieser Seite trägt
+ * ab jetzt eine Kennung, die der Server nicht kennt – er antwortet wie nach einem Release mit 409.
+ * Der Rückgabewert stellt den alten Zustand wieder her.
+ */
+export async function makeActionsStale(page: Page): Promise<() => Promise<void>> {
+  const handler = async (route: Route) => {
+    const request = route.request();
+    if (!isServerAction(request)) return route.continue();
+    return route.continue({ headers: { ...request.headers(), "next-action": `40${"ab".repeat(20)}` } });
+  };
+  await page.route("**/*", handler);
+  return () => page.unroute("**/*", handler);
+}
+
+/** Hält jede Server Action dieser Seite `ms` Millisekunden auf – so lässt sich sehen, was währenddessen gilt. */
+export async function slowActions(page: Page, ms: number): Promise<() => Promise<void>> {
+  const handler = async (route: Route) => {
+    if (isServerAction(route.request())) await new Promise((resolve) => setTimeout(resolve, ms));
+    return route.continue();
+  };
+  await page.route("**/*", handler);
+  return () => page.unroute("**/*", handler);
+}
+
+/** Fehler der Konsole ohne das, was ein Test ohne Netz und mit veralteter Seite selbst auslöst. */
+export function withoutConnectionNoise(problems: string[]): string[] {
+  return problems.filter((problem) => !/ERR_INTERNET_DISCONNECTED|ERR_FAILED|status of 409|Failed to fetch/.test(problem));
 }
 
 /** Sammelt Fehler aus der Browser-Konsole und Verstöße gegen die Content-Security-Policy. */

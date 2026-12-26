@@ -1,11 +1,10 @@
 "use client";
 
-import { useActionState } from "react";
-
 import { startEssayAction } from "@/app/_actions/essays";
 import type { ButtonSize, ButtonVariant } from "@/components/ui/button";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { initialFormState } from "@/lib/form-state";
+import { useFormAction } from "@/lib/use-form-action";
 
 type StartEssayFormProps = { variant?: ButtonVariant; size?: ButtonSize; className?: string };
 
@@ -15,9 +14,9 @@ type StartEssayFormProps = { variant?: ButtonVariant; size?: ButtonSize; classNa
  * gewöhnliches Formular.
  */
 export function StartEssayForm({ variant = "primary", size, className }: StartEssayFormProps) {
-  const [state, action] = useActionState(startEssayAction, initialFormState);
+  const { state, form } = useFormAction(startEssayAction, initialFormState);
   return (
-    <form className={className ? `startessay ${className}` : "startessay"} action={action}>
+    <form {...form} className={className ? `startessay ${className}` : "startessay"}>
       <SubmitButton variant={variant} size={size} icon="essay">
         Neuen Essay beginnen
       </SubmitButton>

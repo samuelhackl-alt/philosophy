@@ -28,6 +28,11 @@ export function postNoun(post: PostShape): PostNoun {
   return { label: "Thinkle", capital: "Die Thinkle", dative: "dieser Thinkle", accusative: "diese Thinkle" };
 }
 
+/** Die Meldung nach dem Löschen – ein ganzer Satz: „Die Thinkle ist gelöscht.“ */
+export function deletedMessage(post: PostShape): string {
+  return `${postNoun(post).capital} ist gelöscht.`;
+}
+
 /** „Zum Essay ausbauen“ gibt es nur für eine eigene Thinkle, die keine Antwort und kein KI-Beitrag ist. */
 export function canExpandToEssay(post: PostShape): boolean {
   return post.kind !== "essay" && !post.isReply && !post.agentRole;

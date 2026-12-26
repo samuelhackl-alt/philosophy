@@ -5,6 +5,7 @@ import { firstParam } from "@/components/account/logic";
 import { LoginForm } from "@/components/account/login-form";
 import { Page } from "@/components/shell/page";
 import { site } from "@/config/site";
+import { signedOutBySuspension } from "@/server/auth/session";
 import { getViewer } from "@/server/auth/viewer";
 import { safeNextPath } from "@/server/request";
 
@@ -21,9 +22,12 @@ export default async function LoginPage({ searchParams }: Props) {
   // Nur Pfade der eigenen Seite; die Action prüft das Ziel beim Absenden noch einmal.
   const next = safeNextPath(firstParam((await searchParams).weiter), "/");
   if (await getViewer()) redirect(next);
+  // Wen eine Sperre abgemeldet hat, der erfährt hier, warum – nicht erst nach dem nächsten
+  // Anmeldeversuch. Das sieht nur der Browser, der in diesem Konto angemeldet war.
+  const suspended = await signedOutBySuspension();
   return (
-    <Page title="Anmelden" lead="Schön, dass du wieder da bist." width="form">
-      <LoginForm next={next} />
+    <Page title="Anmelden" lead={suspended ? undefined : "Schön, dass du wieder da bist."} width="form">
+      <LoginForm next={next} notice={suspended ? "Du wurdest abgemeldet, weil dein Konto gesperrt ist. Wenn du das für einen Irrtum hältst, wende dich an die Moderation." : undefined} />
     </Page>
   );
 }

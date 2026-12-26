@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState } from "react";
 
 import { type MailFormState, requestPasswordResetAction, resetPasswordAction, verifyEmailAction } from "@/app/_actions/auth";
 import { LinkButton } from "@/components/ui/button";
@@ -10,13 +9,14 @@ import { FormMessage, Notice } from "@/components/ui/notice";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { limits } from "@/config/site";
 import { type FormState, initialFormState } from "@/lib/form-state";
+import { useFormAction } from "@/lib/use-form-action";
 
 import { DevLink } from "./dev-link";
 import { PasswordField } from "./password-field";
 
 /** Passwort vergessen: die Antwort ist immer dieselbe, egal ob es das Konto gibt. */
 export function ForgotPasswordForm() {
-  const [state, action] = useActionState<MailFormState<"email">, FormData>(requestPasswordResetAction, initialFormState);
+  const { state, form } = useFormAction<MailFormState<"email">>(requestPasswordResetAction, initialFormState);
   if (state.ok) {
     return (
       <div className="form">
@@ -30,7 +30,7 @@ export function ForgotPasswordForm() {
     );
   }
   return (
-    <form action={action} className="form" noValidate>
+    <form {...form} className="form" noValidate>
       <FormMessage state={state} />
       <Input
         label="E-Mail-Adresse"
@@ -61,7 +61,7 @@ export function ForgotPasswordForm() {
 
 /** Neues Passwort festlegen. Ist der Link ungültig oder abgelaufen, führt der Weg zu einem neuen. */
 export function ResetPasswordForm({ token }: { token: string }) {
-  const [state, action] = useActionState<FormState<"password" | "token">, FormData>(resetPasswordAction, initialFormState);
+  const { state, form } = useFormAction<FormState<"password" | "token">>(resetPasswordAction, initialFormState);
   // Mit diesem Link geht es nicht weiter (ungültig, abgelaufen, schon benutzt): die Action meldet das am Feld `token`.
   const linkFailed = !state.ok && Boolean(state.errors?.token);
   if (linkFailed) {
@@ -80,7 +80,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
     );
   }
   return (
-    <form action={action} className="form" noValidate>
+    <form {...form} className="form" noValidate>
       <FormMessage state={state} />
       <input type="hidden" name="token" value={token} />
       <PasswordField
@@ -114,7 +114,7 @@ export type VerifyAccountHint = "login" | "switch";
  * bleibt dabei gültig.
  */
 export function VerifyEmailForm({ token, signedIn, hint }: { token: string; signedIn: boolean; hint?: VerifyAccountHint }) {
-  const [state, action] = useActionState<FormState<"account">, FormData>(verifyEmailAction, initialFormState);
+  const { state, form, unsent } = useFormAction<FormState<"account">>(verifyEmailAction, initialFormState);
   if (state.ok) {
     return (
       <div className="form">
@@ -155,7 +155,9 @@ export function VerifyEmailForm({ token, signedIn, hint }: { token: string; sign
       </div>
     );
   }
-  if (state.message) {
+  // Eine Meldung des Servers heißt hier: mit diesem Link geht es nicht weiter. Kam das Absenden gar
+  // nicht an, bleibt der Knopf stehen – der Link ist dann so gültig wie zuvor.
+  if (state.message && !unsent) {
     return (
       <div className="form">
         <Notice tone="error">Dieser Link ist abgelaufen oder wurde schon benutzt.</Notice>
@@ -173,7 +175,8 @@ export function VerifyEmailForm({ token, signedIn, hint }: { token: string; sign
     );
   }
   return (
-    <form action={action} className="form">
+    <form {...form} className="form">
+      <FormMessage state={state} />
       <input type="hidden" name="token" value={token} />
       <div className="form__actions">
         <SubmitButton wide>E-Mail-Adresse bestätigen</SubmitButton>

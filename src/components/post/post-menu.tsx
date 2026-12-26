@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useActionState, useRef, useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 
 import { startEssayAction } from "@/app/_actions/essays";
 import { deletePostAction } from "@/app/_actions/posts";
@@ -14,9 +14,11 @@ import { Menu, MenuButton } from "@/components/ui/menu";
 import { Notice } from "@/components/ui/notice";
 import { useToast } from "@/components/ui/toast";
 import { initialFormState } from "@/lib/form-state";
+import { CONNECTION_FAILED } from "@/lib/submit-failure";
+import { useFormAction } from "@/lib/use-form-action";
 import type { PostView } from "@/server/posts/types";
 
-import { afterDeleteHref, canExpandToEssay, postNoun } from "./post-menu-rules";
+import { afterDeleteHref, canExpandToEssay, deletedMessage, postNoun } from "./post-menu-rules";
 
 type PostMenuProps = {
   post: PostView;
@@ -24,8 +26,6 @@ type PostMenuProps = {
   guest?: boolean;
   className?: string;
 };
-
-const OFFLINE = "Das hat gerade nicht geklappt. Prüf deine Verbindung und versuch es noch einmal.";
 
 /**
  * Das Menü „Mehr“ eines Beitrags: Link kopieren, Melden – und für eigene Beiträge Löschen
@@ -41,7 +41,7 @@ export function PostMenu({ post, guest = false, className }: PostMenuProps) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleting, startDelete] = useTransition();
-  const [essayState, essayAction, essayPending] = useActionState(startEssayAction, initialFormState);
+  const { state: essayState, pending: essayPending, form: essayForm } = useFormAction(startEssayAction, initialFormState);
 
   const noun = postNoun(post);
   const own = post.viewer.isAuthor;
@@ -94,14 +94,14 @@ export function PostMenu({ post, guest = false, className }: PostMenuProps) {
           return;
         }
         setDeleteOpen(false);
-        toast(`${noun.capital} gelöscht.`, { tone: "success" });
+        toast(deletedMessage(post), { tone: "success" });
         // Auf der Seite des Beitrags selbst geht es weiter zum Gespräch davor oder in den Denkraum;
         // in einer Liste verschwindet der Beitrag an Ort und Stelle.
         const next = afterDeleteHref(post, pathname);
         if (next) router.replace(next);
         else router.refresh();
       } catch {
-        setDeleteError(OFFLINE);
+        setDeleteError(CONNECTION_FAILED);
       }
     });
   }
@@ -120,7 +120,7 @@ export function PostMenu({ post, guest = false, className }: PostMenuProps) {
           Link kopieren
         </MenuButton>
         {own && canExpandToEssay(post) ? (
-          <form action={essayAction}>
+          <form {...essayForm}>
             <input type="hidden" name="originId" value={post.id} />
             <MenuButton type="submit" icon="essay" keepOpen aria-busy={essayPending || undefined} aria-disabled={essayPending || undefined} onClick={(event) => (essayPending ? event.preventDefault() : undefined)}>
               Zum Essay ausbauen

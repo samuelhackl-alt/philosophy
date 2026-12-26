@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { signInAs, uniqueName, watchForProblems } from "./support";
+import { CONNECTION_FAILED, makeActionsStale, signInAs, uniqueName, watchForProblems, withoutConnectionNoise } from "./support";
 
 /**
  * Eine Thinkle erstellen: als Text aus dem Blatt, als Audio und Video auf /neu, als Antwort –
@@ -119,6 +119,42 @@ test.describe("Thinkle erstellen", () => {
     await page.goto("/?tab=neu&ansicht=strom");
     await expect(page.locator("article").filter({ hasText: text }).first()).toBeVisible();
     expectNoProblems(problems);
+  });
+
+  test("Teilen im Funkloch und nach einer neuen Version: Blatt und Text bleiben, eine Meldung sagt, was zu tun ist", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("funkloch"));
+    const text = `Ein Gedanke aus dem Funkloch, der nicht verloren gehen darf. ${uniqueName("t")}`;
+
+    await openPage(page, "/");
+    await createLink(page).click();
+    const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
+    const field = sheet.getByRole("textbox", { name: "Dein Gedanke" });
+    await field.fill(text);
+
+    // Kein Netz – nur für diesen einen Klick. Früher ersetzte die Fehlerseite hier die ganze Plattform.
+    await context.setOffline(true);
+    await sheet.getByRole("button", { name: "Teilen" }).click();
+    await expect(sheet.getByRole("alert")).toHaveText(CONNECTION_FAILED);
+    await expect(sheet).toBeVisible();
+    await expect(field).toHaveValue(text);
+    await expect(page.getByRole("heading", { level: 1, name: "Denkraum" })).toBeAttached();
+    await context.setOffline(false);
+
+    // Die Seite ist älter als der Server (neue Version eingespielt): er kennt die Action nicht mehr.
+    const fresh = await makeActionsStale(page);
+    await sheet.getByRole("button", { name: "Teilen" }).click();
+    await expect(sheet.getByRole("alert")).toHaveText("Thinkle wurde gerade aktualisiert. Lade die Seite neu – dein Text bleibt bis dahin hier stehen.");
+    await expect(field).toHaveValue(text);
+    await fresh();
+
+    // Mit Netz geht dasselbe Blatt durch, ohne dass etwas neu getippt wird (hier per Tastatur).
+    await field.press("ControlOrMeta+Enter");
+    await expect(sheet).toBeHidden();
+    await expect(page.locator(".toast").filter({ hasText: "Geteilt" })).toBeVisible();
+    await page.goto("/?tab=neu&ansicht=strom");
+    await expect(page.locator("article").filter({ hasText: text })).toHaveCount(1);
+    expectNoProblems(withoutConnectionNoise(problems));
   });
 
   test("Blatt: Schließen fragt nach, Geschriebenes bleibt für später", async ({ page, context }) => {

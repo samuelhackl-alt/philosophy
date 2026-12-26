@@ -207,9 +207,18 @@ test("ein Konto sperren und entsperren", async ({ page, context, browser }) => {
   await expect(row.getByText("Gesperrt")).toBeVisible();
   await expect(row.getByRole("button", { name: /Entsperren/ })).toBeVisible();
 
-  // die Sitzung des Mitglieds ist beendet
+  // die Sitzung des Mitglieds ist beendet – und die Anmeldeseite sagt ihm, warum
   await memberPage.goto("/einstellungen");
   await expect(memberPage).toHaveURL(/\/anmelden/);
+  const suspendedNotice = memberPage.getByText("Du wurdest abgemeldet, weil dein Konto gesperrt ist. Wenn du das für einen Irrtum hältst, wende dich an die Moderation.");
+  await expect(suspendedNotice).toBeVisible();
+  // ein Browser, der nie in diesem Konto angemeldet war, erfährt davon nichts
+  const strangerContext = await browser.newContext();
+  const strangerPage = await strangerContext.newPage();
+  await strangerPage.goto("/anmelden");
+  await expect(strangerPage.getByRole("heading", { level: 1, name: "Anmelden" })).toBeVisible();
+  await expect(strangerPage.getByText("gesperrt")).toHaveCount(0);
+  await strangerContext.close();
 
   // Filter „Gesperrt“ zeigt das Konto, „Aktiv“ nicht
   await page.getByRole("navigation", { name: "Konten nach Stand" }).getByRole("link", { name: "Aktiv" }).click();
@@ -221,6 +230,10 @@ test("ein Konto sperren und entsperren", async ({ page, context, browser }) => {
   await suspended.getByRole("button", { name: /Entsperren/ }).click();
   await confirmDialog(page, "Konto entsperren?", "Entsperren");
   await expect(page.locator(".modaccount").filter({ hasText: `@${member}` })).toHaveCount(0);
+  // mit der Sperre geht auch der Hinweis
+  await memberPage.goto("/anmelden");
+  await expect(memberPage.getByRole("heading", { level: 1, name: "Anmelden" })).toBeVisible();
+  await expect(suspendedNotice).toHaveCount(0);
 
   // das eigene Konto lässt sich nie sperren
   await page.goto(`/admin?bereich=konten&q=${admin}`);
@@ -246,6 +259,15 @@ test("ein Thema anlegen, umbenennen und entfernen", async ({ page, context }) =>
   await sheet.getByRole("textbox", { name: "Name" }).fill("x");
   await sheet.getByRole("button", { name: "Thema anlegen" }).click();
   await expect(sheet.getByText("Der Name eines Themas braucht mindestens 2 Zeichen.")).toBeVisible();
+  // eine unmögliche Position: der eigene Satz am Feld, nicht die Sprechblase des Browsers –
+  // und das Feld bekommt den Fokus
+  await sheet.getByRole("textbox", { name: "Name" }).fill(name);
+  await sheet.getByRole("textbox", { name: /Position/ }).fill("-1");
+  await sheet.getByRole("button", { name: "Thema anlegen" }).click();
+  await expect(sheet.getByText("Die Position ist eine ganze Zahl ab 0.", { exact: true })).toBeVisible();
+  await expect(sheet.getByRole("textbox", { name: /Position/ })).toBeFocused();
+  await expect(sheet.getByRole("textbox", { name: /Position/ })).toHaveValue("-1");
+  await sheet.getByRole("textbox", { name: /Position/ }).fill("");
 
   await sheet.getByRole("textbox", { name: "Name" }).fill(name);
   await sheet.getByRole("textbox", { name: "Beschreibung" }).fill("Ein Thema nur für den Test. Es verschwindet gleich wieder.");

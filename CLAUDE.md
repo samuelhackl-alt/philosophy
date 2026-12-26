@@ -88,6 +88,12 @@ Leerzeichen ( – ), geschütztes Leerzeichen in „9 Min.“; Zahlen und Daten 
 - Barrierefrei: per Tastatur bedienbar, sichtbarer Fokus, beschriftete Bedienelemente, Überschriften
   in Reihenfolge; Audio und Video tragen immer eine Textbeschreibung.
 - Wenig JavaScript im Browser: Server Components als Standard, `"use client"` nur wo nötig.
+- Formulare mit einer Server Action: nie `useActionState` direkt und nie `<form action={serverAction}>`,
+  sondern `useFormAction(action, initial)` bzw. `useSubmitAction(action)` aus `@/lib/use-form-action`
+  (`<form {...form}>`). Ohne Skript geht das Formular wie bisher an die Action; mit Skript fängt der Hook
+  Funkloch und veraltete Seite (neue Version eingespielt) ab – Text, Aufnahme und offenes Blatt bleiben, eine
+  Meldung aus `@/lib/submit-failure` steht im Formular – und setzt den Fokus ins erste Feld mit
+  `aria-invalid`. `<FormMessage state={state} />` sagt Feldfehler zusätzlich als eine Meldung an.
 - Keine Anfragen an fremde Server (Schriften liegen im Paket), kein Tracking, nur notwendige Cookies.
 
 **Sicherheit.** Uploads werden gestreamt, in der Größe begrenzt, am Dateianfang auf ihren Typ
@@ -197,7 +203,9 @@ in zod-Schemas steht `.max()` vor `.transform()`; Anzeigenamen nur über `displa
 `format.ts` (Zahlen, Daten, „vor 12 Min.“; Tage zählt `calendarDaysBetween`), `share.ts`
 (`openGraphBase`: eine Seite mit eigenem `openGraph` nimmt es mit, sonst fehlt das Vorschaubild),
 `fetch.ts` (`discardBody(response)`: jede Antwort verwerfen, deren Inhalt nicht gelesen wird –
-sonst bleibt die Verbindung im Browser offen). `zod-config.ts`: jedes Modul unter `src/lib`, das zod-Schemas
+sonst bleibt die Verbindung im Browser offen), `use-form-action.ts` (`useFormAction`, `useSubmitAction`,
+`useFocusFirstError`), `submit-failure.ts` (Meldungen für Funkloch und veraltete Seite, auch für die
+Fehlerseiten), `use-online.ts` (`useOnline()`). `zod-config.ts`: jedes Modul unter `src/lib`, das zod-Schemas
 anlegt und auch im Browser läuft, importiert `@/lib/zod-config` (sonst meldet die strenge
 Content-Security-Policy im Betrieb einen `eval`-Versuch).
 
@@ -215,7 +223,7 @@ Content-Security-Policy im Betrieb einen `eval`-Versuch).
 
 **Tests.** Je Bereich eine Datei in `tests/unit` und `tests/e2e`; gemeinsame Hilfen der
 Browser-Tests in `tests/e2e/support.ts` (`signInAs`, `seedDemoContent`, `uniqueName`,
-`watchForProblems`). `npm run test:e2e` startet selbst einen Server mit leerer Datenbank. Gegen ein fertiges Paket:
+`watchForProblems`, `makeActionsStale`, `slowActions`). `npm run test:e2e` startet selbst einen Server mit leerer Datenbank. Gegen ein fertiges Paket:
 `E2E_BASE_URL=… E2E_DATA_DIR=… E2E_SERVER_LOG=<Ausgabe des Servers> npx playwright test --trace off`
 (der Server braucht dafür `SESSION_COOKIE_INSECURE=1 MAIL_LOG_LINKS=1`; `mailLink()` liest Links aus E-Mails dann aus dem Protokoll).
 

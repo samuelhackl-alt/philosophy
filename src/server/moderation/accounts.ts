@@ -3,7 +3,7 @@ import "server-only";
 import { and, eq, sql } from "drizzle-orm";
 
 import { db, schema } from "@/db";
-import { revokeAllSessions } from "@/server/auth/session";
+import { endSessionsBySuspension, forgetSuspensionMarks } from "@/server/auth/session";
 import type { Result } from "@/server/posts/mutations";
 import { clearPresence } from "@/server/presence";
 import { reindexPostsOfAuthor } from "@/server/search/indexer";
@@ -91,8 +91,9 @@ export function listAccounts(adminId: string, filter: AccountFilter = {}): Resul
 }
 
 /**
- * Sperrt ein Konto: alle Sitzungen enden sofort, die Beiträge verschwinden aus der Öffentlichkeit
- * und aus der Suche (sie bleiben gespeichert). Niemand sperrt sich selbst oder ein anderes
+ * Sperrt ein Konto: alle Sitzungen enden sofort (die Anmeldeseite sagt dem Mitglied danach, warum
+ * es abgemeldet ist), die Beiträge verschwinden aus der Öffentlichkeit und aus der Suche (sie
+ * bleiben gespeichert). Niemand sperrt sich selbst oder ein anderes
  * Mitglied der Moderation.
  */
 export function suspendAccount(userId: string, adminId: string): Result {
@@ -116,7 +117,7 @@ export function suspendAccount(userId: string, adminId: string): Result {
       .where(and(eq(reports.targetType, "user"), eq(reports.targetId, userId), eq(reports.status, "open")))
       .run();
   });
-  revokeAllSessions(userId);
+  endSessionsBySuspension(userId);
   clearPresence(userId);
   reindexPostsOfAuthor(userId);
   return { ok: true };
@@ -129,6 +130,7 @@ export function reinstateAccount(userId: string, adminId: string): Result {
   if (!target) return fail("Dieses Konto gibt es nicht mehr.");
   if (target.status === "active") return { ok: true };
   db.update(users).set({ status: "active", updatedAt: Date.now() }).where(eq(users.id, userId)).run();
+  forgetSuspensionMarks(userId);
   reindexPostsOfAuthor(userId);
   return { ok: true };
 }

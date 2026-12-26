@@ -892,7 +892,8 @@ a.action {
   gap: 8px;
   margin: 0 0 8px;
   padding-right: 10px;
-  color: var(--danger-ink);
+  /* --danger, nicht --danger-ink: das ist die Schrift auf rotem Grund und hier unsichtbar */
+  color: var(--danger);
   font: 400 13.5px/1.45 var(--font-ui);
 }
 .replybar__msg .ico {

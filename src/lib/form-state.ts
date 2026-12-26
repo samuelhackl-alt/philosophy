@@ -24,6 +24,17 @@ export function fieldErrors<Field extends string>(error: z.ZodError): Partial<Re
   return result;
 }
 
+/**
+ * Die Meldung zum ganzen Formular, wenn die Action nur einzelne Felder beanstandet (`errors` ohne
+ * `message`): Wer nicht sieht, was sich unter den Feldern getan hat, erfährt so, dass etwas fehlt.
+ * `null`, wenn kein Feld beanstandet ist.
+ */
+export function fieldErrorSummary(errors: Partial<Record<string, string>> | null | undefined): string | null {
+  const count = errors ? Object.values(errors).filter(Boolean).length : 0;
+  if (count === 0) return null;
+  return count === 1 ? "Eine Angabe stimmt noch nicht. Der Hinweis steht beim Feld." : `${count} Angaben stimmen noch nicht. Die Hinweise stehen bei den Feldern.`;
+}
+
 /** Liest ein Textfeld aus FormData; Dateien und fehlende Felder werden zu "". */
 export function formText(formData: FormData, name: string): string {
   const value = formData.get(name);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 
 import { changePasswordAction, deleteAccountAction, revokeOtherSessionsAction, revokeSessionAction } from "@/app/_actions/settings";
 import { Badge } from "@/components/ui/badge";
@@ -11,14 +11,15 @@ import { SubmitButton } from "@/components/ui/submit-button";
 import { limits } from "@/config/site";
 import type { ActionResult } from "@/lib/action-result";
 import { type FormState, initialFormState } from "@/lib/form-state";
+import { useFormAction } from "@/lib/use-form-action";
 
 import { PasswordField } from "./password-field";
 
 /** Passwort ändern. Nach dem Speichern sind beide Felder wieder leer. */
 export function ChangePasswordForm({ username }: { username: string }) {
-  const [state, action] = useActionState<FormState<"current" | "password">, FormData>(changePasswordAction, initialFormState);
+  const { state, form } = useFormAction<FormState<"current" | "password">>(changePasswordAction, initialFormState);
   return (
-    <form action={action} className="form" noValidate>
+    <form {...form} className="form" noValidate>
       {/* Für Passwort-Manager: zu welchem Konto das neue Passwort gehört. */}
       <input type="text" name="username" autoComplete="username" value={username} readOnly hidden />
       <PasswordField label="Aktuelles Passwort" name="current" autoComplete="current-password" required maxLength={limits.passwordMax} error={state.errors?.current} />
@@ -125,7 +126,7 @@ export function SessionList({ sessions }: { sessions: SessionItem[] }) {
 /** Konto löschen: erst die Rückfrage im Dialog, dort das Passwort, dann endgültig. */
 export function DeleteAccount({ username }: { username: string }) {
   const [open, setOpen] = useState(false);
-  const [state, action] = useActionState<FormState<"password">, FormData>(deleteAccountAction, initialFormState);
+  const { state, form } = useFormAction<FormState<"password">>(deleteAccountAction, initialFormState);
   const password = useRef<HTMLInputElement>(null);
 
   // Nach einem falschen Passwort zurück ins Feld.
@@ -137,7 +138,7 @@ export function DeleteAccount({ username }: { username: string }) {
     <>
       <Button onClick={() => setOpen(true)}>Konto löschen …</Button>
       <Dialog open={open} onClose={() => setOpen(false)} title="Konto endgültig löschen?" initialFocus={password}>
-        <form action={action} className="form" noValidate>
+        <form {...form} className="form" noValidate>
           <p className="form__note">Das lässt sich nicht rückgängig machen. Gib zur Bestätigung dein Passwort ein.</p>
           <input type="text" name="username" autoComplete="username" value={username} readOnly hidden />
           <PasswordField ref={password} label="Passwort" name="password" autoComplete="current-password" required maxLength={limits.passwordMax} error={state.errors?.password} />

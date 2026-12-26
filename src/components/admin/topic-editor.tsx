@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { saveTopicAction, type TopicField } from "@/app/admin/actions";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { SubmitButton } from "@/components/ui/submit-button";
 import { useToast } from "@/components/ui/toast";
 import { TopicDot } from "@/components/ui/topic";
 import type { FormState } from "@/lib/form-state";
+import { useFormAction } from "@/lib/use-form-action";
 
 export type EditableTopic = { id: string; name: string; description: string; hue: number; position: number };
 
@@ -59,7 +60,7 @@ export function TopicEditor({ topic, nameMax, descriptionMax }: TopicEditorProps
 }
 
 function TopicForm({ topic, nameMax, descriptionMax, onDone }: TopicEditorProps & { onDone: () => void }) {
-  const [state, formAction] = useActionState(saveTopicAction, initial);
+  const { state, form } = useFormAction(saveTopicAction, initial);
   const [name, setName] = useState(topic?.name ?? "");
   const [hue, setHue] = useState(topic?.hue ?? 210);
   const [hueText, setHueText] = useState(String(topic?.hue ?? 210));
@@ -77,7 +78,9 @@ function TopicForm({ topic, nameMax, descriptionMax, onDone }: TopicEditorProps 
   const shownName = name.trim() || "Neues Thema";
 
   return (
-    <form action={formAction} className="form modtopicform">
+    // noValidate: Die Regeln prüft der Server und meldet sie mit eigenen Sätzen am Feld – nicht die
+    // Sprechblase des Browsers in dessen Sprache.
+    <form {...form} className="form modtopicform" noValidate>
       <input type="hidden" name="id" value={topic?.id ?? ""} />
       <Input
         label="Name"
