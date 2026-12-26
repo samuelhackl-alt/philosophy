@@ -21,7 +21,7 @@
     border-radius: 7px;
     background: var(--space);
     color: var(--ink-3);
-    font: 500 11.5px/1 var(--font-ui);
+    font: 500 var(--t-xs) / 1 var(--font-ui);
     letter-spacing: 0.02em;
     pointer-events: none;
   }
@@ -165,12 +165,12 @@
 .palette__sub .badge--ki {
   height: 16px;
   padding: 0 4px;
-  font-size: 10.5px;
+  font-size: var(--t-xs);
 }
 .palette__demo {
   height: 18px;
   padding: 0 7px;
-  font-size: 11px;
+  font-size: var(--t-xs);
 }
 .palette__tag {
   color: var(--ink-3);
@@ -228,7 +228,7 @@
     border: 1px solid var(--line-2);
     border-radius: 6px;
     color: var(--ink-2);
-    font: 500 11.5px/1 var(--font-ui);
+    font: 500 var(--t-xs) / 1 var(--font-ui);
   }
   .palette__foot-key {
     margin-left: auto;

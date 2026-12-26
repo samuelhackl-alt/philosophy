@@ -114,8 +114,11 @@
 }
 .root__head {
   display: flex;
+  /* Am schmalen Telefon rücken Kennzeichen und „Folgen“ in eine zweite Zeile, statt den Namen
+     auf wenige Buchstaben zu kürzen. */
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 4px 12px;
   min-height: 56px;
   padding-top: 4px;
 }
@@ -124,8 +127,12 @@
   align-items: center;
   gap: 12px;
   min-width: 0;
-  flex: 1;
+  /* Platz, den der Name mindestens bekommt: Bild 40 px + Abstand 12 px + gut acht Buchstabenbreiten */
+  flex: 1 1 calc(52px + 8.5em);
   min-height: 44px;
+}
+.root__head > .btn {
+  margin-left: auto;
 }
 .root__name {
   display: block;
@@ -146,10 +153,14 @@
 .root__who .root__id {
   flex: 1;
 }
+/* Ein langer Name bekommt eine zweite Zeile, bevor er gekürzt wird. */
 .root__name {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 /* Ein längerer Gedanke steht ohne Blase: groß, in der Serife, linksbündig. */
 .root__thought {
@@ -420,7 +431,7 @@ a.action {
   gap: 10px;
   min-height: 22px;
   color: var(--ink-2);
-  font: 500 11.5px/1 var(--font-machine);
+  font: 500 var(--t-xs) / 1 var(--font-machine);
   letter-spacing: .05em;
   text-transform: uppercase;
 }
@@ -967,7 +978,7 @@ body:has(.replybar) {
 }
 .themabubble span {
   color: var(--ink-2);
-  font: 400 11.5px/1 var(--font-ui);
+  font: 400 var(--t-xs) / 1 var(--font-ui);
 }
 
 /* Ab 700 px steht die Antwortleiste im Fluss der Seite: ein ruhiger Kasten, der am unteren

@@ -251,3 +251,8 @@ export function essayListState(item: { status: "draft" | "published" | "hidden";
 export function displayTitle(title: string): string {
   return cleanLine(title) || "Ohne Titel";
 }
+
+/** Titel der Seite im Editor: der Entwurf zuerst – so lassen sich mehrere offene Entwürfe und die Übersicht unterscheiden. */
+export function editorPageTitle(title: string): string {
+  return `${displayTitle(title)} – Essay schreiben`;
+}

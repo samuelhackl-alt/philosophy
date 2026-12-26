@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { adminHref, joinList, openReportsLead, parseAdminQuery, removeSummaryText, seedSummaryText } from "@/components/admin/params";
+import { ADMIN_AREAS, adminHref, adminTitle, joinList, openReportsLead, parseAdminQuery, removeSummaryText, seedSummaryText } from "@/components/admin/params";
+import { scrollToShow } from "@/components/ui/tabs-scroll";
 
 describe("Adressen der Moderation", () => {
   it("fällt bei unbekannten Angaben auf die Voreinstellung zurück", () => {
@@ -56,5 +57,36 @@ describe("Texte der Moderation", () => {
   it("fasst das Entfernen zusammen", () => {
     expect(removeSummaryText({ people: 0, thinkles: 0, essays: 0 })).toContain("keine Beispielinhalte");
     expect(removeSummaryText({ people: 14, thinkles: 78, essays: 8 })).toMatch(/^Entfernt: 14\sBeispielprofile, 78\sThinkles und 8\sEssays –/);
+  });
+});
+
+describe("Reiter in einer schmalen Reihe (Moderation am kleinen Telefon)", () => {
+  // Fünf Reiter, zusammen 404 px breit, in einer 320 px breiten Reihe (iPhone SE): „Betrieb“ liegt bei 341–388.
+  const row = { viewport: 320, content: 404 };
+
+  it("rollt den gewählten Reiter ins Bild, wenn er außerhalb liegt", () => {
+    const left = scrollToShow({ ...row, start: 341, size: 47 });
+    expect(left).toBe(84);
+    // Danach steht er ganz im sichtbaren Ausschnitt.
+    expect(341 - left).toBeGreaterThanOrEqual(0);
+    expect(341 + 47 - left).toBeLessThanOrEqual(320);
+  });
+
+  it("stellt einen Reiter in der Mitte der Reihe mittig", () => {
+    expect(scrollToShow({ viewport: 320, content: 800, start: 400, size: 60 })).toBe(270);
+  });
+
+  it("rollt nicht über die Enden hinaus und nicht, wenn alles Platz hat", () => {
+    expect(scrollToShow({ ...row, start: 16, size: 90 })).toBe(0);
+    expect(scrollToShow({ viewport: 393, content: 393, start: 300, size: 47 })).toBe(0);
+    expect(scrollToShow({ viewport: 1440, content: 404, start: 341, size: 47 })).toBe(0);
+  });
+});
+
+describe("Titel der Moderation", () => {
+  it("nennt den Bereich zuerst – jeder der fünf Bereiche hat seinen eigenen Titel", () => {
+    expect(adminTitle("meldungen")).toBe("Meldungen – Moderation");
+    expect(adminTitle("betrieb")).toBe("Betrieb – Moderation");
+    expect(new Set(ADMIN_AREAS.map(adminTitle)).size).toBe(ADMIN_AREAS.length);
   });
 });

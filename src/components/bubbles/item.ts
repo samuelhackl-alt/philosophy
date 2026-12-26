@@ -17,7 +17,7 @@ export type BubbleItem = {
   who: string;
   /** der Gedanke, die Beschreibung der Aufnahme oder der Titel des Essays */
   text: string;
-  /** vollständige Beschriftung für Screenreader */
+  /** Beschriftung für Screenreader: Gedanke, Art, Verfasserin, Resonanz (davor setzt `bubbleName` das Sichtbare) */
   label: string;
   /** Farbton des ersten Themas; null = ohne Thema (Grundton) */
   hue: number | null;
@@ -46,19 +46,33 @@ function bubbleText(post: PostView): string {
 }
 
 /**
- * Beschriftung einer Blase: wer, was, der Anfang des Gedankens, die Resonanz –
- * „Emil Varga, Audio, 1 Minute 42 Sekunden: Über das Zögern. 96 Resonanz, 4 Antworten.“
+ * Beschriftung einer Blase: der Anfang des Gedankens, was es ist und von wem, die Resonanz –
+ * „Über das Zögern. Audio von Emil Varga, 1 Minute 42 Sekunden. 96 Resonanz, 4 Antworten.“
+ * Der Gedanke steht vorn, weil er auch in der Blase steht (siehe `bubbleName`).
  */
 export function bubbleLabel(post: PostView): string {
   const kind = post.kind;
-  let what = KIND_WORD[kind];
+  let what = `${KIND_WORD[kind]} von ${post.author.displayName}`;
   if ((kind === "audio" || kind === "video") && post.media && post.media.durationMs > 0) what += `, ${spokenDuration(post.media.durationMs)}`;
   if (kind === "essay" && post.essay) what += `, ${plural(post.essay.readingMinutes, "Minute", "Minuten")} Lesezeit`;
   const text = excerpt(bubbleText(post), 160);
   const closed = /[.!?…“"]$/.test(text) ? text : `${text}.`;
   const counts = [`${formatNumber(post.resonanceCount)} Resonanz`];
   if (post.replyCount > 0) counts.push(plural(post.replyCount, "Antwort", "Antworten"));
-  return `${post.author.displayName}, ${what}${text ? `: ${closed}` : "."} ${counts.join(", ")}.`;
+  return `${text ? `${closed} ` : ""}${what}. ${counts.join(", ")}.`;
+}
+
+/**
+ * Name einer Blase für Screenreader und Sprachsteuerung. Er beginnt mit genau dem, was in der
+ * Blase zu lesen ist – Name und Dauer, so wie das Feld sie gesetzt hat (`shown`; null = noch
+ * nicht gesetzt, alles steht da) –, dann folgt die Beschriftung. Wer „H. Brandt“ oder den Anfang
+ * des Gedankens sieht und ausspricht, trifft damit die Blase.
+ */
+export function bubbleName(item: Pick<BubbleItem, "who" | "mediaLabel" | "label">, shown: { who: string; mediaLabel: boolean } | null): string {
+  const who = shown ? shown.who : item.who;
+  const media = item.mediaLabel && (shown ? shown.mediaLabel : true) ? item.mediaLabel : "";
+  const seen = [who, media].filter(Boolean).join(", ");
+  return seen ? `${seen}: ${item.label}` : item.label;
 }
 
 export function toBubbleItem(post: PostView): BubbleItem {

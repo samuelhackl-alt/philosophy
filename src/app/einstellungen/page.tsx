@@ -90,7 +90,7 @@ export default async function SettingsPage() {
           <Avatar name={profile.displayName} userId={viewer.id} avatarVersion={profile.avatarVersion} size={72} />
         </AvatarEditor>
         <ProfileForm initial={{ displayName: profile.displayName, tagline: profile.tagline, bio: profile.bio, website: profile.website }} />
-        <p className="form__note">
+        <p className="form__note account-links">
           <Link className="link" href={`/koepfe/${profile.username}`}>
             Dein Profil ansehen
           </Link>

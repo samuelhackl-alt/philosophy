@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { bubbleLabel, shortName, toBubbleItem, toBubbleItems } from "@/components/bubbles/item";
+import { bubbleLabel, bubbleName, shortName, toBubbleItem, toBubbleItems } from "@/components/bubbles/item";
 import {
   BUBBLE,
+  BUBBLE_TYPE,
   FIELD,
   type Measure,
   bubbleBase,
@@ -293,8 +294,58 @@ describe("Text in einer Kugel", () => {
     expect(large.textSize).toBeGreaterThan(small.textSize);
     expect(small.cut).toBe(true);
     expect(small.lines[small.lines.length - 1]!.endsWith("…")).toBe(true);
-    expect(small.textSize).toBeGreaterThanOrEqual(11.5);
+    expect(small.textSize).toBeGreaterThanOrEqual(12);
     expect(large.textSize).toBeLessThanOrEqual(15.5);
+  });
+
+  it("setzt nichts kleiner als 12 px – auch nicht Name und Dauer in der kleinsten Blase", () => {
+    const content = { who: "M. Castellan", text: "Wenn ein Programm schreibt, wer spricht dann, und wer steht dafür ein?", media: { wave: false, label: "5\u00a0Min." } };
+    for (let r = 20; r <= 85; r++) {
+      const fit = fitBubble(r, content, fonts, measure);
+      expect(fit.textSize).toBeGreaterThanOrEqual(BUBBLE_TYPE.min);
+      expect(fit.whoSize).toBeGreaterThanOrEqual(BUBBLE_TYPE.min);
+      expect(fit.mediaSize).toBeGreaterThanOrEqual(BUBBLE_TYPE.min);
+    }
+    expect(BUBBLE_TYPE.min).toBe(12);
+  });
+
+  it("kürzt oder verbirgt den Namen, wo die Blase zu klein ist, statt ihn zu verkleinern", () => {
+    const content = { who: "M. Castellan", text: "Wenn ein Programm schreibt, wer spricht dann, und wer steht dafür ein?", media: null };
+    const large = fitBubble(66, content, fonts, measure);
+    expect(large.who).toBe("M. Castellan");
+    // Mit jedem Schritt kleiner wird der Name höchstens kürzer: erst ganz, dann der Nachname, dann nichts.
+    const seen: string[] = [];
+    for (let r = 66; r >= 30; r--) {
+      const fit = fitBubble(r, content, fonts, measure);
+      if (seen[seen.length - 1] !== fit.who) seen.push(fit.who);
+      // Wer den Namen zeigt, zeigt auch den Gedanken.
+      if (fit.who) expect(fit.lines.length).toBeGreaterThan(0);
+    }
+    expect(seen).toEqual(["M. Castellan", "Castellan", ""]);
+    // Die kleinste Blase im Feld (70 px) zeigt den Gedanken – ohne Namen, aber lesbar.
+    const smallest = fitBubble(35, content, fonts, measure);
+    expect(smallest.lines.length).toBeGreaterThanOrEqual(2);
+    // Ein einzelner Name lässt sich nicht kürzen: er steht ganz da oder gar nicht.
+    const single = { ...content, who: "Platon" };
+    expect(fitBubble(66, single, fonts, measure).who).toBe("Platon");
+    expect(["Platon", ""]).toContain(fitBubble(36, single, fonts, measure).who);
+  });
+
+  it("lässt in einer kleinen Blase die Dauer weg, das Zeichen der Aufnahme bleibt", () => {
+    const content = { who: "E. Varga", text: "Über das Zögern – und warum es keine Schwäche ist.", media: { wave: true, label: "1:42" } };
+    const large = fitBubble(66, content, fonts, measure);
+    expect(large.mediaLabel).toBe(true);
+    const small = fitBubble(38, content, fonts, measure);
+    expect(small.mediaLabel).toBe(false);
+    expect(small.mediaHeight).toBe(16);
+    expect(small.lines.length).toBeGreaterThan(0);
+  });
+
+  it("merkt sich, wo ein Wort über zwei Zeilen läuft", () => {
+    const fit = fitBubble(50, { who: "", text: "Die Aufmerksamkeitsökonomie verändert unser Gespräch", media: null }, fonts, measure);
+    expect(fit.hyphenated).toHaveLength(fit.lines.length);
+    fit.lines.forEach((line, index) => expect(fit.hyphenated[index]).toBe(line.endsWith("-")));
+    expect(fit.hyphenated).toContain(true);
   });
 
   it("lässt bei Aufnahmen Platz für die Medienzeile", () => {
@@ -357,15 +408,53 @@ describe("Vom Beitrag zur Blase", () => {
     expect(shortName("")).toBe("");
   });
 
-  it("beschriftet eine Blase mit Verfasserin, Art, Anfang und Resonanz", () => {
-    expect(bubbleLabel(post())).toBe("Helene Brandt, Thinkle: Eine Antwort, die nichts kostet, ist noch kein Wissen. 248 Resonanz, 17\u00a0Antworten.");
+  it("beschriftet eine Blase mit Anfang, Art, Verfasserin und Resonanz", () => {
+    expect(bubbleLabel(post())).toBe("Eine Antwort, die nichts kostet, ist noch kein Wissen. Thinkle von Helene Brandt. 248 Resonanz, 17\u00a0Antworten.");
     const audio = post({ kind: "audio", body: "Über das Zögern", media: { id: "m1", kind: "audio", durationMs: 102_000, width: null, height: null, peaks: [0.2, 0.8], hasPoster: false, status: "ready" }, replyCount: 1, resonanceCount: 96 });
-    expect(bubbleLabel(audio)).toBe("Helene Brandt, Audio, 1 Minute 42 Sekunden: Über das Zögern. 96 Resonanz, 1\u00a0Antwort.");
+    expect(bubbleLabel(audio)).toBe("Über das Zögern. Audio von Helene Brandt, 1 Minute 42 Sekunden. 96 Resonanz, 1\u00a0Antwort.");
     const essay = post({ kind: "essay", body: "Auszug", essay: { slug: "die-maschine", title: "Die Maschine, die nicht zweifelt", subtitle: "", readingMinutes: 9 }, replyCount: 0, href: "/essay/die-maschine" });
-    expect(bubbleLabel(essay)).toBe("Helene Brandt, Essay, 9\u00a0Minuten Lesezeit: Die Maschine, die nicht zweifelt. 248 Resonanz.");
+    expect(bubbleLabel(essay)).toBe("Die Maschine, die nicht zweifelt. Essay von Helene Brandt, 9\u00a0Minuten Lesezeit. 248 Resonanz.");
     // Ein Essay mit der Mindestlänge: Einzahl, nicht „1 Minuten“.
     const short = post({ kind: "essay", body: "Auszug", essay: { slug: "kurz", title: "Kurz gedacht", subtitle: "", readingMinutes: 1 }, replyCount: 0, href: "/essay/kurz" });
-    expect(bubbleLabel(short)).toBe("Helene Brandt, Essay, 1\u00a0Minute Lesezeit: Kurz gedacht. 248 Resonanz.");
+    expect(bubbleLabel(short)).toBe("Kurz gedacht. Essay von Helene Brandt, 1\u00a0Minute Lesezeit. 248 Resonanz.");
+  });
+
+  it("nennt eine Blase so, wie sie zu lesen ist: der Name beginnt mit dem sichtbaren Text", () => {
+    const item = toBubbleItem(post());
+    expect(bubbleName(item, null)).toBe("H. Brandt: Eine Antwort, die nichts kostet, ist noch kein Wissen. Thinkle von Helene Brandt. 248 Resonanz, 17\u00a0Antworten.");
+    expect(bubbleName(item, { who: "Brandt", mediaLabel: false })).toBe("Brandt: Eine Antwort, die nichts kostet, ist noch kein Wissen. Thinkle von Helene Brandt. 248 Resonanz, 17\u00a0Antworten.");
+    expect(bubbleName(item, { who: "", mediaLabel: false })).toBe(item.label);
+    const audio = toBubbleItem(post({ kind: "audio", body: "Über das Zögern", media: { id: "m1", kind: "audio", durationMs: 102_000, width: null, height: null, peaks: [0.2, 0.8], hasPoster: false, status: "ready" } }));
+    expect(bubbleName(audio, { who: "H. Brandt", mediaLabel: true })).toMatch(/^H\. Brandt, 1:42: Über das Zögern\. Audio von Helene Brandt, 1 Minute 42 Sekunden\./);
+    expect(bubbleName(audio, { who: "H. Brandt", mediaLabel: false })).toMatch(/^H\. Brandt: Über das Zögern\./);
+    expect(bubbleName(audio, { who: "", mediaLabel: true })).toMatch(/^1:42: Über das Zögern\./);
+  });
+
+  it("hält das Sichtbare Wort für Wort im Namen (Sprachsteuerung): in jeder Größe, auch mit getrenntem Wort", () => {
+    // Wie die Prüfregel „label-content-name-mismatch“: die Wörter des sichtbaren Textes stehen
+    // zusammenhängend und in derselben Reihenfolge im Namen.
+    const tokens = (text: string) => text.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
+    const contains = (name: string[], label: string[]) => name.some((_, at) => label.every((word, index) => name[at + index] === word));
+    const posts = [
+      post({ body: "Die Aufmerksamkeitsökonomie verändert, worüber wir überhaupt noch miteinander sprechen können." }),
+      post({ kind: "audio", body: "Über das Zögern – und warum es keine Schwäche ist.", media: { id: "m1", kind: "audio", durationMs: 102_000, width: null, height: null, peaks: null, hasPoster: false, status: "ready" } }),
+      post({ kind: "essay", body: "Auszug", essay: { slug: "x", title: "Die Maschine, die nicht zweifelt", subtitle: "", readingMinutes: 9 } }),
+    ];
+    let hyphens = 0;
+    for (const entry of posts) {
+      const item = toBubbleItem(entry);
+      for (let r = 30; r <= 85; r++) {
+        const fit = fitBubble(r, { who: item.who, text: item.text, media: item.mediaLabel ? { wave: item.kind === "audio", label: item.mediaLabel } : null }, fonts, measure);
+        // So setzt das Feld die Blase: Name, Dauer, Zeilen – ein getrenntes Wort läuft ohne Lücke weiter.
+        let visible = `${fit.who} ${fit.mediaLabel && item.mediaLabel ? item.mediaLabel : ""} `;
+        fit.lines.forEach((line, index) => {
+          if (fit.hyphenated[index]) hyphens++;
+          visible += fit.hyphenated[index] ? line.slice(0, -1) : `${line} `;
+        });
+        expect(contains(tokens(bubbleName(item, fit)), tokens(visible)), `r=${r}: „${visible}“ in „${bubbleName(item, fit)}“`).toBe(true);
+      }
+    }
+    expect(hyphens).toBeGreaterThan(0);
   });
 
   it("gibt dem Feld, was es braucht: Farbton, Wellenform, Standbild", () => {

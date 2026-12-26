@@ -8,6 +8,7 @@ import {
   checkShare,
   chooseByHand,
   composeHref,
+  composeTitle,
   composeLinkQuery,
   counterAnnouncement,
   countCaption,
@@ -503,5 +504,18 @@ describe("Der Verlaufseintrag des Blatts", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("Titel der Seite /neu", () => {
+  it("unterscheidet die drei Formen und die Antwort", () => {
+    expect(composeTitle("text", false)).toBe("Thinkle erstellen");
+    expect(composeTitle("audio", false)).toBe("Thinkle als Audio erstellen");
+    expect(composeTitle("video", false)).toBe("Thinkle als Video erstellen");
+    expect(composeTitle("text", true)).toBe("Antworten");
+    expect(composeTitle("audio", true)).toBe("Mit Audio antworten");
+    expect(composeTitle("video", true)).toBe("Mit Video antworten");
+    const all = (["text", "audio", "video"] as const).flatMap((mode) => [composeTitle(mode, false), composeTitle(mode, true)]);
+    expect(new Set(all).size).toBe(6);
   });
 });

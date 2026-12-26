@@ -5,6 +5,7 @@ import {
   checklistReady,
   displayTitle,
   draftKey,
+  editorPageTitle,
   essayListState,
   hasUnsavedWork,
   mapPastedHeadings,
@@ -276,5 +277,14 @@ describe("Übersicht „Entwürfe“", () => {
     expect(displayTitle("")).toBe("Ohne Titel");
     expect(displayTitle("   ")).toBe("Ohne Titel");
     expect(displayTitle("  Über das Zögern ")).toBe("Über das Zögern");
+  });
+});
+
+describe("Titel der Seite im Editor", () => {
+  it("beginnt mit dem Titel des Entwurfs – so unterscheiden sich offene Entwürfe und die Übersicht", () => {
+    expect(editorPageTitle("Freiheit ohne Alternative")).toBe("Freiheit ohne Alternative – Essay schreiben");
+    expect(editorPageTitle("  Zwei   Wörter ")).toBe("Zwei Wörter – Essay schreiben");
+    expect(editorPageTitle("")).toBe("Ohne Titel – Essay schreiben");
+    expect(editorPageTitle("x")).not.toBe("Essay schreiben");
   });
 });

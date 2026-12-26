@@ -12,6 +12,8 @@ type AccountMenuProps = {
   viewer: Viewer;
   /** Inhalt und Klasse des Auslösers (Profilbild in der oberen Leiste, Name in der Navigation) */
   trigger: ReactNode;
+  /** Der Auslöser zeigt den Namen als Text: dann heißt er so, wie er aussieht (siehe <Menu>) */
+  triggerHasText?: boolean;
   triggerClassName?: string;
   align?: "start" | "end";
   side?: "down" | "up";
@@ -20,9 +22,9 @@ type AccountMenuProps = {
 };
 
 /** Alles rund um das eigene Konto: Profil, eigene Inhalte, Einstellungen, Darstellung, Abmelden. */
-export function AccountMenu({ viewer, trigger, triggerClassName, align, side, compact = false }: AccountMenuProps) {
+export function AccountMenu({ viewer, trigger, triggerHasText, triggerClassName, align, side, compact = false }: AccountMenuProps) {
   return (
-    <Menu label={`Konto von ${viewer.displayName}`} trigger={trigger} triggerClassName={triggerClassName} align={align} side={side}>
+    <Menu label={`Konto von ${viewer.displayName}`} trigger={trigger} triggerHasText={triggerHasText} triggerClassName={triggerClassName} align={align} side={side}>
       <div className="menu__head">
         <Avatar name={viewer.displayName} userId={viewer.id} avatarVersion={viewer.avatarVersion} size={40} />
         <div>

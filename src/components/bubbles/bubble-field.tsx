@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 import { Rings } from "@/components/post/rings";
 import { cx, vars } from "@/components/ui/cx";
@@ -10,7 +10,7 @@ import { hashString } from "@/components/ui/seed";
 import { waveValues } from "@/components/ui/waveform";
 import { resamplePeaks } from "@/lib/media/peaks";
 
-import type { BubbleItem } from "./item";
+import { type BubbleItem, bubbleName } from "./item";
 import {
   type BubbleFit,
   type BubbleFonts,
@@ -362,17 +362,36 @@ export function BubbleField({ items, invite = null, label = "Thinkles als Blasen
 }
 
 /** Platzhalter für Blasen ohne gesetzten Text (die Einladung). */
-const EMPTY_FIT: BubbleFit = { textSize: 12, lineHeight: 14, whoSize: 10, whoLineHeight: 13, whoGap: 2, mediaHeight: 0, mediaGap: 0, bars: 11, lines: [], cut: false };
+const EMPTY_FIT: BubbleFit = {
+  textSize: 12,
+  lineHeight: 14.5,
+  who: "",
+  whoSize: 12,
+  whoLineHeight: 15,
+  whoGap: 2,
+  mediaHeight: 0,
+  mediaGap: 0,
+  mediaSize: 12,
+  mediaLabel: false,
+  bars: 11,
+  lines: [],
+  hyphenated: [],
+  cut: false,
+};
 
 function Bubble({ item, index, fit }: { item: BubbleItem; index: number; fit: BubbleFit | null }) {
   const bars = fit?.bars ?? 11;
+  // Was in der Blase steht, entscheidet das Feld nach ihrer Größe: Name ganz, gekürzt oder gar nicht,
+  // Dauer mit oder ohne Zahl. Vor dem Setzen (und ohne Skript) steht alles da.
+  const who = fit ? fit.who : item.who;
+  const showMediaLabel = fit ? fit.mediaLabel : true;
   const style = vars({ "--i": index, "--rot": hashString(item.id) % 360, ...(item.hue === null ? {} : { "--h": item.hue }) });
   return (
     <Link
       className={cx("bubble", `bubble--${item.kind}`, item.poster && "bubble--poster")}
       href={item.href}
       style={style}
-      aria-label={item.label}
+      aria-label={bubbleName(item, fit)}
       draggable={false}
       data-kind={item.kind}
       data-fit={fit ? "" : undefined}
@@ -387,9 +406,13 @@ function Bubble({ item, index, fit }: { item: BubbleItem; index: number; fit: Bu
         ) : null}
         {item.kind === "essay" ? <Rings seed={item.id} width={140} height={140} k={22} cx={0.8} cy={0.14} anchor="xMidYMid" className="bubble__rings" /> : null}
         <span className="bubble__in" aria-hidden="true">
-          <span className="bubble__who" style={fit ? { fontSize: fit.whoSize, lineHeight: `${fit.whoLineHeight}px`, marginBottom: fit.whoGap } : undefined}>
-            {item.who}
-          </span>
+          {/* Die Leerzeichen zwischen den Teilen sieht man nicht (Flex). Sie trennen die Wörter für alles,
+              was den sichtbaren Text mit dem Namen der Blase vergleicht (Sprachsteuerung, Prüfwerkzeuge). */}
+          {who ? (
+            <span className="bubble__who" style={fit ? { fontSize: fit.whoSize, lineHeight: `${fit.whoLineHeight}px`, marginBottom: fit.whoGap } : undefined}>
+              {who}
+            </span>
+          ) : null}{" "}
           {item.mediaLabel ? (
             <span className="bubble__media" style={fit ? { height: fit.mediaHeight, marginBottom: fit.mediaGap } : undefined}>
               {item.kind === "audio" ? (
@@ -408,15 +431,22 @@ function Bubble({ item, index, fit }: { item: BubbleItem; index: number; fit: Bu
               ) : (
                 <Icon name="essay" />
               )}
-              <span className="num">{item.mediaLabel}</span>
+              {showMediaLabel ? <span className="num">{item.mediaLabel}</span> : null}
             </span>
-          ) : null}
+          ) : null}{" "}
           {fit ? (
-            fit.lines.map((line, lineIndex) => (
-              <span key={lineIndex} className="bubble__ln" style={{ fontSize: fit.textSize, lineHeight: `${fit.lineHeight}px` }}>
-                {line}
-              </span>
-            ))
+            fit.lines.map((line, lineIndex) => {
+              // Ein getrenntes Wort: der Trennstrich kommt aus dem Stylesheet, damit das Wort im Text ganz bleibt.
+              const hyphenated = fit.hyphenated[lineIndex] === true;
+              return (
+                <Fragment key={lineIndex}>
+                  <span className={cx("bubble__ln", hyphenated && "bubble__ln--hy")} style={{ fontSize: fit.textSize, lineHeight: `${fit.lineHeight}px` }}>
+                    {hyphenated ? line.slice(0, -1) : line}
+                  </span>
+                  {hyphenated ? null : " "}
+                </Fragment>
+              );
+            })
           ) : (
             <span className="bubble__text">{item.text}</span>
           )}
@@ -432,7 +462,7 @@ function InviteBubble({ href, index, fitted }: { href: string; index: number; fi
       className="bubble bubble--invite"
       href={href}
       style={vars({ "--i": index, "--rot": 170 })}
-      aria-label="Thinkle erstellen: Was geht dir durch den Kopf?"
+      aria-label="Dein Gedanke? Thinkle erstellen: Was geht dir durch den Kopf?"
       draggable={false}
       data-kind="invite"
       data-fit={fitted ? "" : undefined}

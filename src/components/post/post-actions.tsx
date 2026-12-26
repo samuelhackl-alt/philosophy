@@ -14,6 +14,8 @@ import { formatNumber, plural } from "@/lib/format";
 import { excerpt } from "@/lib/text";
 import type { PostView } from "@/server/posts/types";
 
+import { resonanceName } from "./post-menu-rules";
+
 type PostActionsProps = {
   post: PostView;
   /** true für Gäste: Resonanz und Bibliothek öffnen gleich die Einladung zum Konto */
@@ -113,11 +115,10 @@ export function PostActions({ post, guest = false, layout = "row", className }: 
             type="button"
             className="action reso"
             aria-pressed={resonance.on}
-            aria-label={resonance.on ? `Resonanz zurücknehmen. Jetzt ${formatNumber(count)}.` : `Resonanz geben. Bisher ${formatNumber(count)}.`}
+            aria-label={resonanceName(resonance.on, count)}
             onClick={resonance.toggle}
           >
-            {orbNumber}
-            <span>Resonanz</span>
+            {orbNumber} <span>Resonanz</span>
           </button>
         )}
         <a className="action" href="#antworten">
@@ -165,12 +166,12 @@ export function PostActions({ post, guest = false, layout = "row", className }: 
           type="button"
           className="reso"
           aria-pressed={resonance.on}
-          aria-label={resonance.on ? `Resonanz zurücknehmen. Jetzt ${formatNumber(count)}.` : `Resonanz geben. Bisher ${formatNumber(count)}.`}
+          aria-label={resonanceName(resonance.on, count)}
           onClick={resonance.toggle}
         >
           <span className="reso__orb glass glass--s" style={orb}>
             <span className="num">{formatNumber(count)}</span>
-          </span>
+          </span>{" "}
           Resonanz
         </button>
       )}

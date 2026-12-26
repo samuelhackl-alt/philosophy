@@ -14,7 +14,11 @@ import { toMediaStatus } from "@/server/media/store";
 
 import { MediaProbe } from "./media-probe";
 
-export const metadata: Metadata = { title: "Stilprobe Aufnahmen", robots: { index: false } };
+/** Im Betrieb gibt es diese Adresse nicht: dann trägt sie auch den Titel der Seite „Nicht gefunden“. */
+export function generateMetadata(): Metadata {
+  if (process.env.NODE_ENV === "production") return { title: "Nicht gefunden", robots: { index: false, follow: false } };
+  return { title: "Stilprobe Aufnahmen", robots: { index: false } };
+}
 
 /**
  * Probe der Aufnahme-Bausteine: Audio und Video aufnehmen, hochladen, vorbereiten, abspielen.

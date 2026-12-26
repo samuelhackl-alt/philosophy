@@ -76,12 +76,38 @@ test("ohne Moderationsrechte gibt es keinen Zugang", async ({ page, context }) =
   await signInAs(context, uniqueName("mitglied"));
   const response = await page.goto("/admin");
   expect(response?.status()).toBe(404);
+  // … auch im Titel des Fensters: nichts verrät, dass es hier eine Moderation gibt
+  await expect(page).toHaveTitle(/^Nicht gefunden – /);
   await expect(page.getByRole("heading", { level: 1, name: "Moderation" })).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "Bereiche der Moderation" })).toHaveCount(0);
   for (const area of ["beitraege", "themen", "konten", "betrieb"]) {
     const other = await page.request.get(`/admin?bereich=${area}`);
     expect(other.status()).toBe(404);
   }
+});
+
+test("am schmalen Telefon steht der gewählte Bereich im Blick, jeder Bereich hat seinen eigenen Titel", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  await signInAs(context, uniqueName("leitung"), { admin: true });
+  await page.setViewportSize({ width: 320, height: 568 });
+  const areas = [
+    ["meldungen", "Meldungen"],
+    ["beitraege", "Beiträge"],
+    ["themen", "Themen"],
+    ["konten", "Konten"],
+    ["betrieb", "Betrieb"],
+  ] as const;
+  for (const [area, label] of areas) {
+    await page.goto(`/admin?bereich=${area}`);
+    await expect(page).toHaveTitle(new RegExp(`^${label} – Moderation – `));
+    const current = page.getByRole("navigation", { name: "Bereiche der Moderation" }).locator("[aria-current]");
+    await expect(current).toHaveText(new RegExp(label));
+    // ganz zu sehen, nicht nur angeschnitten – auch der letzte Reiter, der sonst rechts aus dem Bild liefe
+    await expect(current).toBeInViewport({ ratio: 1 });
+    // die Seite selbst rollt dabei nicht zur Seite
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  }
+  expectNoProblems(problems);
 });
 
 test("Meldung mit KI-Empfehlung: Veto bestätigen, Beitrag ist weg, wieder einblenden", async ({ page, context, browser }) => {

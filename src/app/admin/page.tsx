@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 import { AccountsArea } from "@/components/admin/accounts-area";
 import { OperationsArea } from "@/components/admin/operations-area";
-import { ADMIN_AREAS, ADMIN_PATH, adminAreaLabels, adminHref, openReportsLead, parseAdminQuery } from "@/components/admin/params";
+import { ADMIN_AREAS, ADMIN_PATH, adminAreaLabels, adminHref, adminTitle, openReportsLead, parseAdminQuery } from "@/components/admin/params";
 import { PostsArea } from "@/components/admin/posts-area";
 import { ReportsArea } from "@/components/admin/reports-area";
 import { type AdminTopic, TopicsArea } from "@/components/admin/topics-area";
@@ -13,7 +13,7 @@ import { Tabs } from "@/components/ui/tabs";
 import { site } from "@/config/site";
 import { formatDateTime } from "@/lib/format";
 import { aiEnabled, latestReviewFor, type ModerationReviewView } from "@/server/ai";
-import { requireAdmin } from "@/server/auth/viewer";
+import { getViewer, requireAdmin } from "@/server/auth/viewer";
 import { lastMailFailure } from "@/server/mail";
 import { ffmpegAvailable } from "@/server/media/ffmpeg";
 import { countOpenReports, listAccounts, listHiddenPosts, listReports, listTopicsForAdmin, TOPIC_DESCRIPTION_MAX, TOPIC_NAME_MAX } from "@/server/moderation";
@@ -22,16 +22,26 @@ import { listTopics } from "@/server/topics";
 
 import { getOperations } from "./operations";
 
-export const metadata: Metadata = {
-  title: "Moderation",
-  description: `Der Bereich der Moderation von ${site.name}: Meldungen entscheiden, ausgeblendete Beiträge, Themen, Konten und Betrieb.`,
-  alternates: { canonical: ADMIN_PATH },
-  robots: { index: false, follow: false },
-};
-
 const ACCOUNTS_PER_PAGE = 20;
 
 type AdminPageProps = { searchParams: Promise<Record<string, string | string[] | undefined>> };
+
+/**
+ * Wer keine Moderationsrechte hat, bekommt die Seite „Nicht gefunden“ – mit deren Titel: sonst
+ * verriete schon die Titelzeile, dass es unter dieser Adresse eine Moderation gibt. Mit Rechten
+ * trägt jeder Bereich seinen eigenen Titel („Meldungen – Moderation“).
+ */
+export async function generateMetadata({ searchParams }: AdminPageProps): Promise<Metadata> {
+  const viewer = await getViewer();
+  if (!viewer?.isAdmin) return { title: "Nicht gefunden", robots: { index: false, follow: false } };
+  const { area } = parseAdminQuery(await searchParams);
+  return {
+    title: adminTitle(area),
+    description: `Der Bereich der Moderation von ${site.name}: Meldungen entscheiden, ausgeblendete Beiträge, Themen, Konten und Betrieb.`,
+    alternates: { canonical: ADMIN_PATH },
+    robots: { index: false, follow: false },
+  };
+}
 
 /**
  * Der Bereich der Moderation. Fünf Bereiche als Reiter (?bereich=): Meldungen, Beiträge, Themen,

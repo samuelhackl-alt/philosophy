@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { POLL_MS, quotaText, regenerationText } from "@/components/agent/agent-rules";
-import { afterDeleteHref, canExpandToEssay, deletedMessage, postNoun, postTitle, remainingChars } from "@/components/post/post-menu-rules";
+import { afterDeleteHref, canExpandToEssay, deletedMessage, postNoun, postTitle, remainingChars, resonanceName } from "@/components/post/post-menu-rules";
 import { excerpt } from "@/lib/text";
 
 /** Regeln der Thinkle-Seite und des Gesprächs, die ohne Oberfläche auskommen. */
@@ -109,6 +109,16 @@ describe("remainingChars", () => {
   it("zeigt bei kleinen Grenzen mindestens die letzten 20 Zeichen an", () => {
     expect(remainingChars(79, 100).show).toBe(false);
     expect(remainingChars(80, 100).show).toBe(true);
+  });
+});
+
+describe("resonanceName", () => {
+  it("sagt, was der Knopf tut, und enthält Wort für Wort, was auf ihm steht (Zahl und „Resonanz“)", () => {
+    // Auf dem Knopf steht „8 Resonanz“: wer das ausspricht (Sprachsteuerung), muss ihn damit treffen.
+    expect(resonanceName(false, 8)).toBe("Resonanz geben. Bisher 8 Resonanz.");
+    expect(resonanceName(true, 9)).toBe("Resonanz zurücknehmen. Jetzt 9 Resonanz.");
+    expect(resonanceName(false, 1234)).toContain("1.234 Resonanz");
+    expect(resonanceName(false, 0)).toBe("Resonanz geben. Bisher 0 Resonanz.");
   });
 });
 

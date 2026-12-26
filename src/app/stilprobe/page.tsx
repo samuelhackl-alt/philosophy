@@ -25,7 +25,11 @@ import { TopicChip, TopicDot, TopicList, TopicMark, type TopicLike } from "@/com
 import { site } from "@/config/site";
 import { formatNumber } from "@/lib/format";
 
-export const metadata: Metadata = { title: "Stilprobe", robots: { index: false } };
+/** Im Betrieb gibt es diese Adresse nicht: dann trägt sie auch den Titel der Seite „Nicht gefunden“. */
+export function generateMetadata(): Metadata {
+  if (process.env.NODE_ENV === "production") return { title: "Nicht gefunden", robots: { index: false, follow: false } };
+  return { title: "Stilprobe", robots: { index: false } };
+}
 
 const sections = [
   ["farben", "Farben"],
@@ -76,8 +80,7 @@ const uiSizes: Array<[token: string, use: string]> = [
   ["--t-l", "Formulartext (nie kleiner)"],
   ["--t-m", "Grundgröße"],
   ["--t-s", "Beschriftungen, kleine Knöpfe"],
-  ["--t-xs", "Meta, Hinweise"],
-  ["--t-2xs", "Tab-Leiste"],
+  ["--t-xs", "Meta, Hinweise, Kennzeichen, Tab-Leiste (kleiner wird nichts gesetzt)"],
 ];
 
 /* Themen der Stilprobe: feste Beispiele, unabhängig von der Datenbank */
@@ -550,10 +553,10 @@ export default async function Stilprobe({ searchParams }: StilprobeProps) {
                 </a>
                 <TopicList topics={topics.slice(0, 2)} />
                 <footer className="post__foot">
-                  <button className="reso" type="button" aria-pressed="false" aria-label="Resonanz geben. Bisher 248.">
+                  <button className="reso" type="button" aria-pressed="false" aria-label="Resonanz geben. Bisher 248 Resonanz.">
                     <span className="reso__orb glass glass--s">
                       <span className="num">248</span>
-                    </span>
+                    </span>{" "}
                     Resonanz
                   </button>
                   <a className="replies" href="#beitraege">

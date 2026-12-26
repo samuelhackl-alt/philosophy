@@ -207,6 +207,7 @@
   margin-top: var(--s-2);
   color: var(--ink);
   font: 400 var(--th-s) / 1.45 var(--font-thought);
+  overflow-wrap: anywhere;
 }
 
 /* ---------- Empfehlung der KI-Moderation: eckig und in Mono ---------- */
@@ -223,7 +224,7 @@
   gap: 10px;
   min-height: 22px;
   color: var(--ink-2);
-  font: 500 11.5px/1.2 var(--font-machine);
+  font: 500 var(--t-xs) / 1.2 var(--font-machine);
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
@@ -266,7 +267,7 @@
 }
 .modki__facts dt {
   color: var(--ink-2);
-  font: 500 11px/1.4 var(--font-machine);
+  font: 500 var(--t-xs) / 1.4 var(--font-machine);
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
@@ -371,6 +372,22 @@
   min-height: var(--tap);
   margin: -10px 0;
   color: inherit;
+}
+/* Ein kurzer Name („KI“) ist schmaler als 44 px: die Tippfläche reicht seitlich etwas weiter. */
+.modtopic__name a,
+.modaccount__name a,
+.modtarget__name a {
+  position: relative;
+  /* ein Name ohne Leerzeichen bricht um, statt die Seite zu verbreitern */
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modtopic__name a::after,
+.modaccount__name a::after,
+.modtarget__name a::after {
+  content: "";
+  position: absolute;
+  inset: 0 -10px;
 }
 .modtopic__desc {
   max-width: 40em;

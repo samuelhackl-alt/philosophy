@@ -71,6 +71,8 @@
   font: 400 var(--th-m) / 1.38 var(--font-thought);
   color: var(--ink);
   text-wrap: pretty;
+  /* Eine lange Adresse oder ein Wort ohne Leerzeichen bricht um, statt die Seite zu verbreitern. */
+  overflow-wrap: anywhere;
 }
 .profil__bio {
   max-width: 36em;

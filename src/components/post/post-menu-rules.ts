@@ -1,3 +1,4 @@
+import { formatNumber } from "@/lib/format";
 import type { PostView } from "@/server/posts/types";
 
 /**
@@ -67,4 +68,13 @@ export function postTitle(post: Pick<PostView, "kind" | "body" | "isReply" | "ag
 export function remainingChars(used: number, limit: number): { left: number; show: boolean; over: boolean } {
   const left = limit - used;
   return { left, show: left <= Math.max(20, Math.round(limit * 0.15)), over: left < 0 };
+}
+
+/**
+ * Name des Knopfs „Resonanz“ für Screenreader und Sprachsteuerung: zuerst, was er tut, dann der
+ * Stand. Was sichtbar auf dem Knopf steht („8 Resonanz“), kommt darin Wort für Wort vor – wer es
+ * ausspricht, trifft den Knopf.
+ */
+export function resonanceName(given: boolean, count: number): string {
+  return given ? `Resonanz zurücknehmen. Jetzt ${formatNumber(count)} Resonanz.` : `Resonanz geben. Bisher ${formatNumber(count)} Resonanz.`;
 }

@@ -49,6 +49,12 @@ export function parseComposeQuery(source: QuerySource): ComposeQuery {
   };
 }
 
+/** Titel der Seite /neu: je Form und für eine Antwort ein eigener. */
+export function composeTitle(mode: ComposeMode, reply: boolean): string {
+  if (reply) return mode === "audio" ? "Mit Audio antworten" : mode === "video" ? "Mit Video antworten" : "Antworten";
+  return mode === "audio" ? "Thinkle als Audio erstellen" : mode === "video" ? "Thinkle als Video erstellen" : "Thinkle erstellen";
+}
+
 /** Die Adresse zu einer Absicht – für Links, die den Composer öffnen. */
 export function composeHref(query: Partial<ComposeQuery> = {}): string {
   const params = new URLSearchParams();

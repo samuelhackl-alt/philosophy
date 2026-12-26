@@ -118,7 +118,7 @@ description, alternates: { canonical } }` oder `generateMetadata`.
 vor `motion.css`. Tokens in `tokens.css`: Farben `--space --space-2 --surface --ink --ink-2 --ink-3
 --line --line-2 --field-line --accent --accent-ink --accent-soft --live --danger --danger-ink
 --danger-soft`; Schrift `--font-thought` (Serif, für Gedanken), `--font-ui`, `--font-machine` (KI);
-Größen `--t-2xs…--t-xl`, `--th-s…--th-4xl`; Abstände `--s-1…--s-16`; Radien `--r-pill | field |
+Größen `--t-xs…--t-xl` (12 px ist die Untergrenze: kürzen statt verkleinern), `--th-s…--th-4xl`; Abstände `--s-1…--s-16`; Radien `--r-pill | field |
 media | pop | sheet | machine`; `--tap` (44 px), `--gutter`. Themenfarbe: `style={vars({ "--h":
 topic.hue })}`. Breiten: unter 700 Telefon, 700–1179 eine Spalte, ab 1180 mit Seitennavigation.
 Rund = Mensch, eckig = Maschine (KI). `/stilprobe` (nur Entwicklung) zeigt alle Bausteine.
@@ -226,7 +226,7 @@ Content-Security-Policy im Betrieb einen `eval`-Versuch).
 
 **Tests.** Je Bereich eine Datei in `tests/unit` und `tests/e2e`; gemeinsame Hilfen der
 Browser-Tests in `tests/e2e/support.ts` (`signInAs`, `seedDemoContent`, `uniqueName`,
-`watchForProblems`, `makeActionsStale`, `slowActions`). `npm run test:e2e` startet selbst einen Server mit leerer Datenbank. Gegen ein fertiges Paket:
+`watchForProblems`, `makeActionsStale`, `slowActions`, `accountMenu` – der sichtbare Auslöser des Kontomenüs). `npm run test:e2e` startet selbst einen Server mit leerer Datenbank. Gegen ein fertiges Paket:
 `E2E_BASE_URL=… E2E_DATA_DIR=… E2E_SERVER_LOG=<Ausgabe des Servers> npx playwright test --trace off`
 (der Server braucht dafür `SESSION_COOKIE_INSECURE=1 MAIL_LOG_LINKS=1`; `mailLink()` liest Links aus E-Mails dann aus dem Protokoll).
 

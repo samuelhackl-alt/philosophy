@@ -52,6 +52,9 @@ export function Avatar({ name, userId, avatarVersion, size = 32, label, classNam
         // Das Bild kommt vom eigenen Server (/api/avatar) und ist schon auf 256 px verkleinert.
         // eslint-disable-next-line @next/next/no-img-element
         <img src={`/api/avatar/${userId}?v=${avatarVersion}`} alt="" width={size} height={size} loading="lazy" decoding="async" />
+      ) : size === 20 ? (
+        // Auf der kleinsten Scheibe hat bei 12 px nur ein Buchstabe Platz: kürzen statt verkleinern.
+        (Array.from(initials(name))[0] ?? "")
       ) : (
         initials(name)
       )}

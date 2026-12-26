@@ -17,6 +17,11 @@ export const adminAreaLabels: Record<AdminArea, string> = {
   betrieb: "Betrieb",
 };
 
+/** Titel der Seite je Bereich („Meldungen – Moderation“): fünf Bereiche, fünf Titel. */
+export function adminTitle(area: AdminArea): string {
+  return `${adminAreaLabels[area]} – Moderation`;
+}
+
 export type ReportQueue = "offen" | "erledigt";
 export type AccountStatusFilter = "alle" | "aktiv" | "gesperrt";
 

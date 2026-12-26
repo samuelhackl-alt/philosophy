@@ -72,6 +72,27 @@ test("ein Gast sieht das Gespräch und Einladungen statt Formularen", async ({ p
   expectNoProblems(problems);
 });
 
+test("am schmalen Telefon steht der Name über der Thinkle ganz da, der Knopf heißt, wie er aussieht", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(`/t/${thinkleId}`);
+
+  // Kennzeichen und „Folgen“ rücken unter den Namen, statt ihn auf wenige Buchstaben zu kürzen
+  const name = page.locator(".root__head .root__name");
+  await expect(name).toBeVisible();
+  // (die Höhe einer Zeile ist kein ganzer Pixel: ein Pixel Rundung zählt nicht, eine fehlende Zeile schon)
+  const cut = await name.evaluate((node) => node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight + 1);
+  expect(cut, "der Name ist abgeschnitten").toBe(false);
+  await expect(page.locator(".root__head").getByRole("button", { name: /folgen$/ })).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  // Was auf dem Knopf steht, steht auch in seinem Namen – in derselben Reihenfolge (Sprachsteuerung)
+  const resonance = page.locator("article.root").getByRole("button", { name: /Resonanz geben/ });
+  const label = (await resonance.getAttribute("aria-label")) ?? "";
+  const shown = (await resonance.innerText()).replace(/\s+/g, " ").trim();
+  expect(shown).toMatch(/^\d[\d.]* Resonanz$/);
+  expect(label).toContain(shown);
+});
+
 test("ein Mitglied antwortet, gibt Resonanz, meldet und löscht die eigene Antwort", async ({ page, context }) => {
   const problems = watchForProblems(page);
   await signInAs(context, uniqueName("gespraech"));

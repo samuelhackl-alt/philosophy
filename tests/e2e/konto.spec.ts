@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { CONNECTION_FAILED, mailLink, signInAs, slowActions, uniqueName, watchForProblems, withoutConnectionNoise } from "./support";
+import { CONNECTION_FAILED, accountMenu, mailLink, signInAs, slowActions, uniqueName, watchForProblems, withoutConnectionNoise } from "./support";
 
 /**
  * Die Kontoseiten von Anfang bis Ende: Konto erstellen, Themen wählen, abmelden, anmelden,
@@ -20,7 +20,7 @@ function relevant(problems: string[]): string[] {
 
 async function signOut(page: Page): Promise<void> {
   await page.goto("/");
-  await page.locator("summary[aria-label^='Konto von']:visible").first().click();
+  await accountMenu(page).click();
   await page.getByRole("button", { name: "Abmelden" }).click();
   await expect(page.getByRole("link", { name: "Anmelden" }).first()).toBeVisible();
 }
@@ -344,6 +344,31 @@ test("Anzeigename: Unsichtbares und umgedrehte Schrift fallen weg, Namen der Pla
   await page.reload();
   await expect(name).toHaveValue("nitsuA adA");
   expect(relevant(problems)).toEqual([]);
+});
+
+test("Ein Name und eine Kurzzeile aus einem einzigen langen Wort verbreitern am schmalen Telefon keine Seite", async ({ page, context }) => {
+  const username = uniqueName("wort");
+  await signInAs(context, username);
+  const longName = "Donaudampfschifffahrtsgesellschaftskapitänswitwenk";
+  const longLine = "Rindfleischetikettierungsüberwachungsaufgabenübertragungsgesetzesnovellierungsentwurfsvorlage";
+  await page.goto("/einstellungen");
+  await page.getByLabel("Anzeigename").fill(longName);
+  await page.getByLabel("Kurzzeile").fill(longLine);
+  await page.getByRole("button", { name: "Profil speichern" }).click();
+  await expect(page.getByText("Dein Profil ist gespeichert.")).toBeVisible();
+
+  await page.setViewportSize({ width: 320, height: 568 });
+  for (const path of [`/koepfe/${username}`, `/koepfe/${username}/folgende`, `/koepfe/${username}/folgt`, "/einstellungen"]) {
+    await page.goto(path);
+    await expect(page.locator("h1")).toHaveCount(1);
+    const tooWide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(tooWide, `${path} ist breiter als das Telefon`).toBe(false);
+  }
+  // Name und Kurzzeile stehen ganz da: umbrochen, nicht abgeschnitten
+  await page.goto(`/koepfe/${username}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(longName);
+  await expect(page.locator(".profil__tagline")).toHaveText(longLine);
+  expect(await page.locator(".profil__tagline").evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(false);
 });
 
 test("E-Mail-Adresse bestätigen braucht einen Klick; ein falscher Link sagt, wie es weitergeht", async ({ page }) => {

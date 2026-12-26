@@ -378,7 +378,13 @@ export function chordAt(radius: number, a: number, b: number): number {
   return reach >= radius ? 0 : 2 * Math.sqrt(radius * radius - reach * reach);
 }
 
-export type LensLine = { words: string[]; width: number; room: number };
+export type LensLine = {
+  words: string[];
+  width: number;
+  room: number;
+  /** die Zeile endet mit einem Trennstrich: das Wort läuft in der nächsten Zeile weiter */
+  hyphenated?: boolean;
+};
 export type LensResult = { lines: LensLine[]; shown: number; cut: boolean };
 
 const ELLIPSIS = "\u00a0…";
@@ -432,6 +438,7 @@ export function lensLines(words: string[], font: string, widths: number[], allow
     const room = widths[line]!;
     const current: string[] = [];
     let width = 0;
+    let hyphenated = false;
     while (index < queue.length) {
       const word = queue[index]!;
       const wordWidth = measure(word, font);
@@ -455,6 +462,7 @@ export function lensLines(words: string[], font: string, widths: number[], allow
           current.push(head);
           width = before + measure(head, font);
           queue[index] = chars.slice(point).join("");
+          hyphenated = true;
         }
       }
       break;
@@ -464,7 +472,7 @@ export function lensLines(words: string[], font: string, widths: number[], allow
       stuck = true;
       break;
     }
-    lines.push({ words: current, width, room });
+    lines.push({ words: current, width, room, hyphenated });
   }
   if (lines.length === 0) return null;
   const cut = stuck || index < queue.length;
@@ -476,6 +484,7 @@ export function lensLines(words: string[], font: string, widths: number[], allow
       last.words.pop();
       index--;
     }
+    last.hyphenated = false;
     if (last.words.length === 0) return null;
     last.words[last.words.length - 1] = last.words[last.words.length - 1]!.replace(/[,;:–]$/, "");
     last.width = measure(last.words.join(" "), font) + ellipsis;
@@ -494,72 +503,130 @@ export type BubbleContent = {
 
 export type BubbleFonts = { thought: string; ui: string };
 
+/** Kleinste Schrift in einer Blase: darunter ist am Telefon nichts mehr zu lesen. */
+export const BUBBLE_TYPE = { min: 12 } as const;
+
 export type BubbleFit = {
   textSize: number;
   lineHeight: number;
+  /** Name, wie er in der Blase steht: ganz („H. Brandt“), nur der Nachname oder leer (kein Platz) */
+  who: string;
   whoSize: number;
   whoLineHeight: number;
   whoGap: number;
   /** Höhe der Medienzeile und ihr Abstand zum Text (0 ohne Medienzeile) */
   mediaHeight: number;
   mediaGap: number;
+  /** Schriftgröße von Dauer bzw. Lesezeit – und ob sie neben dem Zeichen Platz hat */
+  mediaSize: number;
+  mediaLabel: boolean;
   /** Zahl der Balken der kleinen Wellenform */
   bars: number;
   /** fertige Zeilen; die letzte trägt „…“, wenn gekürzt wurde. Leer, wenn kein Wort passt. */
   lines: string[];
+  /** je Zeile: endet sie mit einem Trennstrich, weil das Wort in der nächsten weiterläuft? */
+  hyphenated: boolean[];
   cut: boolean;
 };
 
 /**
  * Text in einer Blase vom Radius `r`: oben der Name, dann (bei Aufnahmen) die Medienzeile,
  * dann so viele Wörter, wie die Sehnen des Kreises fassen, zuletzt „…“.
+ *
+ * Nichts wird kleiner als 12 px gesetzt. Reicht der Platz nicht für Name, Dauer und wenigstens
+ * zwei Zeilen des Gedankens, fällt zuerst das Beiwerk weg – erst der Anfangsbuchstabe des
+ * Vornamens, dann die Dauer, dann der Name: der Gedanke selbst bleibt lesbar. Wer geschrieben
+ * hat, steht weiter in der Beschriftung der Blase (`bubbleName`).
  */
 export function fitBubble(r: number, content: BubbleContent, fonts: BubbleFonts, measure: Measure): BubbleFit {
   const inner = r - Math.max(7, r * 0.145);
-  const textSize = Math.round(clamp(10.3 + (r - 42) * 0.112, 11.5, 15.5) * 10) / 10;
+  const textSize = Math.round(clamp(10.3 + (r - 42) * 0.112, BUBBLE_TYPE.min, 15.5) * 10) / 10;
   const lineHeight = Math.round(textSize * 1.19 * 2) / 2;
-  const whoSize = textSize < 12.2 ? 9.5 : textSize < 13.6 ? 10 : 10.5;
-  const whoLineHeight = Math.round(whoSize * 1.3);
+  const whoSize = BUBBLE_TYPE.min;
+  const whoLineHeight = 15;
   const whoGap = textSize < 12.5 ? 2 : 3;
+  const mediaSize = BUBBLE_TYPE.min;
   const mediaHeight = content.media ? 16 : 0;
   const mediaGap = content.media ? (textSize < 12.5 ? 3 : 4) : 0;
   const textFont = `400 ${textSize}px ${fonts.thought}`;
   const whoFont = `500 ${whoSize}px ${fonts.ui}`;
-  const whoWidth = measure(content.who, whoFont) + whoSize * 0.012 * content.who.length + 2;
   const bars = r < 50 ? 8 : r < 60 ? 11 : 14;
-  let mediaWidth = 0;
-  if (content.media) {
-    const glyph = content.media.wave ? 11 + 5 + bars * 3 - 1.5 + 5 : 22 + 5;
-    mediaWidth = glyph + measure(content.media.label, `600 9.5px ${fonts.ui}`) + 2;
-  }
-
+  const glyphWidth = content.media ? (content.media.wave ? 11 + 5 + bars * 3 - 1.5 : 22) : 0;
+  const labelWidth = content.media ? 5 + measure(content.media.label, `600 ${mediaSize}px ${fonts.ui}`) : 0;
   const words = content.text.split(" ").filter(Boolean);
-  let best: { score: number; result: LensResult } | null = null;
-  for (let count = 6; count >= 1; count--) {
-    const height = whoLineHeight + whoGap + (mediaHeight ? mediaHeight + mediaGap : 0) + count * lineHeight;
-    const top = -height / 2;
-    if (height > 2 * inner * 0.94) continue;
-    if (chordAt(inner, top, top + whoLineHeight) < whoWidth) continue;
-    let y = top + whoLineHeight + whoGap;
-    if (mediaHeight) {
-      if (chordAt(inner, y, y + mediaHeight) < mediaWidth) continue;
-      y += mediaHeight + mediaGap;
+
+  /** Bester Satz für diesen Namen (leer = ohne Namenszeile), mit oder ohne Dauer. */
+  const attempt = (who: string, withLabel: boolean): LensResult | null => {
+    const whoHeight = who ? whoLineHeight + whoGap : 0;
+    const whoWidth = who ? measure(who, whoFont) + whoSize * 0.012 * who.length + 2 : 0;
+    const mediaWidth = content.media ? glyphWidth + (withLabel ? labelWidth : 0) + 2 : 0;
+    let best: { score: number; result: LensResult } | null = null;
+    for (let count = 6; count >= 1; count--) {
+      const height = whoHeight + (mediaHeight ? mediaHeight + mediaGap : 0) + count * lineHeight;
+      const top = -height / 2;
+      if (height > 2 * inner * 0.94) continue;
+      if (who && chordAt(inner, top, top + whoLineHeight) < whoWidth) continue;
+      let y = top + whoHeight;
+      if (mediaHeight) {
+        if (chordAt(inner, y, y + mediaHeight) < mediaWidth) continue;
+        y += mediaHeight + mediaGap;
+      }
+      const widths: number[] = [];
+      for (let line = 0; line < count; line++) widths.push(chordAt(inner, y + line * lineHeight, y + (line + 1) * lineHeight) - 2);
+      const result = lensLines(words, textFont, widths, true, measure);
+      if (!result) continue;
+      const last = result.lines[result.lines.length - 1]!;
+      // Ein einzelnes kurzes Wort vor dem „…“ sieht verloren aus: lieber eine Zeile weniger.
+      const orphan = result.cut && result.lines.length > 1 && last.words.length === 1 && last.width < last.room * 0.62;
+      const score = result.shown - (orphan ? 1.6 : 0) - result.lines.length * 0.01;
+      if (!best || score > best.score) best = { score, result };
     }
-    const widths: number[] = [];
-    for (let line = 0; line < count; line++) widths.push(chordAt(inner, y + line * lineHeight, y + (line + 1) * lineHeight) - 2);
-    const result = lensLines(words, textFont, widths, true, measure);
+    return best ? best.result : null;
+  };
+
+  // Von „alles“ bis „nur der Gedanke“. Die erste Fassung, die genug vom Gedanken zeigt, gilt.
+  const surname = content.who.includes(" ") ? content.who.slice(content.who.lastIndexOf(" ") + 1) : "";
+  const hasLabel = content.media !== null;
+  const variants: Array<{ who: string; label: boolean }> = [{ who: content.who, label: hasLabel }];
+  if (surname) variants.push({ who: surname, label: hasLabel });
+  if (hasLabel) {
+    variants.push({ who: content.who, label: false });
+    if (surname) variants.push({ who: surname, label: false });
+    variants.push({ who: "", label: true });
+  }
+  variants.push({ who: "", label: false });
+
+  let chosen: { who: string; label: boolean; result: LensResult } | null = null;
+  for (const variant of variants) {
+    const result = attempt(variant.who, variant.label);
     if (!result) continue;
-    const last = result.lines[result.lines.length - 1]!;
-    // Ein einzelnes kurzes Wort vor dem „…“ sieht verloren aus: lieber eine Zeile weniger.
-    const orphan = result.cut && result.lines.length > 1 && last.words.length === 1 && last.width < last.room * 0.62;
-    const score = result.shown - (orphan ? 1.6 : 0) - result.lines.length * 0.01;
-    if (!best || score > best.score) best = { score, result };
+    const enough = !result.cut || result.lines.length >= 2;
+    if (enough) {
+      chosen = { who: variant.who, label: variant.label, result };
+      break;
+    }
+    if (!chosen || result.shown > chosen.result.shown) chosen = { who: variant.who, label: variant.label, result };
   }
 
-  const lines = best
-    ? best.result.lines.map((line, index) => line.words.join(" ") + (best!.result.cut && index === best!.result.lines.length - 1 ? ELLIPSIS : ""))
+  const lines = chosen
+    ? chosen.result.lines.map((line, index) => line.words.join(" ") + (chosen!.result.cut && index === chosen!.result.lines.length - 1 ? ELLIPSIS : ""))
     : [];
-  return { textSize, lineHeight, whoSize, whoLineHeight, whoGap, mediaHeight, mediaGap, bars, lines, cut: best ? best.result.cut : words.length > 0 };
+  return {
+    textSize,
+    lineHeight,
+    who: chosen ? chosen.who : "",
+    whoSize,
+    whoLineHeight,
+    whoGap,
+    mediaHeight,
+    mediaGap,
+    mediaSize,
+    mediaLabel: chosen ? chosen.label : false,
+    bars,
+    lines,
+    hyphenated: chosen ? chosen.result.lines.map((line) => line.hyphenated === true) : [],
+    cut: chosen ? chosen.result.cut : words.length > 0,
+  };
 }
 
 /* ─────────────────────────────── Essay-Umschlag ─────────────────────────────── */

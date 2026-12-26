@@ -12,6 +12,11 @@ type MenuProps = {
   label: string;
   /** Inhalt des Auslösers: ein Icon, ein Profilbild, Text */
   trigger: ReactNode;
+  /**
+   * Der Auslöser zeigt selbst Text (einen Namen, eine Beschriftung): dann ist dieser Text sein Name und
+   * `label` wird nicht darübergelegt – sonst hieße er anders, als er aussieht (Sprachsteuerung).
+   */
+  triggerHasText?: boolean;
   /** Klasse für die Hülle des Auslösers, z. B. "iconbtn" */
   triggerClassName?: string;
   /** end = rechtsbündig unter dem Auslöser (Standard) · start = linksbündig */
@@ -29,7 +34,7 @@ type MenuProps = {
  * Seitenwechsel. Inhalt: <MenuLink>, <MenuButton>, <MenuSeparator>, <MenuLabel> – oder
  * eigene Elemente (ein Formular mit Server Action, ein Umschalter).
  */
-export function Menu({ label, trigger, triggerClassName, align = "end", side = "down", children, className }: MenuProps) {
+export function Menu({ label, trigger, triggerHasText = false, triggerClassName, align = "end", side = "down", children, className }: MenuProps) {
   const ref = useRef<HTMLDetailsElement>(null);
   const pathname = usePathname();
 
@@ -69,7 +74,7 @@ export function Menu({ label, trigger, triggerClassName, align = "end", side = "
 
   return (
     <details ref={ref} className={cx("menu", align === "start" && "menu--start", side === "up" && "menu--up", className)}>
-      <summary aria-label={label}>
+      <summary aria-label={triggerHasText ? undefined : label}>
         {/* eigene Hülle: Safari ordnet Inhalte direkt in <summary> nicht verlässlich an */}
         <span className={triggerClassName}>{trigger}</span>
       </summary>

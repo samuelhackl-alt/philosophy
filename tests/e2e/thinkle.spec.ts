@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { CONNECTION_FAILED, makeActionsStale, signInAs, uniqueName, watchForProblems, withoutConnectionNoise } from "./support";
+import { CONNECTION_FAILED, accountMenu, makeActionsStale, signInAs, uniqueName, watchForProblems, withoutConnectionNoise } from "./support";
 
 /**
  * Eine Thinkle erstellen: als Text aus dem Blatt, als Audio und Video auf /neu, als Antwort –
@@ -404,7 +404,7 @@ test.describe("Thinkle erstellen", () => {
     await expect(sheet).toBeHidden();
 
     // Abmelden – und im selben Tab ein anderes Konto erstellen (damit angemeldet).
-    await page.locator("summary[aria-label^='Konto von']:visible").first().click();
+    await accountMenu(page).click();
     await page.getByRole("button", { name: "Abmelden" }).click();
     await page.getByRole("link", { name: "Anmelden" }).first().click();
     await page.waitForURL(/\/anmelden/);
@@ -732,6 +732,31 @@ test.describe("Thinkle erstellen", () => {
     await share.click();
     await page.waitForURL(/\/t\/[A-Za-z0-9_-]+$/);
     await expect(page.locator("main")).toContainText("\u{1F914}");
+    expectNoProblems(problems);
+  });
+
+  test("Auf /neu am Telefon: die Leiste mit „Teilen“ verdeckt den letzten Link im Fuß nicht, der Titel nennt die Art", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("fuss"));
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto("/neu");
+    await expect(page).toHaveTitle(/^Thinkle erstellen – /);
+    const dock = page.locator(".composer--page .composer__dock");
+    await expect(dock).toBeVisible();
+    expect(await dock.evaluate((node) => getComputedStyle(node).position)).toBe("fixed");
+
+    // ganz nach unten rollen: der letzte Link des Fußes liegt über der Leiste, nicht darunter
+    const last = page.getByRole("contentinfo").getByRole("link").last();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect(last).toBeInViewport({ ratio: 1 });
+    const linkBox = await last.boundingBox();
+    const dockBox = await dock.boundingBox();
+    expect(linkBox && dockBox && linkBox.y + linkBox.height <= dockBox.y).toBe(true);
+
+    await page.goto("/neu?art=audio");
+    await expect(page).toHaveTitle(/^Thinkle als Audio erstellen – /);
+    await page.goto("/neu?art=video");
+    await expect(page).toHaveTitle(/^Thinkle als Video erstellen – /);
     expectNoProblems(problems);
   });
 

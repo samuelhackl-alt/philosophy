@@ -94,14 +94,27 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  min-width: 0;
   min-height: var(--tap);
   padding-right: 10px;
   color: var(--ink);
   font: 500 var(--t-m) / 1 var(--font-ui);
 }
 .backlink .ico {
+  flex: none;
   width: 22px;
   height: 22px;
+}
+/* Das Ziel trägt oft einen Namen: ist er länger als die Leiste, endet er mit Auslassungspunkten. */
+.backlink__label {
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.topbar--sub .topbar__tools {
+  flex: none;
 }
 
 /* untere Tab-Leiste */
@@ -112,7 +125,9 @@
   bottom: 0;
   z-index: var(--z-tabbar);
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  /* fünf gleich breite Felder; am schmalsten Telefon (320 px) bekommt „Mitteilungen“ die paar
+     Pixel mehr, die das Wort bei 12 px braucht */
+  grid-template-columns: repeat(5, minmax(max-content, 1fr));
   align-items: start;
   height: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px));
   padding: 0 max(4px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(4px, env(safe-area-inset-left, 0px));
@@ -127,8 +142,9 @@
   justify-content: center;
   gap: 4px;
   height: var(--tabbar-h);
+  padding: 0 2px;
   color: var(--ink-3);
-  font: 500 var(--t-2xs) / 1 var(--font-ui);
+  font: 500 var(--t-xs) / 1 var(--font-ui);
   letter-spacing: 0.005em;
 }
 .tab[aria-current] {
@@ -153,7 +169,7 @@
   border-radius: 8px;
   background: var(--accent);
   color: var(--accent-ink);
-  font: 600 10px/16px var(--font-ui);
+  font: 600 var(--t-xs) / 16px var(--font-ui);
   text-align: center;
   box-shadow: 0 0 0 2px var(--surface);
 }
@@ -269,6 +285,9 @@
   font: 300 var(--th-xl) / 1.1 var(--font-thought);
   letter-spacing: -0.018em;
   text-wrap: balance;
+  /* Titel und Vorspann nennen Namen von Mitgliedern: ein Wort ohne Leerzeichen bricht um. */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .pagehead__lead {
   /* immer eine eigene Zeile, der Text selbst höchstens 36em breit */
@@ -277,6 +296,8 @@
   color: var(--ink-2);
   font: 400 var(--t-m) / 1.5 var(--font-ui);
   text-wrap: pretty;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .pagehead__tools {
   display: flex;
@@ -468,7 +489,7 @@ body:has(.page--bare) .topbar--app,
     border-radius: 10px;
     background: var(--accent);
     color: var(--accent-ink);
-    font: 600 11.5px/20px var(--font-ui);
+    font: 600 var(--t-xs) / 20px var(--font-ui);
     text-align: center;
   }
   .rail__create {

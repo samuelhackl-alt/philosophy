@@ -122,7 +122,7 @@ export function Page({
         <header className="topbar topbar--sub">
           <Link className="backlink" href={back.href}>
             <Icon name="zurueck" />
-            {back.label}
+            <span className="backlink__label">{back.label}</span>
           </Link>
           {backTools ? <div className="topbar__tools">{backTools}</div> : null}
         </header>

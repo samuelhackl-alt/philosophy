@@ -140,7 +140,7 @@
 }
 .sp__icons code {
   color: var(--ink-3);
-  font: 500 11px/1.2 var(--font-machine);
+  font: 500 var(--t-xs) / 1.2 var(--font-machine);
 }
 
 /* Bereich mit fester Darstellung (data-theme am Element): zeigt hell und dunkel nebeneinander */

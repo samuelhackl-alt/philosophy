@@ -258,7 +258,7 @@
 }
 .rec__max {
   color: var(--ink-3);
-  font: 500 11.5px/1 var(--font-ui);
+  font: 500 var(--t-xs) / 1 var(--font-ui);
 }
 .rec__hint {
   margin: 4px 0 14px;
@@ -658,6 +658,15 @@
 .composer--page .composer__foot {
   padding: 10px var(--gutter);
 }
+/* Platz am unteren Rand freihalten, solange die Leiste mit „Teilen“ angedockt ist: sonst liegt sie
+   über den letzten Links im Fuß der Seite. Höhe der Leiste: Linie 1 px + Abstand 10 px + Knopf 44 px
+   + Abstand 10 px; mit einer Meldung darüber (bis zu vier Zeilen) entsprechend mehr. */
+body:has(.composer--page .composer__dock) {
+  --dock: calc(65px + env(safe-area-inset-bottom, 0px));
+}
+body:has(.composer--page .composer__msg .notice) {
+  --dock: calc(65px + 112px + env(safe-area-inset-bottom, 0px));
+}
 
 @media (min-width: 700px) {
   .composepage {
@@ -679,6 +688,10 @@
     padding: 0;
     border-top: 0;
     background: none;
+  }
+  /* nichts ist angedockt: unten bleibt nur der sichere Rand (wie auf jeder Seite ohne Tab-Leiste) */
+  body:has(.composer--page .composer__dock) {
+    --dock: env(safe-area-inset-bottom, 0px);
   }
   .composer--page .composer__foot {
     padding: 22px var(--gutter) 28px;

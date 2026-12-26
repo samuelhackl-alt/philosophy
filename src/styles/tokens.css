@@ -28,9 +28,9 @@
   --font-ui: "Host Grotesk", "Host Grotesk Fallback", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; /* Oberfläche und alle Zahlen */
   --font-machine: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace; /* der KI-Agent spricht in Mono */
 
-  /* Schriftgrößen der Oberfläche (Grotesk) */
-  --t-2xs: 10.5px; /* Beschriftung der Tab-Leiste */
-  --t-xs: 12px; /* Meta, Hinweise */
+  /* Schriftgrößen der Oberfläche (Grotesk). 12 px ist die Untergrenze: kleiner wird nichts gesetzt –
+     wo der Platz nicht reicht, wird gekürzt oder weggelassen (Blasen), nicht verkleinert. */
+  --t-xs: 12px; /* Meta, Hinweise, Kennzeichen, Beschriftung der Tab-Leiste */
   --t-s: 13px; /* Beschriftungen, kleine Knöpfe */
   --t-m: 15px; /* Grundgröße */
   --t-l: 16px; /* Formulartext – nie kleiner, sonst zoomt iOS */
@@ -51,7 +51,9 @@
   --surface: var(--L, #ffffff) var(--D, #151a21); /* deckende Flächen: Leisten, Blätter, Eingabefelder */
   --ink: var(--L, #0f141b) var(--D, #e9eef4); /* Text */
   --ink-2: var(--L, #47525f) var(--D, #b2bcc8); /* zweitrangiger Text (7,0:1 auf --space) */
-  --ink-3: var(--L, #627080) var(--D, #8894a2); /* Meta (4,7:1 auf --space) */
+  /* Meta. Mindestens 4,5:1 auf jeder Fläche, auch auf den getönten: --space, --space-2, --surface und
+     darüber --accent-soft oder --danger-soft (hell 4,6 bis 6,0:1, dunkel 4,6 bis 6,7:1). */
+  --ink-3: var(--L, #576473) var(--D, #909caa);
   --line: var(--L, rgba(15, 20, 27, 0.1)) var(--D, rgba(233, 238, 244, 0.11)); /* Haarlinien */
   --line-2: var(--L, rgba(15, 20, 27, 0.2)) var(--D, rgba(233, 238, 244, 0.22)); /* Umrisse von Bedienelementen */
   --field-line: var(--L, #828c99) var(--D, #66707d); /* Rand von Eingabefeldern und Kästchen (3:1 auf --space und --surface) */

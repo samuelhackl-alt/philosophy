@@ -163,21 +163,19 @@ export function RegisterForm({ next }: { next: string }) {
         required
         checked={consent}
         onChange={(event) => setConsent(event.target.checked)}
-        label={
-          <>
-            Ich bin mit den{" "}
-            <Link className="link" href="/richtlinien" target="_blank" rel="noopener">
-              Richtlinien
-            </Link>{" "}
-            und der{" "}
-            <Link className="link" href="/datenschutz" target="_blank" rel="noopener">
-              Datenschutzerklärung
-            </Link>{" "}
-            einverstanden.
-          </>
-        }
+        label="Ich bin mit den Richtlinien und der Datenschutzerklärung einverstanden."
         error={state.errors?.consent}
       />
+      {/* Die beiden Texte zum Nachlesen stehen in einer eigenen Zeile: so schaltet der ganze Satz das
+          Kästchen, und jeder Link ist am Telefon 44 px hoch (im Satz wären es 20 px). */}
+      <p className="form__note consent-links">
+        <Link className="link" href="/richtlinien" target="_blank" rel="noopener">
+          Richtlinien
+        </Link>
+        <Link className="link" href="/datenschutz" target="_blank" rel="noopener">
+          Datenschutzerklärung
+        </Link>
+      </p>
       <div className="form__actions">
         <SubmitButton wide>Konto erstellen</SubmitButton>
       </div>

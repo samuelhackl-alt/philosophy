@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-import type { BrowserContext, Page, Route } from "@playwright/test";
+import type { BrowserContext, Locator, Page, Route } from "@playwright/test";
 
 /**
  * Gemeinsame Hilfen für die Browser-Tests. Jeder Test legt seine eigenen Konten an (eindeutige
@@ -39,6 +39,15 @@ export async function signInAs(context: BrowserContext, username: string, option
   if (!name || !value) throw new Error(`Unerwartete Ausgabe von dev-session: ${output}`);
   const baseURL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:4500";
   await context.addCookies([{ name, value, url: baseURL, httpOnly: true, sameSite: "Lax" }]);
+}
+
+/**
+ * Der Auslöser des Kontomenüs, der gerade zu sehen ist: am Telefon das Profilbild in der oberen
+ * Leiste (heißt „Konto von <Name>“), am Mac die Zeile mit dem Namen unten in der Navigation (heißt
+ * so, wie sie aussieht: „<Name> Konto und Darstellung“).
+ */
+export function accountMenu(page: Page): Locator {
+  return page.locator("summary[aria-label^='Konto von']:visible, .rail__foot summary:visible").first();
 }
 
 /** Spielt die Beispielinhalte ein (fiktive Köpfe, Thinkles, Essays). Mehrfaches Aufrufen schadet nicht. */

@@ -185,9 +185,13 @@ export default async function HomePage({ searchParams }: HomeProps) {
       >
         {viewer ? (
           <>
-            <Link className="prompt" href="/neu" aria-label="Thinkle erstellen: Was geht dir durch den Kopf?">
+            {/* Der Name des Links entsteht aus seinem Text („Thinkle erstellen: Was geht dir durch den Kopf?“) –
+                so heißt er, wie er aussieht (Sprachsteuerung); Bild und Zeichen daneben werden nicht vorgelesen. */}
+            <Link className="prompt" href="/neu">
               <Avatar name={viewer.displayName} userId={viewer.id} avatarVersion={viewer.avatarVersion} size={40} />
-              <span className="prompt__text">Was geht dir durch den Kopf?</span>
+              <span className="prompt__text">
+                <span className="visually-hidden">Thinkle erstellen: </span>Was geht dir durch den Kopf?
+              </span>
               <span className="prompt__modes" aria-hidden="true">
                 <span className="iconbtn" data-compose-art="text">
                   <Icon name="text" />

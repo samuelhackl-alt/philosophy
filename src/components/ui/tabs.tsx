@@ -3,6 +3,7 @@ import Link from "next/link";
 import { formatNumber } from "@/lib/format";
 
 import { cx, vars } from "./cx";
+import { TabsRow } from "./tabs-row";
 
 export type TabItem = {
   /** Adresse der Ansicht, z. B. "/?ansicht=neu" */
@@ -27,7 +28,8 @@ type TabsProps = {
 
 /**
  * Reiter als echte Links: vom Server gerendert, ohne Skript bedienbar, mit Adresse zum Teilen.
- * Der gewählte Reiter trägt aria-current="page".
+ * Der gewählte Reiter trägt aria-current="page". Ist die Reihe breiter als der Bildschirm, rollt
+ * sie seitlich und rückt den gewählten Reiter ins Bild (<TabsRow>).
  */
 export function Tabs({ label, items, current, variant = "line", scroll = false, className }: TabsProps) {
   if (variant === "seg") {
@@ -46,13 +48,13 @@ export function Tabs({ label, items, current, variant = "line", scroll = false, 
     );
   }
   return (
-    <nav className={cx("tabs", className)} aria-label={label}>
+    <TabsRow className={cx("tabs", className)} label={label} current={current}>
       {items.map((item) => (
         <Link key={item.href} href={item.href} scroll={scroll} className="tabs__tab" aria-current={item.href === current ? "page" : undefined}>
           {item.label}
           {item.count !== undefined ? <span className="tabs__count num">{formatNumber(item.count)}</span> : null}
         </Link>
       ))}
-    </nav>
+    </TabsRow>
   );
 }

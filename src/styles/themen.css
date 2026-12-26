@@ -22,7 +22,7 @@
   font-size: 12px;
 }
 .themenfeld .themabubble span {
-  font-size: 10.5px;
+  font-size: var(--t-xs);
 }
 
 /* ---------- Übersicht: Liste ---------- */
@@ -65,7 +65,10 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  min-height: 32px;
+  /* Tippfläche 44 px; der negative Rand hält die Zeile so hoch wie bisher (32 px) */
+  min-width: var(--tap);
+  min-height: var(--tap);
+  margin: -6px 0;
   color: var(--ink);
 }
 .themarow__name .dot {
@@ -213,7 +216,7 @@
     font-size: 15px;
   }
   .themenfeld .themabubble span {
-    font-size: 11.5px;
+    font-size: var(--t-xs);
   }
   .themalist {
     grid-template-columns: repeat(2, minmax(0, 1fr));

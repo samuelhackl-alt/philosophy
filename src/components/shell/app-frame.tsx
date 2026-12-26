@@ -87,12 +87,13 @@ function Rail({ viewer }: { viewer: Viewer | null }) {
             align="start"
             side="up"
             triggerClassName="rail__me"
+            triggerHasText
             trigger={
               <>
                 <Avatar name={viewer.displayName} userId={viewer.id} avatarVersion={viewer.avatarVersion} />
+                {/* Das Leerzeichen trennt Name und Zusatz, wenn der Auslöser vorgelesen wird. */}
                 <span className="rail__me-text">
-                  {viewer.displayName}
-                  <span>Konto und Darstellung</span>
+                  {viewer.displayName} <span>Konto und Darstellung</span>
                 </span>
               </>
             }

@@ -25,6 +25,10 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  /* Netz für alles, was Mitglieder schreiben: ein Wort, das breiter ist als sein Kasten, bricht um.
+     Wo ein Kasten sich nach seinem längsten Wort richtet (Raster, Flex), steht zusätzlich
+     overflow-wrap: anywhere am Baustein selbst. */
+  overflow-wrap: break-word;
   overflow-x: hidden;
   -webkit-tap-highlight-color: transparent;
 }

@@ -25,10 +25,20 @@
   gap: 0 0.35em;
   min-height: var(--tap);
 }
-.account-links .link {
+.account-links .link,
+.consent-links .link {
   display: inline-flex;
   align-items: center;
   min-height: var(--tap);
+}
+/* „Richtlinien“ und „Datenschutzerklärung“ unter dem Kästchen der Einwilligung: eingerückt wie
+   dessen Text (Kästchen 22 px + Abstand 12 px) und dicht darunter */
+.consent-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s-5);
+  margin-top: calc(-1 * var(--s-5));
+  padding-left: 34px;
 }
 
 /* Passwortfeld mit Umschalter „anzeigen“ */

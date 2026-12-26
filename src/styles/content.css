@@ -215,6 +215,13 @@
   font: 400 var(--t-m) / 1.5 var(--font-ui);
   text-wrap: pretty;
 }
+/* Beide nennen Namen von Mitgliedern: ein Wort ohne Leerzeichen bricht um (im Raster zählt sonst
+   das längste Wort als Mindestbreite). */
+.empty__title,
+.empty__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .empty__actions {
   display: flex;
   flex-wrap: wrap;

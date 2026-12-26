@@ -164,10 +164,10 @@ export function ToggleDemo({ topics }: { topics: TopicLike[] }) {
   return (
     <>
       <div className="sp__row">
-        <button type="button" className="reso" aria-pressed={resonance} aria-label={`Resonanz geben. Bisher ${count}.`} onClick={() => setResonance(!resonance)}>
+        <button type="button" className="reso" aria-pressed={resonance} aria-label={resonance ? `Resonanz zurücknehmen. Jetzt ${count} Resonanz.` : `Resonanz geben. Bisher ${count} Resonanz.`} onClick={() => setResonance(!resonance)}>
           <span className="reso__orb glass glass--s">
             <span className="num">{count}</span>
-          </span>
+          </span>{" "}
           Resonanz
         </button>
         <button type="button" className="btn btn--follow" aria-pressed={following} onClick={() => setFollowing(!following)}>
