@@ -142,8 +142,9 @@ export default async function PrivacyPage() {
           <p>
             Gespeichert bleiben die umgewandelte Aufnahme, bei Videos ein Vorschaubild, bei Sprachaufnahmen der Verlauf der
             Lautstärke für die Anzeige, außerdem Dauer und Größe. Die Dateien liegen auf dem Server der Plattform, nicht bei einem
-            fremden Dienst, und werden von dort abgespielt. Eine Aufnahme, die du hochlädst, aber nicht veröffentlichst, wird nach
-            24 Stunden gelöscht.
+            fremden Dienst, und werden von dort abgespielt. Eine Aufnahme, die du hochlädst, aber nicht veröffentlichst, wird
+            gelöscht, sobald sie älter als 24 Stunden ist; der Server sieht dafür einmal in der Stunde nach. Mehr als fünf solcher
+            Aufnahmen bleiben je Konto nicht liegen: Kommt eine weitere dazu, werden die ältesten sofort gelöscht.
           </p>
           <p>Die Stimme und das Bild einer veröffentlichten Aufnahme sind öffentlich wie der Beitrag, zu dem sie gehört.</p>
         </TextSection>

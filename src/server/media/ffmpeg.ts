@@ -320,21 +320,48 @@ export async function computePeaks(input: string, demuxer: string, kind: MediaKi
   return peaksFromPcm16(stdout, PEAK_COUNT);
 }
 
-let availability: Promise<boolean> | null = null;
+/** Ein „fehlt“ wird nach dieser Zeit neu geprüft: wer ffmpeg nachinstalliert, braucht keinen Neustart. */
+const RECHECK_MISSING_MS = 60_000;
 
-/** Sind ffmpeg und ffprobe da und können, was wir brauchen? Einmal je Serverprozess geprüft. */
-export function ffmpegAvailable(): Promise<boolean> {
-  availability ??= (async () => {
-    try {
-      const [encoders] = await Promise.all([
-        run(FFMPEG, ["-hide_banner", "-encoders"], { timeoutMs: 10_000, captureStdout: true, maxStdoutBytes: 1_000_000 }),
-        run(FFPROBE, ["-version"], { timeoutMs: 10_000, captureStdout: true, maxStdoutBytes: 100_000 }),
-      ]);
-      const list = encoders.stdout.toString("utf8");
-      return /\blibx264\b/.test(list) && /\baac\b/.test(list) && /\bmjpeg\b/.test(list);
-    } catch {
-      return false;
-    }
-  })();
-  return availability;
+type ToolCheck = { startedAt: number; result: Promise<boolean>; outcome: boolean | null };
+type ToolStore = { check: ToolCheck | null; lastOutcome: boolean | null };
+
+// Auf `globalThis`: der Start des Servers und die Routen sehen denselben Stand.
+const toolGlobal = globalThis as typeof globalThis & { __thinkleFfmpeg?: ToolStore };
+const tools: ToolStore = (toolGlobal.__thinkleFfmpeg ??= { check: null, lastOutcome: null });
+
+async function checkTools(): Promise<boolean> {
+  try {
+    const [encoders] = await Promise.all([
+      run(FFMPEG, ["-hide_banner", "-encoders"], { timeoutMs: 10_000, captureStdout: true, maxStdoutBytes: 1_000_000 }),
+      run(FFPROBE, ["-version"], { timeoutMs: 10_000, captureStdout: true, maxStdoutBytes: 100_000 }),
+    ]);
+    const list = encoders.stdout.toString("utf8");
+    return /\blibx264\b/.test(list) && /\baac\b/.test(list) && /\bmjpeg\b/.test(list);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Sind ffmpeg und ffprobe da und können, was wir brauchen? Ein „ja“ gilt für den ganzen
+ * Serverprozess; ein „nein“ wird frühestens nach einer Minute noch einmal geprüft.
+ */
+export function ffmpegAvailable(now = Date.now()): Promise<boolean> {
+  const current = tools.check;
+  if (current && (current.outcome !== false || now - current.startedAt < RECHECK_MISSING_MS)) return current.result;
+
+  const check: ToolCheck = { startedAt: now, outcome: null, result: Promise.resolve(false) };
+  check.result = checkTools().then((ok) => {
+    check.outcome = ok;
+    tools.lastOutcome = ok;
+    return ok;
+  });
+  tools.check = check;
+  return check.result;
+}
+
+/** Was die letzte Prüfung ergab, ohne zu warten – `null`, solange noch keine abgeschlossen ist. */
+export function ffmpegKnown(): boolean | null {
+  return tools.lastOutcome;
 }

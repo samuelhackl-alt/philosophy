@@ -27,6 +27,27 @@ async function shareText(page: Page, text: string): Promise<string> {
   return new URL(page.url()).pathname.split("/").pop() ?? "";
 }
 
+/** Eine kurze WAV-Datei mit einem Ton – der Server wandelt sie um wie jede Aufnahme. */
+function wavTone(seconds: number): Buffer {
+  const rate = 16_000;
+  const data = Buffer.alloc(rate * seconds * 2);
+  for (let index = 0; index < rate * seconds; index++) data.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 220 * index) / rate) * 12_000), index * 2);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + data.length, 4);
+  header.write("WAVEfmt ", 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(rate, 24);
+  header.writeUInt32LE(rate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(data.length, 40);
+  return Buffer.concat([header, data]);
+}
+
 test.describe("Thinkle erstellen", () => {
   test("Text aus dem Blatt teilen und unter „Neu“ finden", async ({ page, context }) => {
     const problems = watchForProblems(page);
@@ -201,5 +222,57 @@ test.describe("Thinkle erstellen", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Anmelden" })).toBeVisible();
     await expect(page.getByRole("dialog", { name: "Thinkle erstellen" })).toHaveCount(0);
     expectNoProblems(problems);
+  });
+});
+
+test.describe("Aufnahmen abspielen", () => {
+  // Safari fragt Aufnahmen in Bereichen ab und braucht dazu die Länge jeder Antwort. Next.js
+  // entfernt `Content-Length` aus den Antworten von Route Handlern – der Server setzt ihn wieder ein.
+  test("Eine Aufnahme geht mit ihrer Länge hinaus – ganz, in Bereichen und bei HEAD", async ({ context, baseURL }) => {
+    await signInAs(context, uniqueName("hoererin"));
+    const wav = wavTone(3);
+    const uploaded = await context.request.post("/api/media?kind=audio", {
+      data: wav,
+      headers: { Origin: new URL(baseURL ?? "http://127.0.0.1").origin, "Content-Type": "application/octet-stream", "X-Upload-Length": String(wav.length) },
+    });
+    expect(uploaded.status()).toBe(201);
+    const { id } = (await uploaded.json()) as { id: string };
+    await expect
+      .poll(async () => ((await (await context.request.get(`/api/media/${id}`)).json()) as { status: string }).status, { timeout: 60_000 })
+      .toBe("ready");
+
+    const whole = await context.request.get(`/media/${id}`);
+    expect(whole.status()).toBe(200);
+    const bytes = await whole.body();
+    const size = bytes.length;
+    expect(size).toBeGreaterThan(2000);
+    expect(whole.headers()["content-length"]).toBe(String(size));
+    expect(whole.headers()["transfer-encoding"]).toBeUndefined();
+    expect(whole.headers()["x-media-length"]).toBeUndefined();
+    expect(whole.headers()["accept-ranges"]).toBe("bytes");
+
+    const ranges: Array<{ range: string; start: number; end: number }> = [
+      { range: "bytes=0-1", start: 0, end: 1 },
+      { range: "bytes=1000-1499", start: 1000, end: 1499 },
+      { range: "bytes=-300", start: size - 300, end: size - 1 },
+      { range: "bytes=0-", start: 0, end: size - 1 },
+    ];
+    for (const { range, start, end } of ranges) {
+      const part = await context.request.get(`/media/${id}`, { headers: { Range: range } });
+      expect(part.status(), range).toBe(206);
+      expect(part.headers()["content-range"], range).toBe(`bytes ${start}-${end}/${size}`);
+      // Die Länge des Bereichs, nicht die der Datei – und genau so viele Bytes kommen an.
+      expect(part.headers()["content-length"], range).toBe(String(end - start + 1));
+      expect(part.headers()["transfer-encoding"], range).toBeUndefined();
+      expect((await part.body()).equals(bytes.subarray(start, end + 1)), range).toBe(true);
+    }
+
+    const head = await context.request.head(`/media/${id}`);
+    expect(head.status()).toBe(200);
+    expect(head.headers()["content-length"]).toBe(String(size));
+    expect(head.headers()["transfer-encoding"]).toBeUndefined();
+    const headPart = await context.request.head(`/media/${id}`, { headers: { Range: "bytes=10-19" } });
+    expect(headPart.status()).toBe(206);
+    expect(headPart.headers()["content-length"]).toBe("10");
   });
 });

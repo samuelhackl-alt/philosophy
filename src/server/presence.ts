@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { and, count, eq, gt, lt } from "drizzle-orm";
 
 import { db, schema } from "@/db";
+import { maintainSoon } from "@/server/maintenance";
 import { unreadNotificationCount } from "@/server/notifications";
 
 const { presence } = schema;
@@ -90,6 +91,9 @@ export function recordPulse(input: PulseInput, now = Date.now()): PulseAnswer {
       .run();
   }
   prunePresence(now);
+  // Ebenfalls nebenbei, höchstens einmal je Stunde: die übrige Hausarbeit (nie geteilte Aufnahmen,
+  // abgelaufene Sitzungen und Links). Hält die Antwort nicht auf.
+  maintainSoon(now);
 
   return {
     online: countOnline(now),

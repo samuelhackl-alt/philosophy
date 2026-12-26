@@ -8,6 +8,7 @@ import { and, eq, inArray, isNull, lt } from "drizzle-orm";
 
 import { db, schema } from "@/db";
 import type { MediaKind } from "@/lib/media/rules";
+import { maintainSoon } from "@/server/maintenance";
 
 import { FfmpegError, ffmpegAvailable, MediaRejectedError, type RejectionCode } from "./ffmpeg";
 import { mediaDir, mediaPath, removeMediaFiles } from "./files";
@@ -238,9 +239,11 @@ export function recoverInterruptedMedia(now = Date.now()): { requeued: number; f
 
 /**
  * Einmal je Serverprozess: liegengebliebene Aufnahmen aufnehmen. Wird von jeder Route für
- * Aufnahmen zuerst aufgerufen und kostet danach nichts mehr.
+ * Aufnahmen zuerst aufgerufen und kostet danach fast nichts mehr – nur den Blick auf die Uhr, ob
+ * die stündliche Hausarbeit fällig ist (nie geteilte Aufnahmen löschen, siehe `@/server/maintenance`).
  */
 export function ensureMediaWorker(): void {
+  maintainSoon();
   if (state.recovered) return;
   state.recovered = true;
   try {

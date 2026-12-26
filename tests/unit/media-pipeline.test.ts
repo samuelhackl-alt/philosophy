@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { limits } from "@/config/site";
@@ -13,7 +13,7 @@ import { PEAK_COUNT } from "@/lib/media/peaks";
 import { probe } from "@/server/media/ffmpeg";
 import { mediaDir, mediaPath } from "@/server/media/files";
 import { failureCodeOf, recoverInterruptedMedia, sweepAbandonedMedia, whenMediaIdle } from "@/server/media/queue";
-import { discardOwnMedia, receiveUpload, toMediaStatus } from "@/server/media/store";
+import { discardOwnMedia, MAX_UNSHARED_MEDIA, receiveUpload, toMediaStatus } from "@/server/media/store";
 import { createThinkle } from "@/server/posts/mutations";
 
 import { makeUser } from "../helpers/factories";
@@ -169,15 +169,18 @@ describe.runIf(hasFfmpeg)("Verarbeitung von Aufnahmen", () => {
 
 describe("Annahme von Uploads", () => {
   it("lehnt falsche Dateitypen am Dateianfang ab – egal, was behauptet wird", async () => {
+    // Ein Konto ohne ältere Aufnahmen: so zeigt die Zahl der Dateien genau, was die Uploads
+    // hinterlassen (ältere Reste eines Kontos weichen bei jedem Upload, siehe weiter unten).
+    const sender = makeUser("absenderin");
     const before = readdirSync(mediaDir()).length;
     const text = Buffer.from("#EXTM3U\n#EXT-X-TARGETDURATION:10\nfile:///etc/passwd\n".repeat(4));
-    expect(await receiveUpload({ ownerId: owner.id, kind: "audio", body: streamOf(text), declaredLength: text.length })).toMatchObject({ ok: false, status: 415, code: "unsupported-type" });
+    expect(await receiveUpload({ ownerId: sender.id, kind: "audio", body: streamOf(text), declaredLength: text.length })).toMatchObject({ ok: false, status: 415, code: "unsupported-type" });
     const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(200)]);
-    expect(await receiveUpload({ ownerId: owner.id, kind: "video", body: streamOf(png), declaredLength: png.length })).toMatchObject({ ok: false, status: 415 });
+    expect(await receiveUpload({ ownerId: sender.id, kind: "video", body: streamOf(png), declaredLength: png.length })).toMatchObject({ ok: false, status: 415 });
     // Ton-Formate sind als Video nicht erlaubt.
     const wav = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WAVEfmt "), Buffer.alloc(100)]);
-    expect(await receiveUpload({ ownerId: owner.id, kind: "video", body: streamOf(wav), declaredLength: wav.length })).toMatchObject({ ok: false, status: 415 });
-    expect(await receiveUpload({ ownerId: owner.id, kind: "audio", body: streamOf(Buffer.from("kurz")), declaredLength: 4 })).toMatchObject({ ok: false, status: 415 });
+    expect(await receiveUpload({ ownerId: sender.id, kind: "video", body: streamOf(wav), declaredLength: wav.length })).toMatchObject({ ok: false, status: 415 });
+    expect(await receiveUpload({ ownerId: sender.id, kind: "audio", body: streamOf(Buffer.from("kurz")), declaredLength: 4 })).toMatchObject({ ok: false, status: 415 });
     expect(readdirSync(mediaDir()).length).toBe(before);
   });
 
@@ -207,6 +210,86 @@ describe("Annahme von Uploads", () => {
     expect(outcome).toMatchObject({ ok: false, status: 413, code: "too-large" });
     // Nicht alles gelesen: höchstens ein paar Megabyte über der Grenze.
     expect(sent).toBeLessThan(limits.audioBytes / (1024 * 1024) + 8);
+    expect(readdirSync(mediaDir()).filter((name) => name.endsWith(".part"))).toEqual([]);
+  });
+});
+
+describe("Höchstens fünf ungeteilte Aufnahmen je Konto", () => {
+  const MINUTE = 60_000;
+  // Sieht am Anfang aus wie eine WAV-Datei: wird angenommen (die Verarbeitung scheitert später,
+  // die Zeile bleibt – genau so ein Rest, wie er sich ansammeln könnte).
+  const wav = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WAVEfmt "), Buffer.alloc(100)]);
+
+  async function upload(ownerId: string): Promise<string> {
+    const outcome = await receiveUpload({ ownerId, kind: "audio", body: streamOf(wav), declaredLength: wav.length });
+    expect(outcome).toMatchObject({ ok: true });
+    await whenMediaIdle();
+    return outcome.ok ? outcome.media.id : "";
+  }
+
+  /** Eine fertige Aufnahme samt Datei, die schon eine Weile liegt. */
+  function leftover(ownerId: string, id: string, createdAt: number): string {
+    writeFileSync(mediaPath(`${id}.m4a`), "ton");
+    db.insert(schema.media).values({ id, ownerId, kind: "audio", mime: "audio/mp4", sizeBytes: 3, durationMs: 1000, storageKey: `${id}.m4a`, status: "ready", createdAt }).run();
+    return id;
+  }
+
+  /** Die nie geteilten Aufnahmen eines Kontos, älteste zuerst. */
+  function unsharedOf(ownerId: string): string[] {
+    return db
+      .select({ id: schema.media.id })
+      .from(schema.media)
+      .leftJoin(schema.posts, eq(schema.posts.mediaId, schema.media.id))
+      .where(and(eq(schema.media.ownerId, ownerId), isNull(schema.posts.id)))
+      .orderBy(schema.media.createdAt)
+      .all()
+      .map((row) => row.id);
+  }
+
+  it("verwirft bei einem weiteren Upload zuerst die ältesten Reste – Geteiltes und Fremdes bleibt", async () => {
+    expect(MAX_UNSHARED_MEDIA).toBe(5);
+    const collector = makeUser("sammlerin");
+    const neighbour = makeUser("nachbarin");
+    const now = Date.now();
+
+    const shared = leftover(collector.id, "geteilt0000001", now - 60 * MINUTE);
+    expect(createThinkle({ authorId: collector.id, kind: "audio", body: "Längst geteilt", mediaId: shared })).toMatchObject({ ok: true });
+    // rest0000000001 ist die älteste, rest0000000007 die jüngste.
+    const rests = [1, 2, 3, 4, 5, 6, 7].map((n) => leftover(collector.id, `rest000000000${n}`, now - (30 - n) * MINUTE));
+    const foreign = [1, 2, 3, 4, 5, 6].map((n) => leftover(neighbour.id, `fremd00000000${n}`, now - (50 - n) * MINUTE));
+
+    const fresh = await upload(collector.id);
+
+    expect(unsharedOf(collector.id)).toEqual([...rests.slice(3), fresh]);
+    for (const gone of rests.slice(0, 3)) expect(filesOf(gone)).toEqual([]);
+    for (const kept of rests.slice(3)) expect(filesOf(kept)).toEqual([`${kept}.m4a`]);
+    // Geteiltes zählt nicht mit und bleibt, ebenso alles, was anderen gehört.
+    expect(db.select().from(schema.media).where(eq(schema.media.id, shared)).get()).toBeDefined();
+    expect(filesOf(shared)).toEqual([`${shared}.m4a`]);
+    expect(unsharedOf(neighbour.id)).toEqual(foreign);
+  });
+
+  it("lässt mehrmals hintereinander neu aufnehmen: die jüngste Aufnahme bleibt immer", async () => {
+    const speaker = makeUser("sprecherin");
+    const ids: string[] = [];
+    for (let round = 0; round < 8; round++) {
+      const id = await upload(speaker.id);
+      ids.push(id);
+      const now = unsharedOf(speaker.id);
+      expect(now.length).toBeLessThanOrEqual(MAX_UNSHARED_MEDIA);
+      expect(now).toContain(id);
+    }
+    expect(unsharedOf(speaker.id).sort()).toEqual(ids.slice(-MAX_UNSHARED_MEDIA).sort());
+  });
+
+  it("hält die Grenze auch bei gleichzeitigen Uploads", async () => {
+    const hasty = makeUser("eilige");
+    const outcomes = await Promise.all(
+      Array.from({ length: 9 }, () => receiveUpload({ ownerId: hasty.id, kind: "audio", body: streamOf(wav), declaredLength: wav.length })),
+    );
+    expect(outcomes.every((outcome) => outcome.ok)).toBe(true);
+    await whenMediaIdle();
+    expect(unsharedOf(hasty.id).length).toBeLessThanOrEqual(MAX_UNSHARED_MEDIA);
     expect(readdirSync(mediaDir()).filter((name) => name.endsWith(".part"))).toEqual([]);
   });
 });

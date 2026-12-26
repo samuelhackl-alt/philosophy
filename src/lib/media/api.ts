@@ -19,6 +19,7 @@ export type MediaErrorCode =
   | "incomplete"
   | "unsupported-type"
   | "storage"
+  | "unavailable"
   | "not-found"
   | "in-use"
   | "failed";

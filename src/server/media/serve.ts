@@ -1,9 +1,9 @@
 import "server-only";
 
-import { createReadStream } from "node:fs";
+import { createReadStream, type ReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
-import { Readable } from "node:stream";
 
+import { MEDIA_LENGTH_HEADER } from "./content-length";
 import { ifNoneMatchMatches, ifRangeMatches, parseRange, type ByteRange } from "./range";
 
 /**
@@ -11,9 +11,8 @@ import { ifNoneMatchMatches, ifRangeMatches, parseRange, type ByteRange } from "
  * 200 ganze Datei · 206 Bereich · 304 unverändert · 416 Bereich nicht erfüllbar; HEAD ohne Körper.
  *
  * Hinweis zu Next.js 16: Route Handler verlieren den Kopf `Content-Length` (Next entfernt ihn aus
- * jeder Antwort). Die Länge steht deshalb verlässlich in `Content-Range` (bei 206) – daran
- * orientieren sich die Player. Wir setzen `Content-Length` trotzdem, für Umgebungen, die ihn
- * durchlassen.
+ * jeder Antwort). Deshalb steht die genaue Länge des Körpers zusätzlich im eigenen Kopf
+ * `X-Media-Length`; `./content-length` macht daraus beim Absenden wieder `Content-Length`.
  */
 export type ServeOptions = {
   /** voller Pfad der Datei (aus `mediaPath()`) */
@@ -79,11 +78,55 @@ export async function planServe(method: string, header: HeaderGetter, options: S
   if (range.kind === "partial") {
     const { start, end } = range.range;
     headers["Content-Range"] = `bytes ${start}-${end}/${info.size}`;
-    headers["Content-Length"] = String(end - start + 1);
+    // Länge des Bereichs, nicht der Datei.
+    headers["Content-Length"] = headers[MEDIA_LENGTH_HEADER] = String(end - start + 1);
     return { status: 206, headers, range: range.range, hasBody };
   }
-  headers["Content-Length"] = String(info.size);
+  headers["Content-Length"] = headers[MEDIA_LENGTH_HEADER] = String(info.size);
   return { status: 200, headers, hasBody };
+}
+
+/** So große Stücke werden gelesen und gesendet. */
+const CHUNK_BYTES = 256 * 1024;
+
+/**
+ * Macht aus der geöffneten Datei den Körper der Antwort – und sorgt dafür, dass sie in jedem Fall
+ * wieder geschlossen wird:
+ *  - zu Ende gelesen: der Dateistrom schließt sich selbst;
+ *  - der Leser gibt auf (`cancel`): schließen;
+ *  - die Anfrage bricht ab (`signal`): schließen – auch wenn nie jemand zu lesen begonnen hat.
+ *    Das ist der Fall, der sonst für immer eine offene Datei hinterließ: ist der Browser schon weg,
+ *    liest Next.js den Körper gar nicht erst und bricht ihn auch nicht ab.
+ *
+ * Gelesen wird nur auf Anforderung (`pull`, ohne Vorrat): so kann nie ein Stück in einen Strom
+ * geraten, der schon beendet ist.
+ */
+function bodyFrom(stream: ReadStream, signal: AbortSignal): ReadableStream<Uint8Array> {
+  const chunks = stream[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
+  const onAbort = () => stream.destroy();
+  signal.addEventListener("abort", onAbort, { once: true });
+  stream.once("close", () => signal.removeEventListener("abort", onAbort));
+  // Ein Lesefehler, bevor jemand liest (Datei inzwischen gelöscht), darf den Server nicht treffen;
+  // wer später liest, bekommt ihn über `pull` gemeldet.
+  stream.on("error", () => {});
+
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        try {
+          const next = await chunks.next();
+          if (next.done) controller.close();
+          else controller.enqueue(next.value);
+        } catch (error) {
+          controller.error(signal.aborted ? signal.reason : error);
+        }
+      },
+      cancel() {
+        stream.destroy();
+      },
+    },
+    { highWaterMark: 0 },
+  );
 }
 
 /** Antwort für einen Route Handler (GET und HEAD). */
@@ -92,10 +135,13 @@ export async function serveFile(request: Request, options: ServeOptions): Promis
   if (plan.status === 404) return notFoundResponse();
   if (!plan.hasBody) return new Response(null, { status: plan.status, headers: plan.headers });
 
-  // `end` ist bei fs wie bei HTTP einschließlich. Bricht der Browser ab (Safari tut das ständig),
-  // schließt das Abbrechen des Web-Streams auch die Datei.
-  const stream = createReadStream(options.file, plan.range ? { start: plan.range.start, end: plan.range.end, highWaterMark: 256 * 1024 } : { highWaterMark: 256 * 1024 });
-  return new Response(Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>, { status: plan.status, headers: plan.headers });
+  // Der Browser ist schon weg (Safari bricht Anfragen nach Aufnahmen ständig ab): die Datei gar
+  // nicht erst öffnen. Die Antwort liest niemand mehr; 499 steht nur für das Protokoll.
+  if (request.signal.aborted) return new Response(null, { status: 499, headers: { "Cache-Control": "no-store" } });
+
+  // `end` ist bei fs wie bei HTTP einschließlich.
+  const stream = createReadStream(options.file, plan.range ? { start: plan.range.start, end: plan.range.end, highWaterMark: CHUNK_BYTES } : { highWaterMark: CHUNK_BYTES });
+  return new Response(bodyFrom(stream, request.signal), { status: plan.status, headers: plan.headers });
 }
 
 /** Dieselbe Antwort für „gibt es nicht“ und „darfst du nicht sehen“. */

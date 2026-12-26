@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { parseEnv } from "@/lib/env";
-import { configurationWarnings } from "@/server/startup";
+import { configurationWarnings, toolWarnings } from "@/server/startup";
 
 /** Liest KEY=VALUE-Zeilen so, wie es Next.js mit einer .env-Datei tut (für diesen Test genügt das Einfache). */
 function readEnvFile(file: string): Record<string, string> {
@@ -80,6 +80,19 @@ describe("Was an der Einrichtung fehlt (Start des Servers, /admin)", () => {
     expect(configurationWarnings(parseEnv({ ...complete, MAIL_FROM: "" }))).toEqual([expect.stringMatching(/^MAIL_FROM fehlt: .*no-reply@localhost/)]);
     // Das gilt auch beim Ausprobieren mit einem echten Mailserver.
     expect(configurationWarnings(parseEnv({ NODE_ENV: "development", SMTP_URL: complete.SMTP_URL }))).toEqual([expect.stringMatching(/^MAIL_FROM fehlt/)]);
+  });
+
+  it("sagt, wenn ffmpeg fehlt – das steht nicht in der Datei .env, sondern ist eine Frage der Installation", () => {
+    const sentence = expect.stringMatching(/^ffmpeg fehlt oder ist unvollständig: Audio- und Videoaufnahmen werden nicht angenommen\. .*ffmpeg und ffprobe installiert.*\.$/);
+    expect(configurationWarnings(parseEnv(complete), { ffmpeg: false })).toEqual([sentence]);
+    // Auch beim Ausprobieren: ohne das Programm gibt es keine Aufnahmen.
+    expect(configurationWarnings(parseEnv({ NODE_ENV: "development" }), { ffmpeg: false })).toEqual([sentence]);
+    expect(toolWarnings({ ffmpeg: false })).toEqual([sentence]);
+    // Vorhanden oder noch nicht geprüft: kein Satz.
+    expect(configurationWarnings(parseEnv(complete), { ffmpeg: true })).toEqual([]);
+    expect(configurationWarnings(parseEnv(complete), { ffmpeg: null })).toEqual([]);
+    // Nach den Angaben aus der Umgebung, als letzter Satz.
+    expect(configurationWarnings(parseEnv({ NODE_ENV: "production" }), { ffmpeg: false }).at(-1)).toEqual(sentence);
   });
 
   it("sagt deutlich, wenn im Betrieb der Schalter für Tests eingeschaltet ist", () => {

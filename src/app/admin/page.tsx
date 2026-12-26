@@ -15,8 +15,9 @@ import { formatDateTime } from "@/lib/format";
 import { aiEnabled, latestReviewFor, type ModerationReviewView } from "@/server/ai";
 import { requireAdmin } from "@/server/auth/viewer";
 import { lastMailFailure } from "@/server/mail";
+import { ffmpegAvailable } from "@/server/media/ffmpeg";
 import { countOpenReports, listAccounts, listHiddenPosts, listReports, listTopicsForAdmin, TOPIC_DESCRIPTION_MAX, TOPIC_NAME_MAX } from "@/server/moderation";
-import { configurationWarnings } from "@/server/startup";
+import { configurationWarnings, toolWarnings } from "@/server/startup";
 import { listTopics } from "@/server/topics";
 
 import { getOperations } from "./operations";
@@ -45,7 +46,11 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
   // Was an der Einrichtung fehlt oder beim Versand zuletzt schiefging, steht in jedem Bereich oben:
   // wer moderiert, betreibt die Plattform meist auch – und erfährt es sonst nur aus dem Protokoll.
   const mailFailure = lastMailFailure();
+  // Fehlt ffmpeg, wird höchstens einmal in der Minute neu nachgesehen; sonst kostet das nichts.
+  await ffmpegAvailable();
   const configWarnings = configurationWarnings();
+  // Was davon in der Datei .env steht – fehlende Programme gehören nicht dazu.
+  const envWarnings = configWarnings.length - toolWarnings().length;
   const warnings = [
     ...configWarnings,
     ...(mailFailure ? [`Die letzte E-Mail konnte nicht verschickt werden (${formatDateTime(mailFailure.at)}). Fehlermeldung: ${mailFailure.message}`] : []),
@@ -115,7 +120,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
               <li key={warning}>{warning}</li>
             ))}
           </ul>
-          {configWarnings.length > 0 ? <p>Die genannten Angaben stehen in der Umgebung des Servers (Datei .env) und gelten nach einem Neustart.</p> : null}
+          {envWarnings > 0 ? <p>Die genannten Angaben stehen in der Umgebung des Servers (Datei .env) und gelten nach einem Neustart.</p> : null}
         </Notice>
       ) : null}
       <Tabs

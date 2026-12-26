@@ -53,6 +53,8 @@ const CODE_BY_SERVER: Partial<Record<MediaErrorCode, UploadErrorCode>> = {
   "rate-limited": "rate-limited",
   incomplete: "network",
   storage: "server",
+  // Auf dem Server fehlt ffmpeg: ein weiterer Versuch mit derselben Aufnahme hilft nicht.
+  unavailable: "rejected",
 };
 
 function parseJson(text: string): unknown {

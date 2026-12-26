@@ -1,18 +1,22 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { createServer, request as httpRequest, type IncomingHttpHeaders, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { limits } from "@/config/site";
 import { cleanPeaks, normalizePeaks, PEAK_COUNT, peaksFromLevels, peaksFromPcm16, resamplePeaks } from "@/lib/media/peaks";
 import { blobTypeFor, pickRecordingFormat } from "@/lib/media/recording-format";
 import { DURATION_TOLERANCE_MS, isMediaId, isMediaKind, maxBytes, maxBytesText, maxDurationText, maxSeconds } from "@/lib/media/rules";
 import { mediaStatusUrl, mediaUrl, posterUrl, uploadUrl } from "@/lib/media/urls";
-import { buildNormalizeArgs, durationCapSeconds, MediaRejectedError, planNormalization, type ProbeResult } from "@/server/media/ffmpeg";
+import { buildNormalizeArgs, durationCapSeconds, ffmpegAvailable, ffmpegKnown, MediaRejectedError, planNormalization, type ProbeResult } from "@/server/media/ffmpeg";
 import { originalKey, partKey, playableKey, posterKey } from "@/server/media/keys";
 import { mediaPath } from "@/server/media/files";
 import { ifNoneMatchMatches, ifRangeMatches, parseRange } from "@/server/media/range";
+import { installMediaContentLength, MEDIA_LENGTH_HEADER } from "@/server/media/content-length";
 import { planServe, serveFile } from "@/server/media/serve";
 import { containerAllowedFor, containerFromMime, demuxerFor, sniffMedia, uploadedMime } from "@/server/media/sniff";
 
@@ -164,6 +168,229 @@ describe("Ausliefern", () => {
     const missing = await serveFile(new Request("http://x/media/abc"), { ...options, file: path.join(dir, "fehlt") });
     expect(missing.status).toBe(404);
     expect(missing.headers.get("cache-control")).toBe("no-store");
+  });
+
+  // Größer als ein Lesestück (256 KB): erst dann bleibt beim Abbruch etwas offen.
+  const big = path.join(realpathSync(dir), "gross.mp4");
+  const bigBytes = Buffer.from(Array.from({ length: 700_000 }, (_, index) => (index * 7 + (index >> 8)) % 256));
+  writeFileSync(big, bigBytes);
+  const bigOptions = { ...options, file: big, contentType: "video/mp4", filename: "gross.mp4", etagSeed: "gross" };
+
+  /** Offene Dateien dieses Prozesses, die auf `file` zeigen – so zählt es auch der Betrieb (Linux). */
+  const canCountHandles = existsSync("/proc/self/fd");
+  const openHandles = (file: string) =>
+    readdirSync("/proc/self/fd").filter((fd) => {
+      try {
+        return readlinkSync(`/proc/self/fd/${fd}`) === file;
+      } catch {
+        return false;
+      }
+    }).length;
+  const until = async (check: () => boolean, ms = 3000) => {
+    const end = Date.now() + ms;
+    while (!check() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 10));
+    return check();
+  };
+
+  it("liefert auch über mehrere Lesestücke genau die verlangten Bytes (Ende einschließlich)", async () => {
+    const whole = await serveFile(new Request("http://x/media/gross"), bigOptions);
+    expect(whole.status).toBe(200);
+    expect(Buffer.from(await whole.arrayBuffer()).equals(bigBytes)).toBe(true);
+
+    // Über die Grenze zweier Lesestücke hinweg.
+    const across = await serveFile(new Request("http://x/media/gross", { headers: { Range: "bytes=262140-262150" } }), bigOptions);
+    expect(across.status).toBe(206);
+    expect(across.headers.get("content-range")).toBe("bytes 262140-262150/700000");
+    expect(Buffer.from(await across.arrayBuffer()).equals(bigBytes.subarray(262140, 262151))).toBe(true);
+
+    const rest = await serveFile(new Request("http://x/media/gross", { headers: { Range: "bytes=300000-" } }), bigOptions);
+    expect(Buffer.from(await rest.arrayBuffer()).equals(bigBytes.subarray(300000))).toBe(true);
+
+    const first = await serveFile(new Request("http://x/media/gross", { headers: { Range: "bytes=0-1" } }), bigOptions);
+    expect([...new Uint8Array(await first.arrayBuffer())]).toEqual([bigBytes[0], bigBytes[1]]);
+
+    const head = await serveFile(new Request("http://x/media/gross", { method: "HEAD", headers: { Range: "bytes=100-199" } }), bigOptions);
+    expect(head.status).toBe(206);
+    expect(head.body).toBeNull();
+    expect(head.headers.get("content-range")).toBe("bytes 100-199/700000");
+    if (canCountHandles) expect(await until(() => openHandles(big) === 0)).toBe(true);
+  });
+
+  it("öffnet die Datei nicht, wenn die Anfrage schon abgebrochen ist", async () => {
+    const response = await serveFile(new Request("http://x/media/gross", { headers: { Range: "bytes=0-" }, signal: AbortSignal.abort() }), bigOptions);
+    expect(response.status).toBe(499);
+    expect(response.body).toBeNull();
+    if (canCountHandles) {
+      // Auch einen Augenblick später nicht: nichts wurde geöffnet.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(openHandles(big)).toBe(0);
+    }
+  });
+
+  it.runIf(canCountHandles)("schließt die Datei, wenn die Anfrage vor dem ersten Lesen abbricht", async () => {
+    const controller = new AbortController();
+    const response = await serveFile(new Request("http://x/media/gross", { headers: { Range: "bytes=0-" }, signal: controller.signal }), bigOptions);
+    expect(response.status).toBe(206);
+    // Niemand liest den Körper – so sieht es aus, wenn der Browser gleich nach der Anfrage weg ist.
+    expect(await until(() => openHandles(big) === 1)).toBe(true);
+    controller.abort();
+    expect(await until(() => openHandles(big) === 0)).toBe(true);
+
+    // Dasselbe, wenn der Abbruch kommt, während die Datei noch geöffnet wird.
+    const hasty = new AbortController();
+    await serveFile(new Request("http://x/media/gross", { signal: hasty.signal }), bigOptions);
+    hasty.abort();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(openHandles(big)).toBe(0);
+  });
+
+  it.runIf(canCountHandles)("schließt die Datei beim Abbruch mitten im Senden und wenn der Leser aufgibt", async () => {
+    const controller = new AbortController();
+    const aborted = await serveFile(new Request("http://x/media/gross", { signal: controller.signal }), bigOptions);
+    const reader = aborted.body!.getReader();
+    const first = await reader.read();
+    expect(first.done).toBe(false);
+    expect(openHandles(big)).toBe(1);
+    controller.abort();
+    expect(await until(() => openHandles(big) === 0)).toBe(true);
+    // Der Rest kommt nicht mehr: der Strom endet mit einem Fehler statt mit falschen Daten.
+    await expect(
+      (async () => {
+        for (;;) if ((await reader.read()).done) return "zu Ende";
+      })(),
+    ).rejects.toBeDefined();
+
+    const given = await serveFile(new Request("http://x/media/gross"), bigOptions);
+    const second = given.body!.getReader();
+    await second.read();
+    await second.cancel();
+    expect(await until(() => openHandles(big) === 0)).toBe(true);
+  });
+});
+
+describe("Länge der Antwort (Content-Length)", () => {
+  let server: Server;
+  let port = 0;
+
+  beforeAll(async () => {
+    installMediaContentLength();
+    // Ein zweites Einrichten darf nichts doppelt umbiegen.
+    installMediaContentLength();
+    // Der Server sendet so, wie Next.js die Antwort eines Route Handlers absendet: Kopfzeilen
+    // anhängen, absenden, den Körper in Stücken schreiben – `Content-Length` setzt er nie selbst.
+    server = createServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://x");
+      response.statusCode = url.pathname === "/bereich" ? 206 : 200;
+      response.appendHeader("content-type", "video/mp4");
+      const marked = url.searchParams.get("laenge");
+      if (marked !== null) response.appendHeader(MEDIA_LENGTH_HEADER.toLowerCase(), marked);
+      if (request.method === "HEAD") {
+        response.end();
+        return;
+      }
+      response.flushHeaders();
+      response.write(Buffer.alloc(3, 1));
+      setTimeout(() => {
+        response.write(Buffer.alloc(2, 2));
+        response.end();
+      }, 5);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    port = (server.address() as AddressInfo).port;
+  });
+
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const ask = (method: string, target: string) =>
+    new Promise<{ status: number; headers: IncomingHttpHeaders; bytes: number }>((resolve, reject) => {
+      const outgoing = httpRequest({ host: "127.0.0.1", port, path: target, method, agent: false }, (incoming) => {
+        let bytes = 0;
+        incoming.on("data", (chunk: Buffer) => (bytes += chunk.length));
+        incoming.on("end", () => resolve({ status: incoming.statusCode ?? 0, headers: incoming.headers, bytes }));
+        incoming.on("error", reject);
+      });
+      outgoing.on("error", reject);
+      outgoing.end();
+    });
+
+  it("macht aus dem eigenen Kopf die Länge – bei 200, 206 und HEAD", async () => {
+    for (const target of ["/?laenge=5", "/bereich?laenge=5"]) {
+      const answer = await ask("GET", target);
+      expect(answer.status).toBe(target.startsWith("/bereich") ? 206 : 200);
+      expect(answer.headers["content-length"]).toBe("5");
+      expect(answer.headers["transfer-encoding"]).toBeUndefined();
+      expect(answer.headers[MEDIA_LENGTH_HEADER.toLowerCase()]).toBeUndefined();
+      expect(answer.bytes).toBe(5);
+    }
+    const head = await ask("HEAD", "/?laenge=700000");
+    expect(head.headers["content-length"]).toBe("700000");
+    expect(head.headers["transfer-encoding"]).toBeUndefined();
+    expect(head.headers[MEDIA_LENGTH_HEADER.toLowerCase()]).toBeUndefined();
+    expect(head.bytes).toBe(0);
+  });
+
+  it("lässt Antworten ohne den Kopf, wie sie sind, und übernimmt nur saubere Zahlen", async () => {
+    const plain = await ask("GET", "/");
+    expect(plain.headers["content-length"]).toBeUndefined();
+    expect(plain.headers["transfer-encoding"]).toBe("chunked");
+    expect(plain.bytes).toBe(5);
+
+    for (const bad of ["abc", "-5", "5,5", ""]) {
+      const answer = await ask("GET", `/?laenge=${encodeURIComponent(bad)}`);
+      expect(answer.headers["content-length"], bad).toBeUndefined();
+      expect(answer.headers[MEDIA_LENGTH_HEADER.toLowerCase()], bad).toBeUndefined();
+      expect(answer.bytes, bad).toBe(5);
+    }
+  });
+
+  it("bekommt die Länge von der Auslieferung: die des Bereichs, nicht der Datei", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "thinkle-length-"));
+    const file = path.join(dir, "probe.m4a");
+    writeFileSync(file, Buffer.alloc(1000, 7));
+    const options = { file, contentType: "audio/mp4", filename: "abc.m4a", cacheControl: "private, no-cache, no-transform", etagSeed: "abc" };
+    const header = (values: Record<string, string>) => (name: string) => values[name] ?? null;
+    expect((await planServe("GET", header({}), options)).headers[MEDIA_LENGTH_HEADER]).toBe("1000");
+    expect((await planServe("GET", header({ range: "bytes=0-1" }), options)).headers[MEDIA_LENGTH_HEADER]).toBe("2");
+    expect((await planServe("GET", header({ range: "bytes=-300" }), options)).headers[MEDIA_LENGTH_HEADER]).toBe("300");
+    expect((await planServe("HEAD", header({ range: "bytes=100-199" }), options)).headers[MEDIA_LENGTH_HEADER]).toBe("100");
+    // Ohne Körper keine Länge: 304, 416 und 404.
+    const etag = (await planServe("GET", header({}), options)).headers.ETag!;
+    expect((await planServe("GET", header({ "if-none-match": etag }), options)).headers[MEDIA_LENGTH_HEADER]).toBeUndefined();
+    expect((await planServe("GET", header({ range: "bytes=1000-" }), options)).headers[MEDIA_LENGTH_HEADER]).toBeUndefined();
+    expect((await planServe("GET", header({}), { ...options, file: path.join(dir, "fehlt") })).headers[MEDIA_LENGTH_HEADER]).toBeUndefined();
+  });
+});
+
+describe("Ist ffmpeg da?", () => {
+  it("prüft ein „fehlt“ nach einer Minute neu – ein „da“ gilt für den ganzen Serverprozess", async () => {
+    const originalPath = process.env.PATH;
+    const start = Date.now();
+    expect(ffmpegKnown()).toBeNull();
+    try {
+      // So sieht ein Server aus, auf dem die Programme nicht installiert sind.
+      process.env.PATH = path.join(tmpdir(), "hier-gibt-es-kein-ffmpeg");
+      expect(await ffmpegAvailable(start)).toBe(false);
+      expect(ffmpegKnown()).toBe(false);
+    } finally {
+      process.env.PATH = originalPath;
+    }
+    // Inzwischen installiert: innerhalb der Minute bleibt es beim alten Ergebnis …
+    expect(await ffmpegAvailable(start + 59_000)).toBe(false);
+    // … danach wird neu nachgesehen.
+    const installed = spawnSync("ffmpeg", ["-version"]).status === 0 && spawnSync("ffprobe", ["-version"]).status === 0;
+    expect(await ffmpegAvailable(start + 61_000)).toBe(installed);
+    expect(ffmpegKnown()).toBe(installed);
+
+    if (installed) {
+      try {
+        process.env.PATH = path.join(tmpdir(), "hier-gibt-es-kein-ffmpeg");
+        expect(await ffmpegAvailable(start + 3_600_000)).toBe(true);
+      } finally {
+        process.env.PATH = originalPath;
+      }
+    }
   });
 });
 

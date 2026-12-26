@@ -1,6 +1,7 @@
 import type { MediaErrorCode, MediaErrorResponse } from "@/lib/media/api";
 import { isMediaKind, maxBytes } from "@/lib/media/rules";
 import { getViewer } from "@/server/auth/viewer";
+import { ffmpegAvailable } from "@/server/media/ffmpeg";
 import { ensureMediaWorker, sweepAbandonedMediaSoon } from "@/server/media/queue";
 import { receiveUpload, tooLarge } from "@/server/media/store";
 import { RATE, rateLimit, retryText } from "@/server/rate-limit";
@@ -30,7 +31,8 @@ function headerLength(request: Request, name: string): number | null {
  *   Kopf X-Upload-Length: genaue Länge in Bytes (empfohlen – so fällt ein abgeschnittener Upload auf)
  *
  * 201 → `MediaStatusResponse` mit `status: "uploaded"`; danach `GET /api/media/<id>` abfragen,
- * bis `ready` oder `failed`. Fehler → `{ error, code }` mit einer Meldung auf Deutsch.
+ * bis `ready` oder `failed`. Fehler → `{ error, code }` mit einer Meldung auf Deutsch; 503, wenn
+ * auf dem Server ffmpeg fehlt (dann wird der Körper gar nicht erst gelesen).
  */
 export async function POST(request: Request): Promise<Response> {
   if (!verifyOrigin(request)) return refuse(403, "forbidden", "Diese Anfrage kam nicht von dieser Seite.");
@@ -40,6 +42,10 @@ export async function POST(request: Request): Promise<Response> {
 
   const kind = new URL(request.url).searchParams.get("kind");
   if (!isMediaKind(kind)) return refuse(400, "bad-kind", "Unbekannte Form der Aufnahme.");
+
+  // Ohne ffmpeg ließe sich nichts verarbeiten: das gleich sagen, statt erst alles hochladen zu
+  // lassen. Kein „später“ in der Meldung – daran ändert nur der Betreiber etwas.
+  if (!(await ffmpegAvailable())) return refuse(503, "unavailable", "Aufnahmen sind auf diesem Server noch nicht eingerichtet.");
 
   // Schon die angekündigte Größe ist zu viel: ablehnen, bevor ein Byte gelesen wird.
   const announced = headerLength(request, "x-upload-length");
@@ -66,7 +72,11 @@ export async function POST(request: Request): Promise<Response> {
     declaredLength: announced ?? (Number.isNaN(contentLength) ? null : contentLength),
     signal: request.signal,
   });
-  if (!outcome.ok) return refuse(outcome.status, outcome.code, outcome.error);
+  if (!outcome.ok) {
+    // Kein Platz mehr: gleich aufräumen, damit sich ein volles Laufwerk von selbst wieder erholt.
+    if (outcome.status === 507) sweepAbandonedMediaSoon();
+    return refuse(outcome.status, outcome.code, outcome.error);
+  }
 
   // Bei Gelegenheit: nie geteilte Aufnahmen, die älter als 24 Stunden sind, wegräumen.
   sweepAbandonedMediaSoon();

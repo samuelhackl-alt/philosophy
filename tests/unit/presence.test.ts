@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { db, schema } from "@/db";
+import { whenMaintenanceIdle } from "@/server/maintenance";
 import { notify } from "@/server/notifications";
 import { clearPresence, countHere, countOnline, isGuestId, ONLINE_WINDOW_MS, presenceKey, prunePresence, recordPulse } from "@/server/presence";
 
@@ -17,6 +18,11 @@ const tariq = makeUser("tariq");
 
 beforeEach(() => {
   db.delete(schema.presence).run();
+});
+
+// Ein Herzschlag kann die stündliche Hausarbeit anstoßen; sie soll nicht in den nächsten Test ragen.
+afterEach(async () => {
+  await whenMaintenanceIdle();
 });
 
 describe("Anwesenheit", () => {

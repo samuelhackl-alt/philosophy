@@ -175,9 +175,13 @@ erzeugen, verwerfen), `compose` (Themenvorschläge, Antwortziel), `stream` (Mehr
 **Server (`src/server/*`).** `posts/queries` und `posts/mutations`, `essays`, `topics`, `people`,
 `notifications`, `search/query`, `presence`, `moderation`, `ai` (`aiEnabled()`; ohne Schlüssel
 blendet die Oberfläche alles zu KI aus; jeder Modellaufruf wird in der Transaktion, die ihn anlegt, mit
-`recordAiUsage()` ins Verbrauchsbuch `ai_usage` geschrieben – die Grenzen pro Tag zählen nur dort, `countAiUsage()`), `media/*`, `feeds`, `demo`, `mail` (`sendMail()` wartet nicht
+`recordAiUsage()` ins Verbrauchsbuch `ai_usage` geschrieben – die Grenzen pro Tag zählen nur dort, `countAiUsage()`), `media/*` (Dateien ausliefern nur über `serveFile()`: schließt die Datei auch bei abgebrochenen Anfragen und
+schreibt die Länge in `X-Media-Length`, woraus `media/content-length` beim Absenden `Content-Length` macht –
+Next.js entfernt den Kopf sonst; höchstens `MAX_UNSHARED_MEDIA` nie geteilte Aufnahmen je Konto; `ffmpegAvailable()`),
+`maintenance` (`runMaintenance()`: stündliche Hausarbeit – nie geteilte Aufnahmen, abgelaufene Sitzungen und Links,
+alte Anwesenheit; was nach einer Frist verschwinden soll, kommt dort als weiterer Schritt dazu), `feeds`, `demo`, `mail` (`sendMail()` wartet nicht
 auf den Mailserver; `mailCanBeSent()` entscheidet, was die Oberfläche über E-Mails sagt), `startup`
-(`configurationWarnings()`: was an der Einrichtung fehlt – steht beim Start im Protokoll und oben
+(`configurationWarnings()`: was an der Einrichtung fehlt, auch ein fehlendes ffmpeg – steht beim Start im Protokoll und oben
 unter /admin; Arbeiten beim Start des Servers: `register()` in `src/instrumentation.ts`). Richtlinien als Daten:
 `@/lib/guidelines`. Essay-Dokument und Renderer: `@/lib/essay`.
 

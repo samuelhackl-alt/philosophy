@@ -6,7 +6,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 
-import { eq } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 
 import { db, schema } from "@/db";
 import type { Media } from "@/db/schema";
@@ -72,6 +72,12 @@ class UploadRefused extends Error {
 /** Mindestens so viel Platz muss nach dem Upload noch frei sein. */
 const DISK_RESERVE_BYTES = 256 * 1024 * 1024;
 
+/**
+ * So viele nie geteilte Aufnahmen bleiben je Konto höchstens liegen. Ohne diese Grenze könnte ein
+ * einzelnes Konto den Speicher füllen – dann nähme der Server von niemandem mehr Aufnahmen an.
+ */
+export const MAX_UNSHARED_MEDIA = 5;
+
 export type UploadInput = {
   ownerId: string;
   kind: MediaKind;
@@ -90,6 +96,9 @@ export async function receiveUpload({ ownerId, kind, body, declaredLength, signa
   const limit = maxBytes(kind);
   if (declaredLength !== null && declaredLength > limit) return tooLarge(kind);
   if (!body || declaredLength === 0) return refuse(400, "empty", "Die Aufnahme ist leer. Nimm sie bitte noch einmal auf.");
+
+  // Zuerst Platz schaffen: ältere Reste dieses Kontos weichen, bevor die neue Aufnahme ankommt.
+  await discardSurplusMedia(ownerId, MAX_UNSHARED_MEDIA - 1);
 
   const dir = mediaDir();
   try {
@@ -179,6 +188,8 @@ export async function receiveUpload({ ownerId, kind, body, declaredLength, signa
       throw error;
     }
     enqueueProcessing(id);
+    // Noch einmal, falls dasselbe Konto mehrere Aufnahmen zugleich hochgeladen hat: diese hier bleibt.
+    await discardSurplusMedia(ownerId, MAX_UNSHARED_MEDIA - 1, id);
     return { ok: true, media: toMediaStatus(row) };
   } catch (error) {
     await rm(partFile, { force: true }).catch(() => {});
@@ -216,4 +227,28 @@ export async function discardOwnMedia(id: string, ownerId: string): Promise<Disc
   // Läuft gerade die Umwandlung, räumt sie ihre Zwischendateien selbst weg, sobald sie die Zeile vermisst.
   await removeMediaFiles([...(outcome.keys ?? []), partKey(id, "up")]);
   return { ok: true };
+}
+
+/**
+ * Behält von den nie geteilten Aufnahmen eines Kontos die `keep` jüngsten und verwirft die älteren
+ * samt Dateien (`alwaysKeep` bleibt in jedem Fall und zählt nicht mit). Was hier weicht, sind
+ * Reste – Tab geschlossen, Funkloch, mehrmals neu aufgenommen: der Composer braucht immer nur die
+ * aktuelle Aufnahme. Gibt zurück, wie viele verworfen wurden.
+ */
+export async function discardSurplusMedia(ownerId: string, keep: number, alwaysKeep?: string): Promise<number> {
+  const unshared = db
+    .select({ id: media.id })
+    .from(media)
+    .leftJoin(posts, eq(posts.mediaId, media.id))
+    .where(and(eq(media.ownerId, ownerId), isNull(posts.id)))
+    // Jüngste zuerst; bei gleicher Millisekunde entscheidet die Reihenfolge des Anlegens.
+    .orderBy(desc(media.createdAt), desc(sql`${media}.rowid`))
+    .all()
+    .filter((row) => row.id !== alwaysKeep);
+
+  let discarded = 0;
+  for (const row of unshared.slice(Math.max(0, keep))) {
+    if ((await discardOwnMedia(row.id, ownerId)).ok) discarded += 1;
+  }
+  return discarded;
 }
