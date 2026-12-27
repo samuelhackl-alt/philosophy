@@ -54,6 +54,16 @@ describe("Texte der Moderation", () => {
     expect(some).toContain("Übersprungen: eine Antwort.");
   });
 
+  it("sagt, wenn überarbeitete Beispieltexte nachgezogen wurden – auch wenn sonst nichts neu ist", () => {
+    const tally = (total: number, created: number) => ({ total, created });
+    const onlyRevised = seedSummaryText({ people: tally(14, 0), thinkles: tally(88, 0), agentPosts: tally(3, 0), essays: tally(8, 0), revised: 4, skipped: [] });
+    expect(onlyRevised).not.toContain("nichts verändert");
+    expect(onlyRevised).toMatch(/Auf den neuen Stand gebracht: 4\sBeispieltexte\.$/);
+    const both = seedSummaryText({ people: tally(14, 0), thinkles: tally(88, 13), agentPosts: tally(3, 0), essays: tally(8, 0), revised: 1, skipped: [] });
+    expect(both).toMatch(/^Eingespielt: 13\sThinkles\./);
+    expect(both).toMatch(/Auf den neuen Stand gebracht: 1\sBeispieltext\.$/);
+  });
+
   it("fasst das Entfernen zusammen", () => {
     expect(removeSummaryText({ people: 0, thinkles: 0, essays: 0 })).toContain("keine Beispielinhalte");
     expect(removeSummaryText({ people: 14, thinkles: 78, essays: 8 })).toMatch(/^Entfernt: 14\sBeispielprofile, 78\sThinkles und 8\sEssays –/);

@@ -82,13 +82,16 @@ export function openReportsLead(count: number): string {
 }
 
 type Tally = { total: number; created: number };
-export type SeedSummaryLike = { people: Tally; thinkles: Tally; agentPosts: Tally; essays: Tally; skipped: string[] };
+export type SeedSummaryLike = { people: Tally; thinkles: Tally; agentPosts: Tally; essays: Tally; revised?: number; skipped: string[] };
 export type RemoveSummaryLike = { people: number; thinkles: number; essays: number };
 
 /** Was das Einspielen bewirkt hat, in einem Satz – plus, was übersprungen wurde. */
 export function seedSummaryText(summary: SeedSummaryLike): string {
   const created = summary.people.created + summary.thinkles.created + summary.agentPosts.created + summary.essays.created;
   const skipped = summary.skipped.length > 0 ? ` Übersprungen: ${summary.skipped.join("; ")}.` : "";
+  // Überarbeitete Beispieltexte zieht das Einspielen an ihrer Stelle nach – auch das ist eine Änderung.
+  const revised = summary.revised ? ` Auf den neuen Stand gebracht: ${plural(summary.revised, "Beispieltext", "Beispieltexte")}.` : "";
+  if (created === 0 && revised) return `Die Beispielinhalte waren schon vorhanden.${skipped}${revised}`;
   if (created === 0) return `Die Beispielinhalte waren schon vollständig vorhanden. Es wurde nichts verändert.${skipped}`;
   const parts = [
     summary.people.created > 0 ? plural(summary.people.created, "Beispielprofil", "Beispielprofile") : "",
@@ -96,7 +99,7 @@ export function seedSummaryText(summary: SeedSummaryLike): string {
     summary.agentPosts.created > 0 ? plural(summary.agentPosts.created, "KI-Beitrag", "KI-Beiträge") : "",
     summary.essays.created > 0 ? plural(summary.essays.created, "Essay", "Essays") : "",
   ].filter(Boolean);
-  return `Eingespielt: ${joinList(parts)}. Alle Beispielprofile sind erfunden und als „Beispielprofil“ gekennzeichnet.${skipped}`;
+  return `Eingespielt: ${joinList(parts)}. Alle Beispielprofile sind erfunden und als „Beispielprofil“ gekennzeichnet.${skipped}${revised}`;
 }
 
 /** Was das Entfernen bewirkt hat, in einem Satz. */

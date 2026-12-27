@@ -48,7 +48,7 @@ export function demoStats(): DemoStats {
   };
 }
 
-/** Spielt die Beispielinhalte ein. Was schon da ist, bleibt unverändert. */
+/** Spielt die Beispielinhalte ein. Was schon da ist, bleibt; überarbeitete Beispieltexte kommen auf den neuen Stand. */
 export function seedDemo(adminId: string): Result<{ summary: SeedSummary }> {
   if (!isActiveAdmin(adminId)) return { ok: false, error: NOT_ALLOWED };
   try {

@@ -11,11 +11,12 @@ import { AGENT_ROLES, type AgentRole, limits } from "@/config/site";
 import { topicSeeds } from "@/config/topics";
 import { countDocWords, htmlFragmentToDoc } from "@/lib/essay";
 import { cleanText, countChars } from "@/lib/text";
+import { checkAgentOutput } from "@/server/ai/prompt";
 
 import { demoEssays, essaysDir, readEssayHtml } from "./essays";
 import { demoPeople } from "./people";
 import { demoThinkles } from "./thinkles";
-import type { DemoReply } from "./types";
+import type { DemoPerson, DemoReply } from "./types";
 
 export { demoEssays, readEssayHtml } from "./essays";
 export { demoPeople } from "./people";
@@ -24,11 +25,12 @@ export type * from "./types";
 
 /** Grenzen, die für die Beispieltexte gelten (strenger als die der Plattform). */
 export const DEMO_RULES = {
-  thinkleMinChars: 80,
+  /** auch Kurzes gehört dazu: ein Satz, eine offene Frage */
+  thinkleMinChars: 40,
   thinkleMaxChars: limits.thinkleChars,
   essayMinWords: 900,
   essayMaxWords: 1400,
-  topLevelPerTopic: { min: 1, max: 3 },
+  topLevelPerTopic: { min: 1, max: 5 },
 } as const;
 
 /** Eine Antwort samt der Stelle, an der sie hängt. */
@@ -86,6 +88,38 @@ function styleIssues(text: string): string[] {
   return issues;
 }
 
+/** Kommt `word` als ganzes Wort vor? („Ada“ steht nicht in „Adagio“.) */
+function containsWord(text: string, word: string): boolean {
+  let from = 0;
+  for (;;) {
+    const at = text.indexOf(word, from);
+    if (at < 0) return false;
+    const before = text.slice(0, at).at(-1) ?? "";
+    const after = text.slice(at + word.length).at(0) ?? "";
+    if (!/[\p{L}\p{N}_]/u.test(before) && !/[\p{L}\p{N}_]/u.test(after)) return true;
+    from = at + word.length;
+  }
+}
+
+/**
+ * Was an einem KI-Beitrag der Beispielinhalte nicht stimmt. Er muss bestehen, was jeder echte
+ * Entwurf besteht (`checkAgentOutput`: eine Rückfrage hat genau eine Frage, kein Link, keine
+ * Auszeichnung), und er nennt niemanden: Namen und Benutzernamen gehen nie an das Modell – so
+ * steht es auf /ki –, also kann ein KI-Beitrag auch keinen kennen. Er spricht über Positionen.
+ */
+export function agentTextIssues(role: AgentRole, text: string, people: DemoPerson[] = demoPeople): string[] {
+  const issues: string[] = [];
+  const checked = checkAgentOutput(role, text);
+  if (!checked.ok) issues.push(`besteht die Prüfung für KI-Entwürfe nicht – ${checked.error}`);
+  else if (checked.body !== text) issues.push("enthält Auszeichnungen oder Zeichen, die die Prüfung für KI-Entwürfe entfernt");
+  for (const person of people) {
+    const parts = [person.username, ...person.name.split(/\s+/).filter(Boolean)];
+    if (parts.some((part) => containsWord(text, part))) issues.push(`nennt einen Kopf beim Namen (${person.name}); ein KI-Beitrag spricht über Positionen`);
+  }
+  if (/Stimme\s+\d/.test(text)) issues.push("nennt eine Stimmen-Nummer");
+  return issues;
+}
+
 function isMoment(value: { daysAgo: number; time: string }): boolean {
   return Number.isInteger(value.daysAgo) && value.daysAgo >= 0 && value.daysAgo <= 28 && TIME_PATTERN.test(value.time);
 }
@@ -138,13 +172,20 @@ export function demoDataIssues(): string[] {
   };
   const seenTexts = new Set<string>();
   const checkReplies = (replies: DemoReply[] | undefined, parentWhere: string, parentAuthor: string): void => {
+    // Die Stelle einer Antwort – unter welchem Beitrag, von wem, Mensch oder KI-Rolle – ist eindeutig:
+    // Daran findet das Einspielen einen Beitrag wieder, dessen Text hier überarbeitet wurde.
+    const places = new Set<string>();
     (replies ?? []).forEach((reply, index) => {
       const where = `${parentWhere} › Antwort ${index + 1} (${reply.author})`;
       checkText(where, reply.author, reply.text);
       if (seenTexts.has(reply.text)) issues.push(`${where}: derselbe Text kommt doppelt vor.`);
       seenTexts.add(reply.text);
+      const place = `${reply.author}|${reply.agentRole ?? ""}`;
+      if (places.has(place)) issues.push(`${where}: unter einem Beitrag antwortet jeder Kopf höchstens einmal selbst und gibt je KI-Rolle höchstens einen Beitrag frei.`);
+      places.add(place);
       if (!Number.isInteger(reply.afterMinutes) || reply.afterMinutes < 1) issues.push(`${where}: „afterMinutes“ muss mindestens 1 sein.`);
       if (reply.agentRole && !AGENT_ROLES.includes(reply.agentRole)) issues.push(`${where}: unbekannte KI-Rolle.`);
+      else if (reply.agentRole) for (const problem of agentTextIssues(reply.agentRole, reply.text)) issues.push(`${where}: KI-Beitrag ${problem}.`);
       if (!reply.agentRole && reply.author === parentAuthor) issues.push(`${where}: antwortet sich selbst.`);
       if (reply.agentRole && reply.replies?.length) issues.push(`${where}: unter einem KI-Beitrag stehen in den Beispielen keine Antworten.`);
       checkReplies(reply.replies, where, reply.agentRole ? parentAuthor : reply.author);
@@ -154,10 +195,15 @@ export function demoDataIssues(): string[] {
   /* ── Thinkles ── */
   const thinkleByKey = new Map<string, (typeof demoThinkles)[number]>();
   const perTopic = new Map<string, number>();
+  const slots = new Set<string>();
   for (const thinkle of demoThinkles) {
     const where = `Thinkle ${thinkle.key}`;
     if (thinkleByKey.has(thinkle.key)) issues.push(`${where}: Schlüssel kommt doppelt vor.`);
     thinkleByKey.set(thinkle.key, thinkle);
+    // Kopf und Uhrzeit sind die Stelle einer Thinkle (siehe oben): Sie kommt nur einmal vor.
+    const slot = `${thinkle.author}|${thinkle.at.time}`;
+    if (slots.has(slot)) issues.push(`${where}: ${thinkle.author} hat schon eine Thinkle um ${thinkle.at.time} Uhr – jede braucht ihre eigene Uhrzeit.`);
+    slots.add(slot);
     checkText(where, thinkle.author, thinkle.text);
     if (seenTexts.has(thinkle.text)) issues.push(`${where}: derselbe Text kommt doppelt vor.`);
     seenTexts.add(thinkle.text);

@@ -2,6 +2,10 @@
  * Die Beispielprofile: vierzehn erfundene Köpfe aus verschiedenen Fächern, Altern und
  * Temperamenten. Keine von ihnen gibt es wirklich; in der Oberfläche tragen sie den Hinweis
  * „Beispielprofil“ und können sich nicht anmelden.
+ *
+ * Die Biografie füllt auf der Plattform jedes Mitglied selbst aus. Deshalb sind diese hier nicht
+ * nach einem Muster gebaut: manche in der Ich-Form, manche in der dritten Person, kurz oder
+ * ausführlicher, mit oder ohne Wohnort und Eigenheit.
  */
 import type { DemoPerson } from "./types";
 
@@ -10,7 +14,7 @@ export const demoPeople: DemoPerson[] = [
     username: "helenebrandt",
     name: "Helene Brandt",
     tagline: "Erkenntnistheorie und Technikphilosophie",
-    bio: "Helene Brandt fragt, was wir eigentlich wissen, wenn eine Maschine es für uns herausgefunden hat. Sie schreibt über Vertrauen in Modelle, über Messfehler und über die Bequemlichkeit, Ergebnissen zu glauben. In Leipzig hat sie früher Prüfsoftware entwickelt – seither liest sie jede Fehlermeldung bis zum Ende.",
+    bio: "Früher habe ich in Leipzig Prüfsoftware entwickelt; seither lese ich jede Fehlermeldung bis zum Ende. Heute frage ich, was wir eigentlich wissen, wenn eine Maschine es für uns herausgefunden hat, und schreibe über Vertrauen in Modelle, über Messfehler und über die Bequemlichkeit, Ergebnissen zu glauben.",
     joinedDaysAgo: 41,
     topics: ["technik-ki", "erkenntnis", "wahrheit", "wissenschaft", "logik"],
     follows: ["viktorhallstroem", "adasommerfeld", "miracastellan", "friedrichtannert", "yukibrandstetter", "jonasokafor"],
@@ -19,7 +23,7 @@ export const demoPeople: DemoPerson[] = [
     username: "jonasokafor",
     name: "Jonas Okafor",
     tagline: "Ethik der Aufmerksamkeit, digitale Öffentlichkeit",
-    bio: "Jonas Okafor schreibt darüber, was wir einander schulden, wenn wir zuhören, wegsehen oder weiterwischen. Ihn beschäftigt, wie Plattformen Aufmerksamkeit verteilen und was dabei aus dem öffentlichen Gespräch wird. Er lebt in Hamburg; beim Schreiben liegt sein Telefon in der Küchenschublade.",
+    bio: "Jonas Okafor schreibt darüber, was wir einander schulden, wenn wir zuhören, wegsehen oder weiterwischen. Ihn beschäftigt, wie Plattformen Aufmerksamkeit verteilen und was dabei aus dem öffentlichen Gespräch wird. Er lebt in Hamburg.",
     joinedDaysAgo: 40,
     topics: ["ethik", "medien-oeffentlichkeit", "gesellschaft", "lebenskunst"],
     follows: ["helenebrandt", "leonaachterberg", "emilvarga", "miracastellan", "martakowalczyk", "clarayildirim"],
@@ -28,7 +32,7 @@ export const demoPeople: DemoPerson[] = [
     username: "adasommerfeld",
     name: "Ada Sommerfeld",
     tagline: "Philosophie des Geistes, Willensfreiheit",
-    bio: "Ada Sommerfeld untersucht, was es heißt, sich zu entscheiden, und ob ein Gehirn, das Naturgesetzen folgt, dafür Raum lässt. Ihre Essays gehen in kleinen Schritten vor und prüfen jede Prämisse an einem Gedankenexperiment. Sie lebt in Zürich und spielt Fernschach, bei dem ein Zug eine Woche dauern darf.",
+    bio: "Ich untersuche, was es heißt, sich zu entscheiden, und ob ein Gehirn, das Naturgesetzen folgt, dafür Raum lässt – in kleinen Schritten, jede Prämisse an einem Gedankenexperiment geprüft. Nebenbei spiele ich Fernschach, bei dem ein Zug eine Woche dauern darf.",
     joinedDaysAgo: 40,
     topics: ["freiheit", "bewusstsein", "metaphysik", "ethik", "logik"],
     follows: ["viktorhallstroem", "helenebrandt", "emilvarga", "yukibrandstetter", "martakowalczyk"],
@@ -46,7 +50,7 @@ export const demoPeople: DemoPerson[] = [
     username: "nooralbrecht",
     name: "Noor Albrecht",
     tagline: "Klimaethik und Generationengerechtigkeit",
-    bio: "Noor Albrecht fragt, was die Lebenden den Späteren schulden und wie sich das beziffern lässt, ohne es kleinzurechnen. Die Essays prüfen Emissionsbudgets, Diskontsätze und Klimazusagen und misstrauen Erklärungen, die mehr versprechen, als sie kosten. Auf dem Schreibtisch in Freiburg liegt ein Heft, in dem seit Jahren der Wasserstand des Bachs hinter dem Haus steht.",
+    bio: "Was schulden die Lebenden den Späteren, und wie lässt sich das beziffern, ohne es kleinzurechnen? Ich prüfe Emissionsbudgets, Diskontsätze und Klimazusagen und misstraue Erklärungen, die mehr versprechen, als sie kosten.",
     joinedDaysAgo: 38,
     topics: ["natur-klima", "gerechtigkeit", "zukunft", "politik", "ethik"],
     follows: ["tariqweiss", "inescarvalho", "friedrichtannert", "leonaachterberg", "jonasokafor"],
@@ -55,7 +59,7 @@ export const demoPeople: DemoPerson[] = [
     username: "emilvarga",
     name: "Emil Varga",
     tagline: "Existenzphilosophie, Endlichkeit, Religion",
-    bio: "Emil Varga denkt über das nach, was ein Leben begrenzt und ihm dadurch Gestalt gibt: Sterblichkeit, Abschied, die Sprache des Glaubens. Die religiöse Überlieferung liest er als Denkform, nicht als Besitz. In Graz hat er viele Jahre ehrenamtlich Sterbende besucht; seine Texte schreibt er zuerst von Hand in Schulhefte.",
+    bio: "Emil Varga denkt über das nach, was ein Leben begrenzt und ihm dadurch Gestalt gibt: Sterblichkeit, Abschied, die Sprache des Glaubens. Die religiöse Überlieferung liest er als Denkform, nicht als Besitz. In Graz hat er viele Jahre ehrenamtlich Sterbende besucht.",
     joinedDaysAgo: 38,
     topics: ["tod-endlichkeit", "existenz-sinn", "religion", "lebenskunst", "zeit"],
     follows: ["martakowalczyk", "clarayildirim", "adasommerfeld", "jonasokafor", "friedrichtannert"],
@@ -64,7 +68,7 @@ export const demoPeople: DemoPerson[] = [
     username: "clarayildirim",
     name: "Clara Yıldırım",
     tagline: "Ästhetik und Wahrnehmung",
-    bio: "Clara Yıldırım schreibt über das Sehen, Hören und Tasten, bevor ein Urteil dazukommt, und über Bilder, die niemand gemalt hat. Ihre Texte beschreiben zuerst und entscheiden spät. In Köln besucht sie jede Woche dasselbe Gemälde und notiert, was ihr diesmal auffällt.",
+    bio: "Ich schreibe über das Sehen, Hören und Tasten, bevor ein Urteil dazukommt, und über Bilder, die niemand gemalt hat. Erst beschreiben, spät entscheiden.",
     joinedDaysAgo: 37,
     topics: ["aesthetik", "bewusstsein", "sprache", "lebenskunst"],
     follows: ["miracastellan", "emilvarga", "adasommerfeld", "helenebrandt", "jonasokafor"],
@@ -82,7 +86,7 @@ export const demoPeople: DemoPerson[] = [
     username: "miracastellan",
     name: "Mira Castellan",
     tagline: "Sprachphilosophie und Medien",
-    bio: "Mira Castellan achtet darauf, welche Wörter eine Debatte tragen und welche Metaphern unbemerkt mitentscheiden. Sie schreibt über Bedeutung, Schlagzeilen und Maschinen, die Sätze bilden, ohne etwas zu meinen. In Berlin führt sie eine Liste von Wörtern, die sie eine Weile nicht benutzen will, und hält sich selten daran.",
+    bio: "Mich interessiert, welche Wörter eine Debatte tragen und welche Metaphern unbemerkt mitentscheiden. Ich schreibe über Bedeutung, Schlagzeilen und Maschinen, die Sätze bilden, ohne etwas zu meinen.",
     joinedDaysAgo: 36,
     topics: ["sprache", "medien-oeffentlichkeit", "wahrheit", "technik-ki", "aesthetik"],
     follows: ["helenebrandt", "jonasokafor", "clarayildirim", "viktorhallstroem", "tariqweiss", "leonaachterberg"],
@@ -91,7 +95,7 @@ export const demoPeople: DemoPerson[] = [
     username: "leonaachterberg",
     name: "Leona Achterberg",
     tagline: "Sozialphilosophie, Arbeit, Ökonomie",
-    bio: "Leona Achterberg denkt über Arbeit nach, indem sie hinsieht, was Menschen dabei tatsächlich tun: pflegen, ausliefern, verwalten, reparieren. Sie schreibt über Anerkennung, Lohn und die Frage, wem eine Wirtschaft dient. Aufgewachsen in einer Bäckerei in Duisburg, steht sie noch immer vor fünf Uhr auf.",
+    bio: "Aufgewachsen in einer Bäckerei in Duisburg, stehe ich noch immer vor fünf Uhr auf. Über Arbeit denke ich nach, indem ich hinsehe, was Menschen dabei tatsächlich tun: pflegen, ausliefern, verwalten, reparieren. Mich beschäftigen Anerkennung, Lohn und die Frage, wem eine Wirtschaft dient.",
     joinedDaysAgo: 36,
     topics: ["gesellschaft", "gerechtigkeit", "politik", "ethik"],
     follows: ["jonasokafor", "tariqweiss", "nooralbrecht", "martakowalczyk", "inescarvalho"],
@@ -109,7 +113,7 @@ export const demoPeople: DemoPerson[] = [
     username: "yukibrandstetter",
     name: "Yuki Brandstetter",
     tagline: "Mathematik, maschinelles Lernen, Zukunftsfragen",
-    bio: "Yuki Brandstetter studiert Mathematik und will wissen, was ein Beweis noch wert ist, wenn ihn eine Maschine findet, die ihn niemandem erklären kann. Sie schreibt kurz, fragt direkt und nimmt eine These zurück, sobald ein Gegenbeispiel auf dem Tisch liegt. In Darmstadt wohnt sie über einer Fahrradwerkstatt und rechnet am liebsten auf der Rückseite von Kassenzetteln.",
+    bio: "Mathematikstudentin in Darmstadt. Ich will wissen, was ein Beweis noch wert ist, wenn ihn eine Maschine findet, die ihn niemandem erklären kann. Ich schreibe kurz, frage direkt und nehme eine These zurück, sobald ein Gegenbeispiel auf dem Tisch liegt.",
     joinedDaysAgo: 33,
     topics: ["technik-ki", "zukunft", "logik", "wissenschaft", "bewusstsein"],
     follows: ["helenebrandt", "viktorhallstroem", "adasommerfeld", "friedrichtannert", "tariqweiss"],
@@ -118,7 +122,7 @@ export const demoPeople: DemoPerson[] = [
     username: "martakowalczyk",
     name: "Marta Kowalczyk",
     tagline: "Medizin, Alltagsethik, Sterblichkeit",
-    bio: "Marta Kowalczyk ist Hausärztin auf dem Land und kennt viele der Menschen, die zu ihr kommen, seit dreißig Jahren. Sie schreibt über Entscheidungen, für die es keine Leitlinie gibt: wann man behandelt, wann man wartet und wie man eine schlechte Nachricht sagt. In der Uckermark fährt sie zu ihren Hausbesuchen mit einem Wagen, in dem immer ein Paar Gummistiefel steht.",
+    bio: "Marta Kowalczyk ist Hausärztin in der Uckermark und kennt viele der Menschen, die zu ihr kommen, seit dreißig Jahren. Sie schreibt über Entscheidungen, für die es keine Leitlinie gibt: wann man behandelt, wann man wartet und wie man eine schlechte Nachricht sagt.",
     joinedDaysAgo: 32,
     topics: ["ethik", "tod-endlichkeit", "lebenskunst", "wahrheit", "gesellschaft"],
     follows: ["emilvarga", "jonasokafor", "leonaachterberg", "adasommerfeld", "helenebrandt"],

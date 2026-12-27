@@ -1,10 +1,21 @@
 /**
- * Die Beispiel-Thinkles: 38 Gedanken zu allen 24 Themen, elf davon mit einem Gespräch darunter.
- * Drei Antworten sind freigegebene KI-Beiträge (je einer pro Rolle).
+ * Die Beispiel-Thinkles: 38 ausgearbeitete Gedanken zu allen 24 Themen, elf davon mit einem
+ * Gespräch darunter, und am Ende der Datei 13 kurze – ein, zwei Sätze, manche nur eine offene
+ * Frage: was einem einfällt. Drei Antworten sind freigegebene KI-Beiträge (je einer pro Rolle).
  *
- * Regeln für diese Texte: 80–600 Zeichen, deutsche Anführungszeichen („…“), Gedankenstrich mit
+ * Regeln für diese Texte: 40–600 Zeichen, deutsche Anführungszeichen („…“), Gedankenstrich mit
  * Leerzeichen, keine Ausrufezeichen. Keine erfundenen Zitate, Studien oder Zahlen; echte Werke
- * werden nur genannt, wo Verfasser und Titel sicher sind.
+ * werden nur genannt, wo Verfasser und Titel sicher sind. Die Figur „nicht …, sondern …“ nur
+ * selten und nie zweimal in einem Beitrag – sonst klingen alle Stimmen gleich.
+ *
+ * KI-Beiträge halten ein, was /ki verspricht und was `checkAgentOutput` von jedem echten Entwurf
+ * verlangt: Sie nennen niemanden beim Namen (sie sprechen über Positionen: „die Ausgangsthese“,
+ * „der erste Einwand“), und eine Rückfrage besteht aus genau einer Frage. `demoDataIssues()`
+ * prüft das vor dem Einspielen.
+ *
+ * Wird ein Text hier überarbeitet, zieht `npm run seed` ihn in einer schon gefüllten Datenbank an
+ * seiner Stelle nach (Thinkle: Kopf und Uhrzeit; Antwort: Bezug, Kopf und Rolle) – deshalb bei
+ * einer Überarbeitung nicht zugleich Kopf oder Uhrzeit ändern.
  */
 import type { DemoThinkle } from "./types";
 
@@ -23,12 +34,12 @@ export const demoThinkles: DemoThinkle[] = [
     topics: ["zukunft"],
     at: { daysAgo: 2, time: "11:40" },
     resonance: 7,
-    text: `Prognosen über das Jahr 2100 haben eine angenehme Eigenschaft: Wer sie abgibt, muss sich nicht mehr dafür rechtfertigen. Ich schlage eine Regel vor. Wer über die ferne Zukunft redet, nennt zuerst eine Vorhersage für die nächsten drei Jahre, an der man ihn messen kann. Wer das nicht will, macht keine Prognose, sondern Literatur.`,
+    text: `Prognosen über das Jahr 2100 haben eine angenehme Eigenschaft: Wer sie abgibt, muss sich nicht mehr dafür rechtfertigen. Ich schlage eine Regel vor. Wer über die ferne Zukunft redet, nennt zuerst eine Vorhersage für die nächsten drei Jahre, an der man ihn messen kann. Wer das nicht will, schreibt Literatur. Auch gut, nur keine Prognose.`,
     replies: [
       {
         author: "tariqweiss",
         afterMinutes: 52,
-        text: `Die Regel belohnt, wer über Kleines redet. Ein Deich wird für das Hochwasser gebaut, das vielleicht in achtzig Jahren kommt, und niemand kann in drei Jahren zeigen, dass er richtig bemessen war. Manche Aussagen über die ferne Zukunft sind keine Wetten, sondern Bauanleitungen. An denen misst man nicht den Propheten, sondern das Verfahren, nach dem gerechnet wurde.`,
+        text: `Die Regel belohnt, wer über Kleines redet. Ein Deich wird für das Hochwasser gebaut, das vielleicht in achtzig Jahren kommt, und niemand kann in drei Jahren zeigen, dass er richtig bemessen war. Manche Aussagen über die ferne Zukunft sind eher Bauanleitungen als Wetten. An ihnen misst man das Verfahren, nach dem gerechnet wurde; der Prophet ist dabei Nebensache.`,
         replies: [
           {
             author: "yukibrandstetter",
@@ -67,7 +78,7 @@ export const demoThinkles: DemoThinkle[] = [
                 author: "leonaachterberg",
                 agentRole: "rueckfrage",
                 afterMinutes: 1150,
-                text: `Wenn es bei uns am meisten darauf ankommt, unter welchen Regeln wir aufwachsen: Woran ließe sich erkennen, ob eine Regel zu uns passt oder uns nur erfolgreich geformt hat? Gibt es dafür einen Maßstab, der nicht selbst aus einer Erziehung stammt?`,
+                text: `Wenn es bei Menschen am meisten darauf ankommt, unter welchen Regeln sie aufwachsen, dann stammt auch jeder Maßstab für gute Regeln aus einer Erziehung. Woran ließe sich unter dieser Voraussetzung erkennen, ob eine Regel zu denen passt, die mit ihr aufwachsen, oder ob sie sie nur erfolgreich geformt hat?`,
               },
             ],
           },
@@ -89,7 +100,7 @@ export const demoThinkles: DemoThinkle[] = [
     at: { daysAgo: 5, time: "09:25" },
     resonance: 10,
     bookmarks: 3,
-    text: `Ein Sprachmodell hat mir gestern eine Quelle genannt, die es nicht gibt, mit Erscheinungsjahr und Verlag. Bemerkenswert fand ich nicht den Fehler, sondern seine Form. Ein Mensch, der etwas nicht weiß, wird ungenau. Die Maschine wird genauer. Wir haben gelernt, Genauigkeit als Zeichen von Wissen zu lesen, und dieses Zeichen ist jetzt billig geworden.`,
+    text: `Ein Sprachmodell hat mir gestern eine Quelle genannt, die es nicht gibt, mit Erscheinungsjahr und Verlag. Bemerkenswert fand ich weniger den Fehler als seine Form. Ein Mensch, der etwas nicht weiß, wird ungenau. Die Maschine wird genauer. Wir haben gelernt, Genauigkeit als Zeichen von Wissen zu lesen, und dieses Zeichen ist jetzt billig geworden.`,
     replies: [
       {
         author: "yukibrandstetter",
@@ -122,7 +133,7 @@ export const demoThinkles: DemoThinkle[] = [
     topics: ["technik-ki", "zukunft"],
     at: { daysAgo: 3, time: "22:55" },
     resonance: 6,
-    text: `Die interessante Frage an eine neue Technik ist nicht, was sie kann, sondern was nach ihr als Faulheit gilt. Nach dem Taschenrechner war es Faulheit, nicht nachzurechnen. Nach der Suchmaschine war es Faulheit, nicht nachzuschlagen. Was wird nach den Sprachmodellen Faulheit sein? Ich tippe: eine Frage zu stellen, ohne vorher selbst eine Antwort versucht zu haben.`,
+    text: `Was eine neue Technik kann, steht im Prospekt. Interessanter finde ich, was nach ihr als Faulheit gilt. Nach dem Taschenrechner war es Faulheit, nicht nachzurechnen. Nach der Suchmaschine war es Faulheit, nicht nachzuschlagen. Was wird nach den Sprachmodellen Faulheit sein? Ich tippe: eine Frage zu stellen, ohne vorher selbst eine Antwort versucht zu haben.`,
   },
 
   /* ─────────────── Politik · Gerechtigkeit ─────────────── */
@@ -301,7 +312,7 @@ export const demoThinkles: DemoThinkle[] = [
       {
         author: "yukibrandstetter",
         afterMinutes: 48,
-        text: `Ich wähle auch die erste, aber ich traue meinem Grund nicht. Vielleicht fürchte ich gar nicht den vergessenen Schmerz, sondern stelle mir nur jetzt vor, wie er wäre, und dieses Vorstellen ist unangenehm. Dann sagte meine Wahl etwas über die Gegenwart und nichts über den Wert von Erlebnissen, an die sich niemand erinnert.`,
+        text: `Ich wähle auch die erste, aber ich traue meinem Grund nicht. Vielleicht fürchte ich den vergessenen Schmerz gar nicht. Vielleicht stelle ich mir nur jetzt vor, wie er wäre, und dieses Vorstellen ist unangenehm. Dann sagte meine Wahl etwas über die Gegenwart und nichts über den Wert von Erlebnissen, an die sich niemand erinnert.`,
         replies: [
           {
             author: "adasommerfeld",
@@ -326,7 +337,7 @@ export const demoThinkles: DemoThinkle[] = [
         author: "adasommerfeld",
         agentRole: "zusammenfassung",
         afterMinutes: 1560,
-        text: `Wo das Gespräch steht: Unstrittig ist, dass die erste Betäubung die naheliegende Wahl ist. Offen ist, was das zeigt. Ada Sommerfeld liest es als Beleg, dass ein Erlebnis auch ohne Erinnerung zählt. Yuki Brandstetter wendet ein, die Wahl könne bloß die gegenwärtige Vorstellung spiegeln; darauf antwortet die umgekehrte Fassung des Experiments. Clara Yıldırım schlägt eine dritte Lesart vor: Leiden zähle im Augenblick, Freude erst durch Erinnerung. Ungeklärt ist, ob diese Asymmetrie in den Erlebnissen liegt oder in unserer Art, über sie zu urteilen.`,
+        text: `Wo das Gespräch steht: Unstrittig ist die Wahl der ersten Betäubung. Offen ist, was sie zeigt. Die Ausgangsthese liest sie als Beleg, dass ein Erlebnis auch ohne Erinnerung zählt. Der erste Einwand: Sie spiegle bloß die gegenwärtige Vorstellung vom Schmerz; darauf antwortet die umgekehrte Fassung des Experiments. Eine dritte Lesart: Leiden zähle im Augenblick, Freude erst durch Erinnerung. Ungeklärt ist, ob diese Asymmetrie in den Erlebnissen liegt oder im Urteil über sie.`,
       },
     ],
   },
@@ -344,7 +355,7 @@ export const demoThinkles: DemoThinkle[] = [
     topics: ["freiheit", "politik"],
     at: { daysAgo: 14, time: "16:20" },
     resonance: 5,
-    text: `„Alternativlos“ ist ein politisches Wort, das sich selbst widerlegt. Wer es ausspricht, hat sich entschieden, und zwar auch dafür, die Entscheidung nicht so zu nennen. Freiheit beginnt in solchen Momenten nicht damit, eine andere Möglichkeit zu wählen, sondern damit, zu fragen, wer die Liste geschrieben hat.`,
+    text: `„Alternativlos“ ist ein politisches Wort, das sich selbst widerlegt. Wer es ausspricht, hat sich entschieden, und zwar auch dafür, die Entscheidung nicht so zu nennen. Freiheit beginnt in solchen Momenten mit der Frage, wer die Liste der Möglichkeiten geschrieben hat – noch bevor man eine andere wählt.`,
   },
   {
     key: "anders-handeln",
@@ -389,7 +400,7 @@ export const demoThinkles: DemoThinkle[] = [
       {
         author: "martakowalczyk",
         afterMinutes: 830,
-        text: `Eine Ergänzung aus der Praxis. Am ruhigsten gehen nach meiner Erfahrung nicht die, die viel erlebt haben, sondern die, bei denen wenig offen ist: kein unausgesprochener Streit, kein Brief, den man hätte schreiben sollen. Die Frist gibt den Dingen Gewicht, ja. Aber sie verzeiht schlecht, wenn man sie als Grund zum Aufschieben benutzt hat.`,
+        text: `Eine Ergänzung aus der Praxis. Am ruhigsten gehen nach meiner Erfahrung die, bei denen wenig offen ist: kein unausgesprochener Streit, kein Brief, den man hätte schreiben sollen. Wie viel jemand erlebt hat, spielt dafür kaum eine Rolle. Die Frist gibt den Dingen Gewicht, ja. Aber sie verzeiht schlecht, wenn man sie als Grund zum Aufschieben benutzt hat.`,
       },
     ],
   },
@@ -471,7 +482,7 @@ export const demoThinkles: DemoThinkle[] = [
       {
         author: "miracastellan",
         afterMinutes: 265,
-        text: `Das gilt wörtlich auch fürs Schreiben. Der Unterschied zwischen einem Entwurf und einem Text ist kein Zusatz, sondern ein Schlusspunkt, den jemand verantwortet. Deshalb wirken maschinell erzeugte Texte auf mich oft wie sehr gute Entwürfe: Sie hören auf, weil die Länge erreicht ist, nicht weil jemand fand, es sei alles gesagt.`,
+        text: `Das gilt wörtlich auch fürs Schreiben. Was einen Text von einem Entwurf unterscheidet, ist der Schlusspunkt, den jemand verantwortet. Deshalb wirken maschinell erzeugte Texte auf mich oft wie sehr gute Entwürfe: Sie hören auf, weil die Länge erreicht ist, nicht weil jemand fand, es sei alles gesagt.`,
       },
     ],
   },
@@ -504,7 +515,7 @@ export const demoThinkles: DemoThinkle[] = [
           {
             author: "jonasokafor",
             afterMinutes: 720,
-            text: `Dann schlage ich vor, wir messen anders. Nicht daran, ob jemand seine Meinung ändert, das geschieht selten vor Publikum. Sondern daran, ob er die Position des anderen so wiedergeben kann, dass der andere sagt: Ja, genau das meine ich. Wer das nicht kann, hat nicht debattiert, sondern gewartet, bis er wieder dran ist.`,
+            text: `Dann schlage ich vor, wir messen anders. Dass jemand vor Publikum seine Meinung ändert, geschieht selten. Aber kann er die Position des anderen so wiedergeben, dass der andere sagt: Ja, genau das meine ich? Wer das nicht kann, hat nicht debattiert, sondern gewartet, bis er wieder dran ist.`,
           },
         ],
       },
@@ -576,5 +587,102 @@ export const demoThinkles: DemoThinkle[] = [
     at: { daysAgo: 10, time: "23:40" },
     resonance: 6,
     text: `Ein Beweis, den eine Maschine gefunden hat und den kein Mensch überblickt, zeigt, dass der Satz gilt. Er zeigt nicht, warum. Lange fiel beides zusammen, weil Menschen meist nur finden, was sie verstehen. Ich glaube, die Mathematik wird sich bald entscheiden müssen, ob sie eine Sammlung wahrer Sätze sein will oder eine Sammlung von Einsichten. Bisher musste sie das selten unterscheiden.`,
+  },
+
+  /* ─────────────── Kurzes: ein, zwei Sätze, manche nur eine Frage ─────────────── */
+  {
+    key: "thermometer",
+    author: "friedrichtannert",
+    topics: ["zeit"],
+    at: { daysAgo: 21, time: "07:05" },
+    text: `Ich lese jeden Morgen das Thermometer ab, das schon mein Vater abgelesen hat. Was setze ich da eigentlich fort: eine Messreihe oder eine Gewohnheit?`,
+  },
+  {
+    key: "klinke",
+    author: "martakowalczyk",
+    topics: ["lebenskunst"],
+    at: { daysAgo: 19, time: "13:10" },
+    resonance: 6,
+    text: `Die wichtigste Frage der Sprechstunde kommt oft erst an der Tür, die Hand schon auf der Klinke. Ich plane für die Klinke inzwischen zwei Minuten ein.`,
+  },
+  {
+    key: "schon-da",
+    author: "nooralbrecht",
+    topics: ["zukunft"],
+    at: { daysAgo: 17, time: "10:25" },
+    text: `Wie weit weg muss jemand sein, damit er als „künftige Generation“ gilt? Die Kinder, die 2100 alt sein werden, gehen schon in die Kita.`,
+  },
+  {
+    key: "zu-ende-gelesen",
+    author: "jonasokafor",
+    topics: ["medien-oeffentlichkeit"],
+    at: { daysAgo: 13, time: "12:05" },
+    resonance: 5,
+    text: `Wann hast du zuletzt einen Text zu Ende gelesen, dem du nicht zustimmst?`,
+  },
+  {
+    key: "leeres-museum",
+    author: "clarayildirim",
+    topics: ["aesthetik"],
+    at: { daysAgo: 11, time: "15:50" },
+    text: `Heute war das Museum fast leer. Ein leerer Saal klingt anders, und ich bin nicht sicher, ob dasselbe Bild darin dasselbe Bild ist.`,
+  },
+  {
+    key: "wollen-wollen",
+    author: "adasommerfeld",
+    topics: ["freiheit"],
+    at: { daysAgo: 9, time: "08:10" },
+    resonance: 4,
+    text: `Kann man sich vornehmen, etwas zu wollen? Es zu tun, das geht. Aber es zu wollen?`,
+  },
+  {
+    key: "auskunft",
+    author: "helenebrandt",
+    topics: ["erkenntnis"],
+    at: { daysAgo: 8, time: "16:30" },
+    text: `Was ich nicht nachprüfen kann, ist eine Auskunft und kein Wissen. Wie viele Auskünfte verträgt ein Arbeitstag?`,
+  },
+  {
+    key: "fuenf-uhr",
+    author: "leonaachterberg",
+    topics: ["gesellschaft"],
+    at: { daysAgo: 6, time: "05:20" },
+    text: `Wer um fünf aufsteht, sieht die Stadt, bevor sie sich zurechtgemacht hat: Bäckerei, Zustellung, Reinigung. Um acht ist das alles wieder unsichtbar.`,
+  },
+  {
+    key: "watt",
+    author: "inescarvalho",
+    topics: ["natur-klima"],
+    at: { daysAgo: 5, time: "17:45" },
+    text: `Drei Stunden im Watt gezählt. Die ehrlichste Zeile im Protokoll ist wie jedes Jahr dieselbe: unsicher, ob schon gezählt.`,
+  },
+  {
+    key: "drei-tafeln",
+    author: "yukibrandstetter",
+    topics: ["logik"],
+    at: { daysAgo: 4, time: "18:20" },
+    resonance: 5,
+    text: `Heute im Seminar: ein Beweis über drei Tafeln, und am Ende fragt jemand, ob man das nicht einfach sieht. Sieht man nicht.`,
+  },
+  {
+    key: "keine-zeit",
+    author: "miracastellan",
+    topics: ["sprache"],
+    at: { daysAgo: 3, time: "08:55" },
+    text: `Warum sagen wir „Ich habe keine Zeit“ und fast nie „Das ist mir gerade nicht wichtig genug“? Der zweite Satz wäre oft der genauere.`,
+  },
+  {
+    key: "antwort-vorbereitet",
+    author: "jonasokafor",
+    topics: ["ethik"],
+    at: { daysAgo: 2, time: "21:40" },
+    text: `Ich habe heute jemandem zugehört und dabei die ganze Zeit meine Antwort vorbereitet. Zählt das?`,
+  },
+  {
+    key: "mit-und-ohne",
+    author: "yukibrandstetter",
+    topics: ["technik-ki"],
+    at: { daysAgo: 1, time: "23:15" },
+    text: `Dieselbe Übungsaufgabe einmal mit Sprachmodell gelöst, einmal ohne. Ohne hat es doppelt so lange gedauert, und nur dieses Ergebnis kann ich erklären.`,
   },
 ];

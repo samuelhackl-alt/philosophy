@@ -33,7 +33,7 @@ export function DemoPanel({ present, seed, remove }: DemoPanelProps) {
           onResult={setResult}
         >
           <p>Es entstehen erfundene Köpfe mit Thinkles, Gesprächen und Essays. Alle sind als „Beispielprofil“ gekennzeichnet.</p>
-          <p>Was schon vorhanden ist, bleibt unverändert; es wird nur ergänzt, was fehlt. Echte Konten und ihre Beiträge werden nicht angefasst.</p>
+          <p>Was schon vorhanden ist, bleibt; es wird ergänzt, was fehlt, und überarbeitete Beispieltexte kommen auf den neuen Stand. Echte Konten und ihre Beiträge werden nicht angefasst.</p>
         </ConfirmButton>
         {present ? (
           <ConfirmButton

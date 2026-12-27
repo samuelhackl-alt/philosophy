@@ -10,7 +10,10 @@
  * (createThinkle, createEssayDraft → saveEssayDraft → publishEssay); nur die Zeitpunkte werden
  * danach auf die letzten vier Wochen verteilt.
  *
- * Mehrfach ausführbar: Was schon da ist, bleibt unverändert; es wird nur ergänzt, was fehlt.
+ * Mehrfach ausführbar: Was schon da ist, bleibt; es wird ergänzt, was fehlt. Wurde ein Beispieltext
+ * in scripts/seed-data/ überarbeitet (eine Thinkle, eine Antwort, ein KI-Beitrag, eine Biografie),
+ * zieht der nächste Lauf ihn an seiner Stelle nach – derselbe Beitrag mit seinen Antworten und seiner
+ * Resonanz, nur mit dem neuen Text –, statt ihn ein zweites Mal anzulegen.
  * Echte Konten und ihre Beiträge werden nie angefasst.
  */
 import path from "node:path";
@@ -27,7 +30,7 @@ import { createEssayDraft, getEssayForEdit, publishEssay, saveEssayDraft, setEss
 import { removeMediaFiles } from "@/server/media/files";
 import { isFollowing, setFollow } from "@/server/people";
 import { createThinkle, setBookmark, setResonance } from "@/server/posts/mutations";
-import { unindexPost } from "@/server/search/indexer";
+import { indexPost, unindexPost } from "@/server/search/indexer";
 import { forgetShared } from "@/server/shared-memory";
 import { followedTopicIds, listTopicRefs, setTopicFollow } from "@/server/topics";
 
@@ -38,6 +41,7 @@ import {
   type DemoMoment,
   type DemoReply,
   demoThinkles,
+  flattenReplies,
   readEssayHtml,
 } from "./seed-data";
 
@@ -73,6 +77,11 @@ function berlinWallClock(timestamp: number): number {
     if (part.type !== "literal") parts[part.type] = Number(part.value);
   }
   return Date.UTC(parts.year ?? 1970, (parts.month ?? 1) - 1, parts.day ?? 1, parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0);
+}
+
+/** Die Uhrzeit in Berlin zu einem Zeitpunkt, in Sekunden seit Mitternacht. */
+function berlinTimeOfDay(timestamp: number): number {
+  return Math.floor((((berlinWallClock(timestamp) % DAY) + DAY) % DAY) / 1000);
 }
 
 /**
@@ -116,6 +125,8 @@ export type SeedSummary = {
   topicFollows: number;
   resonances: number;
   bookmarks: number;
+  /** Beispieltexte (Thinkles, Antworten, KI-Beiträge, Profile), die es schon gab und die auf den neuen Stand kamen */
+  revised: number;
   /** Titel des Essays, der in diesem Lauf „Essay der Woche“ wurde */
   featured: string | null;
   /** Was nicht angelegt werden konnte, weil sein Bezug nicht mehr öffentlich ist */
@@ -180,6 +191,7 @@ export function seedDemoContent(options: { now?: number } = {}): SeedSummary {
     topicFollows: 0,
     resonances: 0,
     bookmarks: 0,
+    revised: 0,
     featured: null,
     skipped: [],
   };
@@ -207,10 +219,20 @@ export function seedDemoContent(options: { now?: number } = {}): SeedSummary {
   const userIds = new Map<string, string>();
   const joinedAt = new Map<string, number>();
   for (const person of demoPeople) {
-    const existing = db.select({ id: users.id, createdAt: users.createdAt }).from(users).where(eq(users.username, person.username)).get();
+    const existing = db
+      .select({ id: users.id, createdAt: users.createdAt, tagline: users.tagline, bio: users.bio })
+      .from(users)
+      .where(eq(users.username, person.username))
+      .get();
     if (existing) {
       userIds.set(person.username, existing.id);
       joinedAt.set(person.username, existing.createdAt);
+      // Ein Beispielprofil kann sich nicht anmelden: Weichen Kurzzeile oder Biografie ab, sind sie hier
+      // überarbeitet worden. (Der Anzeigename bleibt, wie er ist – er steht auch im Suchindex der Beiträge.)
+      if (existing.tagline !== person.tagline || existing.bio !== person.bio) {
+        db.update(users).set({ tagline: person.tagline, bio: person.bio }).where(and(eq(users.id, existing.id), eq(users.isDemo, true))).run();
+        summary.revised++;
+      }
       continue;
     }
     // Beitritt irgendwann zwischen 8 und 22 Uhr, fest je Person.
@@ -292,6 +314,38 @@ export function seedDemoContent(options: { now?: number } = {}): SeedSummary {
     bookmarks?: number;
   };
 
+  /** Alle Texte der Beispielinhalte in ihrer heutigen Fassung – was so in der Datenbank steht, ist nie „veraltet“. */
+  const currentTexts = new Set(
+    [
+      ...demoThinkles.flatMap((thinkle) => [thinkle.text, ...flattenReplies(thinkle.replies, thinkle.key).map(({ reply }) => reply.text)]),
+      ...demoEssays.flatMap((essay) => flattenReplies(essay.replies, essay.key).map(({ reply }) => reply.text)),
+    ].map(cleanText),
+  );
+
+  /**
+   * Findet die frühere Fassung eines Beispielbeitrags, dessen Text in scripts/seed-data/ überarbeitet
+   * wurde – an seiner Stelle, nicht an seinem Wortlaut. Die Stelle einer Antwort: derselbe Bezug,
+   * derselbe Kopf, dieselbe KI-Rolle (oder keine). Die Stelle einer Thinkle: derselbe Kopf und dieselbe
+   * Uhrzeit in Berlin, auf die Sekunde (Tag und Datum hängen davon ab, wann eingespielt wurde).
+   * `demoDataIssues()` stellt sicher, dass jede Stelle nur einmal vorkommt.
+   */
+  const findEarlierVersion = (input: ThinkleInput, authorId: string): { id: string; publishedAt: number | null; createdAt: number } | undefined =>
+    db
+      .select({ id: posts.id, body: posts.body, publishedAt: posts.publishedAt, createdAt: posts.createdAt })
+      .from(posts)
+      .where(
+        and(
+          eq(posts.isDemo, true),
+          eq(posts.authorId, authorId),
+          eq(posts.kind, "text"),
+          input.replyToId ? eq(posts.replyToId, input.replyToId) : eq(posts.isReply, false),
+          input.agentRole ? eq(posts.agentRole, input.agentRole) : isNull(posts.agentRole),
+        ),
+      )
+      .all()
+      .filter((row) => !currentTexts.has(row.body))
+      .find((row) => input.replyToId !== null || berlinTimeOfDay(row.publishedAt ?? row.createdAt) === berlinTimeOfDay(input.publishedAt));
+
   /** Legt eine Thinkle an – oder findet die, die ein früherer Lauf schon angelegt hat. */
   const ensureThinkle = (input: ThinkleInput): SeededPost => {
     const authorId = userId(input.author);
@@ -317,6 +371,17 @@ export function seedDemoContent(options: { now?: number } = {}): SeedSummary {
     const base = { key: input.key, authorId, author: input.author, topicSlugs: input.topicSlugs, kind: input.kind, resonance: input.resonance, bookmarks: input.bookmarks };
     if (existing) {
       const post: SeededPost = { ...base, id: existing.id, publishedAt: existing.publishedAt ?? existing.createdAt, created: false };
+      seeded.push(post);
+      return post;
+    }
+
+    const earlier = findEarlierVersion(input, authorId);
+    if (earlier) {
+      // Derselbe Beitrag bleibt – mit Antworten, Resonanz und Zeitpunkt – und bekommt den neuen Text.
+      db.update(posts).set({ body }).where(and(eq(posts.id, earlier.id), eq(posts.isDemo, true))).run();
+      indexPost(earlier.id);
+      summary.revised++;
+      const post: SeededPost = { ...base, id: earlier.id, publishedAt: earlier.publishedAt ?? earlier.createdAt, created: false };
       seeded.push(post);
       return post;
     }
@@ -607,7 +672,7 @@ export async function removeDemoContent(): Promise<RemoveSummary> {
 function printSeedSummary(summary: SeedSummary): void {
   const created = summary.people.created + summary.thinkles.created + summary.agentPosts.created + summary.essays.created;
   const newlyLinked = summary.follows + summary.topicFollows + summary.resonances + summary.bookmarks;
-  if (created === 0 && newlyLinked === 0 && !summary.featured && summary.skipped.length === 0) {
+  if (created === 0 && newlyLinked === 0 && summary.revised === 0 && !summary.featured && summary.skipped.length === 0) {
     console.log("Die Beispielinhalte sind schon vollständig eingespielt. Es wurde nichts verändert.");
   } else {
     console.log("Beispielinhalte eingespielt:");
@@ -616,6 +681,7 @@ function printSeedSummary(summary: SeedSummary): void {
     console.log(`  ${plural(summary.agentPosts.total, "KI-Beitrag", "KI-Beiträge")}, von Beispielprofilen freigegeben (neu: ${summary.agentPosts.created})`);
     console.log(`  ${plural(summary.essays.total, "Essay", "Essays")} (neu: ${summary.essays.created})`);
     console.log(`  neu: ${summary.resonances} × Resonanz, ${plural(summary.bookmarks, "Eintrag", "Einträge")} in Bibliotheken, ${summary.follows} × Folgen, ${summary.topicFollows} × Thema folgen`);
+    if (summary.revised > 0) console.log(`  auf den neuen Stand gebracht: ${plural(summary.revised, "überarbeiteter Beispieltext", "überarbeitete Beispieltexte")}`);
     if (summary.featured) console.log(`  Essay der Woche: „${summary.featured}“`);
   }
   for (const note of summary.skipped) console.log(`  Übersprungen – ${note}`);

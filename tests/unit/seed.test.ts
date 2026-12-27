@@ -9,14 +9,16 @@ import { newId } from "@/lib/ids";
 import { countChars } from "@/lib/text";
 import { getEssayBySlug, listRepliken } from "@/server/essays";
 import { listNotifications } from "@/server/notifications";
+import { checkAgentOutput } from "@/server/ai/prompt";
 import { getProfile, setFollow } from "@/server/people";
 import { createThinkle, setBookmark, setResonance } from "@/server/posts/mutations";
 import { getFeaturedEssay, getPost, getThread, listStream } from "@/server/posts/queries";
 import type { PostView } from "@/server/posts/types";
+import { indexPost, unindexPost } from "@/server/search/indexer";
 import { listTopics, setTopicFollow } from "@/server/topics";
 
 import { DEMO_EMAIL_DOMAIN, momentToTimestamp, removeDemoContent, SeedError, seedDemoContent, type SeedSummary } from "../../scripts/seed";
-import { DEMO_RULES, demoDataIssues, demoEssays, demoPeople, demoThinkles, demoTotals, flattenReplies } from "../../scripts/seed-data";
+import { agentTextIssues, allDemoReplies, DEMO_RULES, demoDataIssues, demoEssays, demoPeople, demoThinkles, demoTotals, flattenReplies } from "../../scripts/seed-data";
 import { makeUser } from "../helpers/factories";
 
 const { users, posts, essays, resonances, bookmarks, follows, topicFollows, notifications, reports, topics } = schema;
@@ -79,9 +81,9 @@ describe("Beispieldaten (scripts/seed-data)", () => {
     expect(totals.people).toBe(14);
     expect(totals.essays).toBe(8);
     expect(totals.agentPosts).toBe(AGENT_ROLES.length);
-    // „etwa 70 Thinkles“, davon rund die Hälfte in Gesprächen
-    expect(totals.thinkles + totals.replies).toBeGreaterThanOrEqual(68);
-    expect(totals.thinkles + totals.replies).toBeLessThanOrEqual(80);
+    // rund 75 ausgearbeitete Thinkles, davon die Hälfte in Gesprächen – und dazu 10 bis 15 kurze, die für sich stehen
+    expect(totals.thinkles + totals.replies).toBeGreaterThanOrEqual(78);
+    expect(totals.thinkles + totals.replies).toBeLessThanOrEqual(95);
     expect(totals.replies).toBeGreaterThanOrEqual(30);
     expect(demoEssays.filter((essay) => essay.replyTo)).toHaveLength(1);
     expect(demoEssays.filter((essay) => essay.expandedFrom)).toHaveLength(1);
@@ -92,6 +94,65 @@ describe("Beispieldaten (scripts/seed-data)", () => {
       expect(size, thinkle.key).toBeGreaterThanOrEqual(2);
       expect(size, thinkle.key).toBeLessThanOrEqual(6);
     }
+  });
+
+  it("zeigen KI-Beiträge, die die veröffentlichten Regeln einhalten: Prüfung echter Entwürfe, keine Namen", () => {
+    const agentReplies = allDemoReplies().filter(({ reply }) => reply.agentRole);
+    expect(agentReplies).toHaveLength(AGENT_ROLES.length);
+    const nameParts = demoPeople.flatMap((person) => [person.username, ...person.name.split(/\s+/)]);
+    for (const { reply, rootKey } of agentReplies) {
+      // dieselbe Prüfung wie für jeden Entwurf eines Modells – sie verwirft etwa eine Rückfrage mit zwei Fragen
+      expect(checkAgentOutput(reply.agentRole!, reply.text), `${rootKey} (${reply.agentRole})`).toEqual({ ok: true, body: reply.text });
+      // Namen gehen nie an das Modell (so steht es auf /ki): ein KI-Beitrag kann also keinen kennen.
+      for (const part of nameParts) expect(reply.text, `${rootKey} (${reply.agentRole})`).not.toContain(part);
+      expect(reply.text).not.toMatch(/Stimme\s+\d/);
+      expect(agentTextIssues(reply.agentRole!, reply.text)).toEqual([]);
+    }
+    const question = agentReplies.find(({ reply }) => reply.agentRole === "rueckfrage")!.reply.text;
+    expect(question.match(/\?/g)).toHaveLength(1);
+    expect(question.endsWith("?")).toBe(true);
+  });
+
+  it("melden einen KI-Beitrag, der die Regeln bricht, bevor er eingespielt wird", () => {
+    expect(agentTextIssues("rueckfrage", "Woran ließe sich das erkennen? Gibt es dafür einen Maßstab?").join(" ")).toMatch(/genau einer Frage/);
+    expect(agentTextIssues("rueckfrage", "Eine Behauptung ohne Frage.")).not.toEqual([]);
+    expect(agentTextIssues("zusammenfassung", "Ada Sommerfeld liest es als Beleg, dass ein Erlebnis zählt.").join(" ")).toMatch(/Ada Sommerfeld/);
+    expect(agentTextIssues("zusammenfassung", "Dagegen wendet Brandstetter ein, die Wahl spiegle nur eine Vorstellung.").join(" ")).toMatch(/Yuki Brandstetter/);
+    expect(agentTextIssues("gegenrede", "Der Einwand von @miracastellan trägt nicht weit.")).not.toEqual([]);
+    expect(agentTextIssues("zusammenfassung", "Stimme 2 widerspricht der Ausgangsthese.").join(" ")).toMatch(/Stimmen-Nummer/);
+    expect(agentTextIssues("gegenrede", "Mehr dazu unter www.beispiel.invalid")).not.toEqual([]);
+    // Ein Wort, das nur so beginnt wie ein Name, ist kein Name.
+    expect(agentTextIssues("gegenrede", "Die Ausgangsthese übersieht, dass ein Adagio auch langsam genau sein kann.")).toEqual([]);
+  });
+
+  it("stellen Köpfe vor, die nicht nach einer Schablone geschrieben sind", () => {
+    const bios = demoPeople.map((person) => person.bio);
+    // Die Biografie füllt jedes Mitglied selbst aus: etliche stehen in der Ich-Form, andere in der dritten Person.
+    expect(bios.filter((bio) => /(^|[^\p{L}])(ich|mich|mir)(?!\p{L})/iu.test(bio)).length).toBeGreaterThanOrEqual(5);
+    expect(demoPeople.filter((person) => person.bio.startsWith(person.name)).length).toBeGreaterThanOrEqual(4);
+    // Nicht jede endet mit „In <Ort> …“ samt einer Eigenheit.
+    const lastSentences = bios.map((bio) => bio.split(/(?<=[.?])\s+/).at(-1) ?? "");
+    expect(lastSentences.filter((sentence) => /^In\s/.test(sentence)).length).toBeLessThanOrEqual(6);
+    // Unterschiedlich lang: die längste mindestens doppelt so lang wie die kürzeste.
+    const lengths = bios.map((bio) => countChars(bio));
+    expect(Math.max(...lengths)).toBeGreaterThanOrEqual(2 * Math.min(...lengths));
+  });
+
+  it("enthalten auch Kurzes und Unfertiges: ein, zwei Sätze, manche als offene Frage", () => {
+    const short = demoThinkles.filter((thinkle) => countChars(thinkle.text) < 200);
+    expect(short.length).toBeGreaterThanOrEqual(10);
+    expect(short.length).toBeLessThanOrEqual(16);
+    expect(new Set(short.map((thinkle) => thinkle.author)).size).toBeGreaterThanOrEqual(8);
+    expect(new Set(short.flatMap((thinkle) => thinkle.topics)).size).toBeGreaterThanOrEqual(8);
+    expect(short.filter((thinkle) => thinkle.text.trimEnd().endsWith("?")).length).toBeGreaterThanOrEqual(4);
+    // Kurz heißt: höchstens drei Sätze.
+    for (const thinkle of short) expect(thinkle.text.split(/(?<=[.?])\s+/).length, thinkle.key).toBeLessThanOrEqual(3);
+
+    // Die Figur „nicht …, sondern …“ häuft sich nicht mehr: selten, und nie zweimal in einem Beitrag.
+    const texts = [...demoThinkles.map((thinkle) => thinkle.text), ...allDemoReplies().map(({ reply }) => reply.text)];
+    const uses = texts.map((text) => text.match(/(?<!\p{L})sondern(?!\p{L})/giu)?.length ?? 0);
+    expect(uses.reduce((sum, value) => sum + value, 0)).toBeLessThanOrEqual(8);
+    expect(Math.max(...uses)).toBeLessThanOrEqual(1);
   });
 });
 
@@ -366,6 +427,62 @@ describe("Einspielen in eine leere Datenbank", () => {
     expect(demoPostIds().sort()).toEqual(idsBefore);
     expect(db.select({ at: essays.featuredAt }).from(essays).where(isNotNull(essays.featuredAt)).get()?.at).toBe(featuredAt);
     expect(total(notifications)).toBe(0);
+  }, 30_000);
+
+  it("zieht überarbeitete Beispieltexte an ihrer Stelle nach, statt sie ein zweites Mal anzulegen", () => {
+    // Die Datenbank trägt noch frühere Fassungen: einer Thinkle mit Gespräch, einer Antwort, eines KI-Beitrags und eines Profils.
+    const wortliste = demoThinkles.find((entry) => entry.key === "wortliste")!;
+    const rootId = demoThinkleId("zwei-betaeubungen");
+    const rootText = demoThinkles.find((entry) => entry.key === "zwei-betaeubungen")!.text;
+    const thread = getThread(rootId, null)!;
+    const summary = thread.replies.find((reply) => reply.agentRole === "zusammenfassung")!;
+    const answer = thread.replies.find((reply) => !reply.agentRole && reply.author.username === "yukibrandstetter")!;
+    const wortlisteId = demoThinkleId("wortliste");
+    const setBody = (id: string, body: string) => {
+      db.update(posts).set({ body }).where(eq(posts.id, id)).run();
+      indexPost(id);
+    };
+    setBody(rootId, "Eine frühere Fassung des Gedankenexperiments, das ein Gespräch eröffnet hat.");
+    setBody(wortlisteId, "Eine frühere Fassung der Wortliste, in der noch von Sprachhygiene die Rede war.");
+    setBody(answer.id, "Eine frühere Fassung der ersten Antwort.");
+    setBody(summary.id, "Wo das Gespräch steht: Ada Sommerfeld liest es als Beleg, Yuki Brandstetter wendet etwas ein.");
+    db.update(users).set({ bio: "Eine frühere Fassung der Biografie.", tagline: "frühere Kurzzeile" }).where(eq(users.username, "clarayildirim")).run();
+    expect(searchHits("Sprachhygiene")).toEqual([wortlisteId]);
+    const before = { posts: total(posts), users: total(users), resonances: total(resonances), bookmarks: total(bookmarks) };
+    const idsBefore = demoPostIds().sort();
+
+    const run = seedDemoContent();
+    expect(run.revised).toBe(5);
+    expect([run.people.created, run.thinkles.created, run.agentPosts.created, run.essays.created]).toEqual([0, 0, 0, 0]);
+    expect({ posts: total(posts), users: total(users), resonances: total(resonances), bookmarks: total(bookmarks) }).toEqual(before);
+    expect(demoPostIds().sort()).toEqual(idsBefore);
+
+    // Dieselben Beiträge, an derselben Stelle, mit dem neuen Text – und so auch in der Suche.
+    expect(getPost(rootId, null)!.body).toBe(rootText);
+    expect(getPost(wortlisteId, null)!.body).toBe(wortliste.text);
+    const after = getThread(rootId, null)!;
+    expect(after.replies.map((reply) => reply.id)).toEqual(thread.replies.map((reply) => reply.id));
+    expect(after.replies.map((reply) => reply.body)).toEqual(thread.replies.map((reply) => reply.body));
+    expect(after.replies.find((reply) => reply.id === summary.id)!.body).not.toContain("Sommerfeld");
+    expect(searchHits("Sprachhygiene")).toEqual([]);
+    expect(searchHits("spannend")).toContain(wortlisteId);
+    expect(searchHits("Gedankenexperiment")).toContain(rootId);
+    const clara = demoPeople.find((person) => person.username === "clarayildirim")!;
+    expect(getProfile("clarayildirim", null)).toMatchObject({ bio: clara.bio, tagline: clara.tagline });
+
+    // Danach ist alles auf dem Stand: ein weiterer Lauf ändert nichts mehr.
+    expect(seedDemoContent().revised).toBe(0);
+  }, 30_000);
+
+  it("fasst beim Nachziehen nichts an, was nicht aus den Beispielinhalten stammt", () => {
+    // Ein echtes Mitglied antwortet auf eine Beispiel-Thinkle: Das ist keine „frühere Fassung“ von irgendetwas.
+    const replyId = must(createThinkle({ authorId: real.id, kind: "text", body: "Eine echte Antwort, die kein Lauf des Seeds verändern darf.", replyToId: demoThinkleId("wortliste") })).id;
+    const run = seedDemoContent();
+    expect(run.revised).toBe(0);
+    expect(getPost(replyId, null)!.body).toBe("Eine echte Antwort, die kein Lauf des Seeds verändern darf.");
+    expect(getPost(realThinkleId, null)!.body).toBe("Ein echter Gedanke über Wirklichkeitssinn, der bleiben muss.");
+    unindexPost(replyId);
+    db.delete(posts).where(eq(posts.id, replyId)).run();
   }, 30_000);
 
   it("ergänzt nach einem unterbrochenen Lauf nur, was fehlt", () => {
