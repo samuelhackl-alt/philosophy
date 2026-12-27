@@ -19,7 +19,7 @@ export function ResendVerification({ size = "s" }: { size?: "s" | "m" }) {
       try {
         setState(await resendVerificationAction());
       } catch {
-        setState({ ok: false, message: "Das hat nicht geklappt. Prüfe deine Verbindung und versuch es noch einmal." });
+        setState({ ok: false, message: "Das hat nicht geklappt. Prüf deine Verbindung und versuch es noch einmal." });
       }
     });
   }

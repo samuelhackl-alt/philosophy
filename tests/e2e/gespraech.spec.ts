@@ -31,7 +31,7 @@ function expectNoProblems(problems: string[]): void {
 async function answer(page: Page, text: string): Promise<void> {
   const field = page.getByRole("textbox", { name: /als Text schreiben/ });
   await field.fill(text);
-  await page.getByRole("button", { name: "Antwort senden" }).click();
+  await page.getByRole("button", { name: "Antwort teilen" }).click();
   await expect(page.locator("#antworten article").filter({ hasText: text })).toBeVisible();
 }
 
@@ -91,6 +91,96 @@ test("am schmalen Telefon steht der Name über der Thinkle ganz da, der Knopf he
   const shown = (await resonance.innerText()).replace(/\s+/g, " ").trim();
   expect(shown).toMatch(/^\d[\d.]* Resonanz$/);
   expect(label).toContain(shown);
+});
+
+/** Ein freigegebener KI-Beitrag aus den Beispielinhalten. */
+function seededAgentPostId(): string {
+  const script = `
+    const Database = require("better-sqlite3");
+    const db = new Database(process.argv[1] + "/thinkle.db", { readonly: true });
+    const row = db.prepare("select id from posts where agent_role is not null and status = 'published' order by published_at desc limit 1").get();
+    process.stdout.write(row ? row.id : "");
+  `;
+  const id = execFileSync("node", ["-e", script, dataDir], { encoding: "utf8" }).trim();
+  if (!id) throw new Error("Kein freigegebener KI-Beitrag in den Beispielinhalten.");
+  return id;
+}
+
+test("Antwortkarten: „Mehr“ steht in jeder Breite rechts oben, kein Name bricht den Kopf um, am Mac wird keiner gekürzt", async ({ page, context }) => {
+  // Ein langer Name und „gerade eben · Antwort“: genau das schob den Menüknopf am Telefon in eine zweite Zeile.
+  const name = uniqueName("veronikaprob");
+  await signInAs(context, name);
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto(`/t/${thinkleId}`);
+  const text = `Eine frische Antwort von ${name}.`;
+  await answer(page, text);
+
+  const heads = () =>
+    page.locator("#antworten article.post:not(.post--ki) > .post__head").evaluateAll((nodes) =>
+      nodes.map((head) => {
+        const box = head.getBoundingClientRect();
+        const more = head.querySelector(".post__more")?.getBoundingClientRect();
+        const who = head.querySelector(".who__name");
+        return {
+          height: Math.round(box.height),
+          demo: head.querySelector(".post__demo") !== null,
+          moreTop: more ? Math.round(more.top - box.top) : null,
+          moreRight: more ? Math.round(more.right - box.right) : null,
+          nameCut: who ? who.scrollWidth > who.clientWidth + 1 || who.scrollHeight > who.clientHeight + 1 : null,
+        };
+      }),
+    );
+
+  for (const width of [375, 393]) {
+    await page.setViewportSize({ width, height: 700 });
+    const phone = await heads();
+    expect(phone.length).toBeGreaterThanOrEqual(3);
+    for (const head of phone) {
+      // eine Zeile (44 px), mit „Beispielprofil“ darunter 74 px – nie eine dritte für das Menü
+      expect(head.height, `${width} px: ${JSON.stringify(head)}`).toBeLessThanOrEqual(head.demo ? 76 : 46);
+      expect(head.moreTop, `${width} px: ${JSON.stringify(head)}`).toBeLessThanOrEqual(1);
+      // der Knopf ragt um seinen Innenabstand über den Rand der Spalte – wie bei allen Karten
+      expect(Math.abs((head.moreRight ?? 99) - 10), `${width} px: ${JSON.stringify(head)}`).toBeLessThanOrEqual(1);
+    }
+  }
+
+  // Menü und Melden-Dialog liegen im Kopf, belegen aber keinen Platz darin
+  const own = page.locator("#antworten article.post").filter({ hasText: text });
+  const ownHead = own.locator(".post__head");
+  const closed = (await ownHead.boundingBox())?.height;
+  await own.locator("details.menu summary").click();
+  await expect(own.getByRole("button", { name: "Link kopieren" })).toBeVisible();
+  expect((await ownHead.boundingBox())?.height).toBe(closed);
+  await page.keyboard.press("Escape");
+  const other = page.locator("#antworten article.post:not(.post--ki)").filter({ hasNotText: text }).first();
+  const otherHead = other.locator(".post__head");
+  const otherClosed = (await otherHead.boundingBox())?.height;
+  await other.locator("details.menu summary").click();
+  await other.getByRole("button", { name: "Melden" }).click();
+  await expect(page.getByRole("dialog", { name: /melden/i })).toBeVisible();
+  expect((await otherHead.boundingBox())?.height).toBe(otherClosed);
+  await page.keyboard.press("Escape");
+
+  // Am Mac steht der Kopf als Spalte links: Namen bekommen eine zweite Zeile statt Auslassungspunkten.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const desk = await heads();
+  expect(desk.filter((head) => head.nameCut)).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("KI-Beitrag am Telefon: „hat diesen KI-Beitrag freigegeben“ ist ganz zu lesen", async ({ page }) => {
+  const id = seededAgentPostId();
+  for (const width of [320, 375, 393, 430]) {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto(`/t/${id}`);
+    const line = page.locator(".root__head .root__bio");
+    await expect(line).toHaveText("hat diesen KI-Beitrag freigegeben");
+    const cut = await line.evaluate((node) => node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1 || getComputedStyle(node).whiteSpace === "nowrap");
+    expect(cut, `${width} px: die Zeile ist gekürzt`).toBe(false);
+    await expect(line).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".root__head").getByRole("button", { name: /folgen$/ })).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width} px: die Seite rollt seitwärts`).toBe(true);
+  }
 });
 
 test("ein Mitglied antwortet, gibt Resonanz, meldet und löscht die eigene Antwort", async ({ page, context }) => {
@@ -254,7 +344,7 @@ test("Antwortleiste im Funkloch, nach einer neuen Version und ohne Sitzung: der 
   await signInAs(context, member);
   await page.goto(`/t/${thinkleId}`);
   const field = page.getByRole("textbox", { name: /als Text schreiben/ });
-  const send = page.getByRole("button", { name: "Antwort senden" });
+  const send = page.getByRole("button", { name: "Antwort teilen" });
   const message = page.locator(".replybar__msg");
   const text = `Eine Antwort aus dem Funkloch ${Date.now()}.`;
   await field.fill(text);
@@ -289,7 +379,7 @@ test("Antwortleiste im Funkloch, nach einer neuen Version und ohne Sitzung: der 
   await signInAs(context, member);
   await page.goto(`/t/${thinkleId}#antworten-feld`);
   await expect(page.getByRole("textbox", { name: /als Text schreiben/ })).toHaveValue(text);
-  await page.getByRole("button", { name: "Antwort senden" }).click();
+  await page.getByRole("button", { name: "Antwort teilen" }).click();
   await expect(page.locator("#antworten article").filter({ hasText: text })).toBeVisible();
   await expect(page.getByRole("textbox", { name: /als Text schreiben/ })).toHaveValue("");
   expectNoProblems(withoutConnectionNoise(problems));

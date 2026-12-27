@@ -24,7 +24,7 @@ export default async function VerifyEmailPage({ params }: Props) {
   const pending = token.length >= 20 && token.length <= 200 ? peekAuthToken(token, "verify_email") : null;
   const hint: VerifyAccountHint | undefined = !pending || viewer?.id === pending.userId ? undefined : viewer ? "switch" : "login";
   return (
-    <Page title="E-Mail-Adresse bestätigen" lead={hint ? undefined : "Ein Klick genügt: damit bestätigst du, dass diese Adresse zu dir gehört."} width="form">
+    <Page title="E-Mail-Adresse bestätigen" lead={hint ? undefined : "Ein Klick genügt: Damit bestätigst du, dass diese Adresse zu dir gehört."} width="form">
       <VerifyEmailForm token={token} signedIn={viewer !== null} hint={hint} />
     </Page>
   );

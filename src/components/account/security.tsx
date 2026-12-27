@@ -53,7 +53,7 @@ export type SessionItem = {
   current: boolean;
 };
 
-const FAILED = "Das hat nicht geklappt. Prüfe deine Verbindung und versuch es noch einmal.";
+const FAILED = "Das hat nicht geklappt. Prüf deine Verbindung und versuch es noch einmal.";
 
 /** Die Geräte, auf denen das Mitglied angemeldet ist; jedes lässt sich einzeln abmelden. */
 export function SessionList({ sessions }: { sessions: SessionItem[] }) {

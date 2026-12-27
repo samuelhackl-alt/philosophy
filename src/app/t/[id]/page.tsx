@@ -204,7 +204,7 @@ export default async function ThinklePage({ params, searchParams }: ThinklePageP
             <Avatar name={post.author.displayName} userId={post.author.id} avatarVersion={post.author.avatarVersion} size={40} />
             <span className="root__id">
               <span className="root__name">{post.author.displayName}</span>
-              {post.agentRole ? <span className="root__bio">hat diesen KI-Beitrag freigegeben</span> : post.author.tagline ? <span className="root__bio">{post.author.tagline}</span> : null}
+              {post.agentRole ? <span className="root__bio root__bio--ok">hat diesen KI-Beitrag freigegeben</span> : post.author.tagline ? <span className="root__bio">{post.author.tagline}</span> : null}
             </span>
           </Link>
           {post.author.isDemo ? <DemoBadge /> : null}

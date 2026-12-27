@@ -34,7 +34,7 @@ export type AdminResult = { ok: true; message: string } | { ok: false; error: st
 const INVALID = { ok: false as const, error: "Das hat nicht geklappt. Lade die Seite neu und versuch es noch einmal." };
 
 const idSchema = z.string().regex(/^[a-z0-9]{6,40}$/);
-const reasonSchema = z.string().max(300, "Die Begründung hat höchstens 300 Zeichen.");
+const reasonSchema = z.string().max(300, "Der Grund hat höchstens 300 Zeichen.");
 
 function admin(): Promise<Viewer> {
   return requireAdmin(ADMIN_PATH);

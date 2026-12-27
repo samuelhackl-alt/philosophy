@@ -159,7 +159,7 @@ function TopicForm({ topic, nameMax, descriptionMax, onDone }: TopicEditorProps 
         defaultValue={state.values?.position ?? (topic ? String(topic.position) : "")}
         optional={!topic}
         error={state.errors?.position}
-        help={topic ? "Die Reihenfolge in Listen: kleinere Zahlen stehen weiter vorn." : "Leer lassen, um das Thema ans Ende zu stellen. Kleinere Zahlen stehen weiter vorn."}
+        help={topic ? "Die Reihenfolge in Listen: Kleinere Zahlen stehen weiter vorn." : "Leer lassen, um das Thema ans Ende zu stellen. Kleinere Zahlen stehen weiter vorn."}
       />
 
       {state.ok ? null : <FormMessage state={state} />}

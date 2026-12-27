@@ -92,7 +92,7 @@ body:has(.page--essay) {
   gap: 7px;
   margin: 0 0 14px;
   color: var(--ink-2);
-  font: 500 12.5px/1 var(--font-ui);
+  font: 500 var(--t-xs2) / 1 var(--font-ui);
 }
 .essay__kicker .ico {
   width: 17px;
@@ -119,7 +119,7 @@ body:has(.page--essay) {
   max-width: 22em;
   margin: 12px 0 0;
   color: var(--ink-2);
-  font: italic 300 20px/1.3 var(--font-thought);
+  font: italic 300 var(--th-m2) / 1.3 var(--font-thought);
   text-wrap: balance;
   /* Wie beim Titel: sehr lange Wörter trennen, notfalls mitten im Wort umbrechen. */
   overflow-wrap: anywhere;
@@ -142,7 +142,7 @@ body:has(.page--essay) {
   padding: 8px 0;
   border-top: 1px solid var(--line);
   color: var(--ink-2);
-  font: 400 14px/1.4 var(--font-ui);
+  font: 400 var(--t-s3) / 1.4 var(--font-ui);
 }
 .essay__context + .essay__context {
   margin-top: 0;
@@ -207,7 +207,7 @@ body:has(.page--essay) {
   display: inline-block;
   max-width: 100%;
   color: var(--ink);
-  font: 600 14.5px/1.25 var(--font-ui);
+  font: 600 var(--t-s4) / 1.25 var(--font-ui);
   overflow-wrap: anywhere;
 }
 /* Tippfläche des Namens: 44 px hoch, ohne die Zeile zu strecken */
@@ -224,7 +224,7 @@ body:has(.page--essay) {
 .byline__meta {
   display: block;
   color: var(--ink-3);
-  font: 400 13px/1.4 var(--font-ui);
+  font: 400 var(--t-s) / 1.4 var(--font-ui);
 }
 .toc {
   display: none;
@@ -289,7 +289,7 @@ body:has(.page--essay) {
   padding: 0 0 0 0.2em;
   border: 0;
   color: var(--ink);
-  font: italic 300 25px/1.32 var(--font-thought);
+  font: italic 300 var(--th-l5) / 1.32 var(--font-thought);
   letter-spacing: -0.012em;
   -webkit-hyphens: manual;
   hyphens: manual;
@@ -374,7 +374,7 @@ body:has(.page--essay) {
 .essay-footnotes {
   margin-top: 2.6em;
   color: var(--ink-2);
-  font: 400 15.5px/1.55 var(--font-thought);
+  font: 400 var(--t-m2) / 1.55 var(--font-thought);
   font-variant-numeric: normal;
 }
 .essay-footnotes::before {
@@ -417,7 +417,7 @@ body:has(.page--essay) {
   min-width: 24px;
   margin-left: 2px;
   color: var(--ink-3);
-  font: 400 15px/1 var(--font-ui);
+  font: 400 var(--t-m) / 1 var(--font-ui);
   text-align: center;
   text-decoration: none;
 }
@@ -450,7 +450,7 @@ body:has(.page--essay) {
   flex: 1 1 14em;
   margin: 0;
   color: var(--ink-2);
-  font: 400 14px/1.45 var(--font-ui);
+  font: 400 var(--t-s3) / 1.45 var(--font-ui);
 }
 .essay__replik-text b {
   display: block;
@@ -467,7 +467,7 @@ body:has(.page--essay) {
 .replik__msg {
   margin: 0;
   color: var(--danger);
-  font: 400 13.5px/1.45 var(--font-ui);
+  font: 400 var(--t-s2) / 1.45 var(--font-ui);
 }
 .replik__msg:empty {
   display: none;
@@ -505,7 +505,7 @@ body:has(.page--essay) {
   margin: 0;
 }
 .origin .root__bubble .thought {
-  font-size: 17px;
+  font-size: var(--th-s2);
   line-height: 1.34;
 }
 .origin__text {
@@ -517,18 +517,18 @@ body:has(.page--essay) {
 .origin__title {
   margin: 0;
   color: var(--ink);
-  font: 600 15px/1.3 var(--font-ui);
+  font: 600 var(--t-m) / 1.3 var(--font-ui);
 }
 .origin__label {
   margin: 0;
   color: var(--ink-2);
-  font: 400 13.5px/1.4 var(--font-ui);
+  font: 400 var(--t-s2) / 1.4 var(--font-ui);
 }
 .origin__quote {
   margin: 12px 0 4px;
   padding: 0;
   border: 0;
-  font-size: 18px;
+  font-size: var(--t-xl);
   font-style: italic;
   text-wrap: balance;
 }
@@ -538,7 +538,7 @@ body:has(.page--essay) {
   gap: 6px;
   min-height: var(--tap);
   color: var(--accent);
-  font: 600 14px/1.2 var(--font-ui);
+  font: 600 var(--t-s3) / 1.2 var(--font-ui);
 }
 .origin__link .ico {
   flex: none;
@@ -577,7 +577,7 @@ body:has(.page--essay) {
   align-items: center;
   gap: 6px 10px;
   margin: 0;
-  font: 400 23px/1.2 var(--font-thought);
+  font: 400 var(--th-l3) / 1.2 var(--font-thought);
   letter-spacing: -0.012em;
 }
 .author__name a {
@@ -595,7 +595,7 @@ body:has(.page--essay) {
 .author__bio {
   margin: 4px 0 0;
   color: var(--ink-2);
-  font: 400 14.5px/1.45 var(--font-ui);
+  font: 400 var(--t-s4) / 1.45 var(--font-ui);
   text-wrap: pretty;
   overflow-wrap: anywhere;
 }
@@ -612,7 +612,7 @@ body:has(.page--essay) {
   gap: 2px;
   min-height: var(--tap);
   color: var(--ink-2);
-  font: 500 13.5px/1 var(--font-ui);
+  font: 500 var(--t-s2) / 1 var(--font-ui);
 }
 .author__more .ico {
   width: 16px;
@@ -632,7 +632,7 @@ body:has(.page--essay) {
 }
 .essay__h {
   margin: 0;
-  font: 600 15px/1.2 var(--font-ui);
+  font: 600 var(--t-m) / 1.2 var(--font-ui);
 }
 .essay__h .num {
   margin-left: 4px;
@@ -693,14 +693,14 @@ body:has(.page--essay) {
     padding-right: 22px;
   }
   .essay__title {
-    font-size: 48px;
+    font-size: var(--th-3xl5);
     max-width: 12em;
   }
   .essay__sub {
-    font-size: 23px;
+    font-size: var(--th-l3);
   }
   .essay__text {
-    font-size: 20px;
+    font-size: var(--th-m2);
   }
   .essay__text,
   .essay__foot,
@@ -753,7 +753,7 @@ body:has(.page--essay) {
   .essay__sub {
     max-width: none;
     margin-top: 20px;
-    font-size: 27px;
+    font-size: var(--th-l6);
   }
   .essay__head .themen {
     margin-top: 20px;
@@ -806,12 +806,12 @@ body:has(.page--essay) {
     padding: 7px 4px 7px 14px;
     border-left: 1px solid var(--line);
     color: var(--ink-3);
-    font: 400 13.5px/1.35 var(--font-ui);
+    font: 400 var(--t-s2) / 1.35 var(--font-ui);
     text-wrap: pretty;
   }
   .toc__item--sub .toc__link {
     padding-left: 26px;
-    font-size: 13px;
+    font-size: var(--t-s);
   }
   /* der Abschnitt, der gerade gelesen wird */
   .toc__link[aria-current] {
@@ -835,18 +835,18 @@ body:has(.page--essay) {
   .essay__text {
     max-width: none;
     padding-top: 34px;
-    font-size: 21px;
+    font-size: var(--th-l);
     line-height: 1.62;
   }
   .essay__text h2 {
-    font-size: 25px;
+    font-size: var(--th-l5);
   }
   .essay__text > blockquote {
-    font-size: 33px;
+    font-size: var(--th-xl4);
     line-height: 1.24;
   }
   .essay-footnotes {
-    font-size: 16px;
+    font-size: var(--t-l);
   }
   .essay__foot {
     max-width: none;

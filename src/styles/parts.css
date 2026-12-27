@@ -61,7 +61,7 @@
   align-items: center;
   gap: 7px;
   color: var(--ink-2);
-  font: 500 12.5px/1 var(--font-ui);
+  font: 500 var(--t-xs2) / 1 var(--font-ui);
   white-space: nowrap;
 }
 .live__dot {
@@ -309,7 +309,7 @@
   border-radius: var(--r-pill);
   background: none;
   color: var(--ink-2);
-  font: 500 13.5px/1 var(--font-ui);
+  font: 500 var(--t-s2) / 1 var(--font-ui);
   white-space: nowrap;
 }
 .seg__opt[aria-pressed="true"],
@@ -347,7 +347,7 @@
   flex: none;
   min-height: var(--tap);
   color: var(--ink-2);
-  font: 500 14.5px/1 var(--font-ui);
+  font: 500 var(--t-s4) / 1 var(--font-ui);
   white-space: nowrap;
 }
 /* Tippfläche: ein kurzer Reiter („Neu“) ist schmaler als 44 px – die Fläche reicht deshalb auf
@@ -401,7 +401,7 @@
   gap: 7px;
   min-height: 32px;
   color: var(--ink-2);
-  font: 500 12.5px/1 var(--font-ui);
+  font: 500 var(--t-xs2) / 1 var(--font-ui);
   white-space: nowrap;
 }
 .thema::before {
@@ -431,7 +431,7 @@
   border-radius: var(--r-pill);
   background: transparent;
   color: var(--ink);
-  font: 500 14.5px/1 var(--font-ui);
+  font: 500 var(--t-s4) / 1 var(--font-ui);
   white-space: nowrap;
   transition:
     transform 0.12s ease,
@@ -648,5 +648,5 @@
 .player__time {
   flex: none;
   color: var(--ink-2);
-  font: 500 12.5px/1 var(--font-ui);
+  font: 500 var(--t-xs2) / 1 var(--font-ui);
 }

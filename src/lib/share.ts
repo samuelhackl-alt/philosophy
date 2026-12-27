@@ -1,11 +1,14 @@
 import { site } from "@/config/site";
 
-/** Das Vorschaubild für geteilte Links: public/og/thinkle.png, 1200 × 630. */
+/**
+ * Das Vorschaubild für geteilte Links: public/og/vorschau.jpg, 1200 × 630. Name und Leitsatz darin sind
+ * Pixel – `npm run og` (scripts/og.ts) zeichnet das Bild aus `site.name` und `site.claim` neu.
+ */
 export const shareImage = {
-  url: "/og/thinkle.png",
+  url: "/og/vorschau.jpg",
   width: 1200,
   height: 630,
-  type: "image/png",
+  type: "image/jpeg",
   alt: `${site.name} – ${site.claim}`,
 };
 

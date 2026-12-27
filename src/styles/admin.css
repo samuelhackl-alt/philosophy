@@ -257,7 +257,7 @@
 .modki__pending {
   margin-top: var(--s-3);
   color: var(--ink);
-  font: 400 14px/1.6 var(--font-machine);
+  font: 400 var(--t-s3) / 1.6 var(--font-machine);
   letter-spacing: -0.012em;
 }
 .modki__facts {
@@ -274,7 +274,7 @@
 .modki__facts dd {
   margin: 1px 0 0;
   color: var(--ink);
-  font: 400 14px/1.6 var(--font-machine);
+  font: 400 var(--t-s3) / 1.6 var(--font-machine);
   letter-spacing: -0.012em;
   overflow-wrap: anywhere;
 }
@@ -354,7 +354,7 @@
 }
 .modfacts__mono {
   font-family: var(--font-machine);
-  font-size: 14px;
+  font-size: var(--t-s3);
 }
 
 /* ---------- Themen ---------- */
@@ -487,7 +487,7 @@
 }
 .modaccount__mail {
   font-family: var(--font-machine);
-  font-size: 13.5px;
+  font-size: var(--t-s2);
 }
 .modaccount__hint {
   color: var(--ink-2);

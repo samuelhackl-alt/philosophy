@@ -134,7 +134,7 @@ test("ein Mitglied gibt Resonanz (bleibt nach dem Neuladen) und antwortet unter 
   // eine Antwort im Gespräch unter dem Essay
   const text = `Eine Rückfrage zum zweiten Abschnitt (${uniqueName("antwort")}).`;
   await page.getByRole("textbox", { name: /als Text schreiben/ }).fill(text);
-  await page.getByRole("button", { name: "Antwort senden" }).click();
+  await page.getByRole("button", { name: "Antwort teilen" }).click();
   await expect(page.locator("#antworten article").filter({ hasText: text })).toBeVisible();
   // … die auch nach dem Neuladen dort steht
   await page.reload();

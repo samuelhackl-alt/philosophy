@@ -96,7 +96,7 @@ export function AvatarEditor({ hasPicture, children }: { hasPicture: boolean; ch
         const text = result.message ?? result.errors?.avatar;
         setMessage(text ? { tone: result.ok ? "success" : "error", text } : null);
       } catch {
-        setMessage({ tone: "error", text: "Das Bild konnte nicht hochgeladen werden. Prüfe deine Verbindung und versuch es noch einmal." });
+        setMessage({ tone: "error", text: "Das Bild konnte nicht hochgeladen werden. Prüf deine Verbindung und versuch es noch einmal." });
       } finally {
         setWorking(null);
       }
@@ -112,7 +112,7 @@ export function AvatarEditor({ hasPicture, children }: { hasPicture: boolean; ch
         const result = await removeAvatarAction();
         setMessage(result.ok ? { tone: "success", text: "Dein Profilbild ist entfernt." } : { tone: "error", text: result.error });
       } catch {
-        setMessage({ tone: "error", text: "Das hat nicht geklappt. Prüfe deine Verbindung und versuch es noch einmal." });
+        setMessage({ tone: "error", text: "Das hat nicht geklappt. Prüf deine Verbindung und versuch es noch einmal." });
       } finally {
         setWorking(null);
       }

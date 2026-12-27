@@ -26,7 +26,7 @@
   stroke-width: 1.7;
 }
 .brand__name {
-  font: 400 21px/1 var(--font-thought);
+  font: 400 var(--th-l) / 1 var(--font-thought);
   letter-spacing: -0.012em;
   padding-bottom: 1px;
 }
@@ -436,12 +436,12 @@ body:has(.page--bare) .topbar--app,
     height: 24px;
   }
   .rail .brand__name {
-    font-size: 24px;
+    font-size: var(--th-l4);
   }
   .rail__claim {
     margin: 2px 0 26px;
     color: var(--ink-3);
-    font: italic 400 14px/1.3 var(--font-thought);
+    font: italic 400 var(--t-s3) / 1.3 var(--font-thought);
   }
   .rail__nav {
     display: grid;
@@ -454,7 +454,7 @@ body:has(.page--bare) .topbar--app,
     gap: 14px;
     min-height: 46px;
     color: var(--ink-2);
-    font: 500 15.5px/1 var(--font-ui);
+    font: 500 var(--t-m2) / 1 var(--font-ui);
     transition: color 0.15s ease;
   }
   .rail__link[aria-current] {
@@ -516,7 +516,7 @@ body:has(.page--bare) .topbar--app,
     margin-top: 6px;
     padding: 0 4px 0 16px;
     color: var(--ink-2);
-    font: 500 14.5px/1 var(--font-ui);
+    font: 500 var(--t-s4) / 1 var(--font-ui);
     transition: color 0.15s ease;
   }
   .rail__write .ico {
@@ -538,7 +538,7 @@ body:has(.page--bare) .topbar--app,
     gap: 10px;
     min-height: var(--tap);
     color: var(--ink);
-    font: 600 14px/1.2 var(--font-ui);
+    font: 600 var(--t-s3) / 1.2 var(--font-ui);
   }
   .rail__me-text {
     min-width: 0;
@@ -550,7 +550,7 @@ body:has(.page--bare) .topbar--app,
     display: block;
     color: var(--ink-3);
     font-weight: 400;
-    font-size: 12.5px;
+    font-size: var(--t-xs2);
   }
   .rail .menu {
     display: block;
@@ -595,8 +595,9 @@ body:has(.page--bare) .topbar--app,
   .pagehead .live {
     margin-top: 6px;
   }
+  /* breit genug für den Platzhalter „Gedanken, Köpfe, Themen“ (193 px) neben Lupe und Kürzel („Strg K“) */
   .pagehead__tools .search {
-    width: 264px;
+    width: 304px;
   }
   .pagehead__tools .search input {
     height: 40px;

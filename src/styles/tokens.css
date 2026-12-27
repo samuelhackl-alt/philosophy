@@ -29,20 +29,47 @@
   --font-machine: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace; /* der KI-Agent spricht in Mono */
 
   /* Schriftgrößen der Oberfläche (Grotesk). 12 px ist die Untergrenze: kleiner wird nichts gesetzt –
-     wo der Platz nicht reicht, wird gekürzt oder weggelassen (Blasen), nicht verkleinert. */
+     wo der Platz nicht reicht, wird gekürzt oder weggelassen (Blasen), nicht verkleinert.
+     Kein Stylesheet setzt eine Größe in festen Pixeln (tests/unit/gestaltung.test.ts): jede steht hier.
+     Eine Ziffer hinter dem Namen ist eine Zwischenstufe über der Stufe (--t-s2 liegt zwischen --t-s und
+     --t-m). Kleine Zeilen in Serife oder Mono (unter 16,5 px, auch 18 px) nehmen diese Stufen mit.
+     Ausnahme: Text in den Blasen des Denkraums und in der Lupe eines Gedankens. Seine Größe wird je
+     Blase aus ihrem Durchmesser gerechnet (src/components/bubbles/layout.ts, conversation/thought-lens.tsx)
+     und als Stil am Element gesetzt – dafür kann es keine Stufe geben. */
   --t-xs: 12px; /* Meta, Hinweise, Kennzeichen, Beschriftung der Tab-Leiste */
+  --t-xs2: 12.5px; /* Zeilen unter einem Namen, Zähler */
   --t-s: 13px; /* Beschriftungen, kleine Knöpfe */
+  --t-s2: 13.5px; /* Meldungen und Hinweise in Formularen */
+  --t-s3: 14px; /* Tabellen, Menüs, Mono-Zeilen */
+  --t-s4: 14.5px; /* Namen in Listen und Karten */
   --t-m: 15px; /* Grundgröße */
+  --t-m2: 15.5px; /* Text des KI-Agenten */
   --t-l: 16px; /* Formulartext – nie kleiner, sonst zoomt iOS */
   --t-xl: 18px;
+  --t-2xl: 46px; /* Uhr der Aufnahme */
+  --t-3xl: 54px; /* Uhr der Aufnahme am Mac */
 
-  /* Schriftgrößen für Gedanken (Serife) */
+  /* Schriftgrößen für Gedanken und Titel (Serife) */
   --th-s: 16.5px;
+  --th-s2: 17px;
   --th-m: 19px; /* eine Thinkle im Strom */
+  --th-m2: 20px; /* eine Thinkle im Strom am Mac, Essay-Text ab 700 px */
   --th-l: 21px;
+  --th-l2: 22px;
+  --th-l3: 23px;
+  --th-l4: 24px;
+  --th-l5: 25px;
+  --th-l6: 27px;
   --th-xl: 28px; /* Seitentitel am iPhone */
+  --th-xl2: 30px;
+  --th-xl3: 32px;
+  --th-xl4: 33px;
   --th-2xl: 34px; /* Seitentitel am Mac */
   --th-3xl: 37px; /* Essay-Titel am iPhone */
+  --th-3xl2: 40px;
+  --th-3xl3: 44px;
+  --th-3xl4: 46px;
+  --th-3xl5: 48px; /* Essay-Titel ab 700 px */
   --th-4xl: 68px; /* Essay-Titel am Mac */
 
   /* Farbrollen */
@@ -58,12 +85,12 @@
   --line-2: var(--L, rgba(15, 20, 27, 0.2)) var(--D, rgba(233, 238, 244, 0.22)); /* Umrisse von Bedienelementen */
   --field-line: var(--L, #828c99) var(--D, #66707d); /* Rand von Eingabefeldern und Kästchen (3:1 auf --space und --surface) */
   --accent: var(--L, #2b45d4) var(--D, #a9b8ff); /* Ultramarin: das, was man als Nächstes tut */
-  --accent-ink: var(--L, #ffffff) var(--D, #0b1020);
+  --accent-ink: var(--L, #ffffff) var(--D, #0b1020); /* Schrift AUF --accent, sonst nirgends (tests/unit/gestaltung.test.ts) */
   --accent-soft: var(--L, rgba(43, 69, 212, 0.08)) var(--D, rgba(169, 184, 255, 0.13));
   --accent-glow: var(--L, rgba(43, 69, 212, 0.42)) var(--D, rgba(169, 184, 255, 0.3));
   --live: var(--L, #12a070) var(--D, #53d6a2); /* live: Menschen online, Mikrofon offen */
   --danger: var(--L, #b3261e) var(--D, #ff9c8f); /* Fehler und Unwiderrufliches – sparsam */
-  --danger-ink: var(--L, #ffffff) var(--D, #2a0b07);
+  --danger-ink: var(--L, #ffffff) var(--D, #2a0b07); /* Schrift AUF --danger; als Schrift auf gewöhnlichem Grund unsichtbar: dort --danger */
   --danger-soft: var(--L, rgba(179, 38, 30, 0.07)) var(--D, rgba(255, 156, 143, 0.12));
 
   /* Hilfswerte */

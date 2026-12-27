@@ -94,7 +94,7 @@
 }
 .bubble__text {
   display: block;
-  font: 400 12.5px/1.2 var(--font-thought);
+  font: 400 var(--t-xs2) / 1.2 var(--font-thought);
 }
 .bubble__ln {
   display: block;
@@ -270,11 +270,11 @@
     display: none;
   }
   .bubble__who {
-    font-size: 12.5px;
+    font-size: var(--t-xs2);
     line-height: 1.4;
   }
   .bubble__text {
-    font-size: 16px;
+    font-size: var(--t-l);
     line-height: 1.4;
   }
 }
@@ -291,7 +291,7 @@
 }
 .viewbar__note {
   color: var(--ink-3);
-  font: 400 12px/1.25 var(--font-ui);
+  font: 400 var(--t-xs) / 1.25 var(--font-ui);
   text-align: right;
 }
 /* Ansicht „Strom“ auf iPhone und iPad: das Feld macht Platz (am Mac bleibt es stehen) */
@@ -314,7 +314,7 @@
 }
 .intro__claim {
   max-width: 14em;
-  font: 300 30px/1.1 var(--font-thought);
+  font: 300 var(--th-xl2) / 1.1 var(--font-thought);
   letter-spacing: -.018em;
   color: var(--ink);
   text-wrap: balance;
@@ -353,7 +353,7 @@
   display: inline-flex;
   align-items: center;
   min-height: var(--tap);
-  font: 500 13.5px/1 var(--font-ui);
+  font: 500 var(--t-s2) / 1 var(--font-ui);
 }
 
 /* Themen als Blasen (<TopicBubbles>, <TopicBubblePicker>); Grundform in thinkle.css */
@@ -361,13 +361,13 @@
   gap: 10px;
 }
 .themabubbles--s .themabubble b {
-  font-size: 12.5px;
+  font-size: var(--t-xs2);
 }
 .themabubbles--l {
   gap: 16px;
 }
 .themabubbles--l .themabubble b {
-  font-size: 15px;
+  font-size: var(--t-m);
 }
 .themabubble b {
   overflow-wrap: anywhere;
@@ -389,7 +389,13 @@ button.themabubble:active {
   transform: scale(.96);
   transition-duration: .12s;
 }
+/* Der Haken der gewählten Blase sitzt als Abzeichen unten rechts auf ihrem Rand (bei 45° liegt der Rand
+   14,6 % von der Ecke des Quadrats entfernt) – nicht im Textfluss: Dort schob er einen zweizeiligen Namen
+   an den oberen Rand der Blase. */
 .themabubble .themabubble__check {
+  position: absolute;
+  right: calc(14.6% - 10px);
+  bottom: calc(14.6% - 10px);
   display: none;
   place-items: center;
   width: 20px;
@@ -397,6 +403,7 @@ button.themabubble:active {
   border-radius: 50%;
   background: var(--accent);
   color: var(--accent-ink);
+  box-shadow: 0 0 0 2px var(--surface);
 }
 .themabubble__check .ico {
   stroke-width: 2.4;
@@ -420,7 +427,7 @@ button.themabubble:active {
 .themapick__count {
   margin-top: 14px;
   color: var(--ink-2);
-  font: 400 13px/1.3 var(--font-ui);
+  font: 400 var(--t-s) / 1.3 var(--font-ui);
 }
 
 /* nur am Mac: Zusätze unter dem Blasenfeld und die Einladung über dem Strom */
@@ -471,7 +478,7 @@ button.themabubble:active {
     border-bottom: 1px solid var(--line);
   }
   .intro--main .intro__claim {
-    font-size: 40px;
+    font-size: var(--th-3xl2);
   }
   .prompt {
     display: flex;
@@ -484,7 +491,7 @@ button.themabubble:active {
   }
   .prompt__text {
     flex: 1;
-    font: italic 400 20px/1.3 var(--font-thought);
+    font: italic 400 var(--th-m2) / 1.3 var(--font-thought);
     color: var(--ink-3);
   }
   .prompt__modes {

@@ -253,7 +253,7 @@ export function ReplyBar({ postId, toName, viewer, toEssay = false }: ReplyBarPr
             <span className="visually-hidden">{remaining.over ? `${-remaining.left} Zeichen zu viel` : `noch ${remaining.left} Zeichen`}</span>
           </span>
         ) : null}
-        <button type="submit" className="replybar__send" aria-label="Antwort senden" aria-busy={pending || undefined} aria-disabled={pending || undefined} title="Antwort senden (Strg oder ⌘ + Eingabe)">
+        <button type="submit" className="replybar__send" aria-label="Antwort teilen" aria-busy={pending || undefined} aria-disabled={pending || undefined} title="Antwort teilen (Strg oder ⌘ + Enter)">
           <Icon name="pfeil" />
         </button>
         <span className="replybar__alt">

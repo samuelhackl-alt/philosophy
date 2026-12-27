@@ -190,7 +190,7 @@
   border-radius: 7px;
   background: var(--media-chip);
   color: var(--on-media);
-  font: 500 12px/1 var(--font-ui);
+  font: 500 var(--t-xs) / 1 var(--font-ui);
   pointer-events: none;
 }
 .mvideo__error {
@@ -384,7 +384,7 @@
   border-radius: 9px;
   background: var(--media-chip);
   color: var(--on-media);
-  font: 500 13px/1 var(--font-ui);
+  font: 500 var(--t-s) / 1 var(--font-ui);
 }
 .mrec__left {
   color: var(--on-media-2);
@@ -421,7 +421,7 @@
   border-radius: 7px;
   background: var(--media-chip);
   color: var(--on-media);
-  font: 500 12px/1 var(--font-ui);
+  font: 500 var(--t-xs) / 1 var(--font-ui);
 }
 .mrec__stop {
   width: 64px;

@@ -19,7 +19,7 @@
 }
 .themenfeld .themabubble b {
   max-width: 90%;
-  font-size: 12px;
+  font-size: var(--t-xs);
 }
 .themenfeld .themabubble span {
   font-size: var(--t-xs);
@@ -213,7 +213,7 @@
   }
   .themenfeld .themabubble b {
     max-width: 78%;
-    font-size: 15px;
+    font-size: var(--t-m);
   }
   .themenfeld .themabubble span {
     font-size: var(--t-xs);
@@ -240,7 +240,7 @@
   }
   .themahead__title {
     max-width: calc(100% - 168px);
-    font-size: 44px;
+    font-size: var(--th-3xl3);
   }
   .themahead__text {
     max-width: min(32em, calc(100% - 168px));

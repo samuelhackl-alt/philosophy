@@ -14,7 +14,8 @@ import { hasDemoProfiles } from "@/server/people";
 const description = `Was ${site.name} ist: ein Ort für originelle Gedanken – kurz als Thinkle, lang als Essay, im öffentlichen Gespräch und nach Themen geordnet.`;
 
 export const metadata: Metadata = {
-  title: `Über ${site.name}`,
+  // nur „Über“: den Namen hängt die Vorlage des Layouts an („Über – <Name>“), sonst stünde er doppelt da
+  title: "Über",
   description,
   alternates: { canonical: "/ueber" },
 };

@@ -753,7 +753,7 @@ test.describe("Thinkle erstellen", () => {
     await page.goto(`/t/${parentId}`, { waitUntil: "commit" });
     const reply = page.locator(".replybar__input");
     await reply.pressSequentially(answer);
-    const send = page.getByRole("button", { name: "Antwort senden" });
+    const send = page.getByRole("button", { name: "Antwort teilen" });
     await expect(send).toBeVisible();
     await expect(page.locator(".replybar")).not.toHaveClass(/replybar--typing/);
     release();
@@ -788,7 +788,7 @@ test.describe("Thinkle erstellen", () => {
 
       // Antwortleiste: am Telefon tauschen die anderen Wege und der Senden-Knopf den Platz, sobald etwas im Feld steht.
       await bare.goto(`/t/${parentId}`);
-      const send = bare.getByRole("button", { name: "Antwort senden" });
+      const send = bare.getByRole("button", { name: "Antwort teilen" });
       const otherWays = bare.locator(".replybar__alt");
       await expect(otherWays).toBeVisible();
       if (isMobile) await expect(send).toBeHidden();
@@ -1041,6 +1041,38 @@ test.describe("Thinkle erstellen", () => {
     await page.goto("/neu?art=video");
     await expect(page).toHaveTitle(/^Thinkle als Video erstellen – /);
     expectNoProblems(problems);
+  });
+
+  test("Themenwahl: ein zweizeiliger Name bleibt in der gewählten Blase, der Haken sitzt am Rand", async ({ page, context }) => {
+    await signInAs(context, uniqueName("blase"));
+    await page.goto("/neu?thema=technik-ki");
+    const bubble = page.locator(".themapick .themabubble", { hasText: "Technik & KI" });
+    await expect(bubble).toHaveAttribute("aria-pressed", "true");
+    await expect(bubble.locator(".themabubble__check")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const fit = await bubble.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const centerX = box.left + box.width / 2;
+      const centerY = box.top + box.height / 2;
+      const range = document.createRange();
+      const name = node.querySelector("b");
+      if (!name) return null;
+      range.selectNodeContents(name);
+      const lines = [...range.getClientRects()];
+      // kleinster Abstand einer Ecke des Textes zum Rand des Kreises; negativ hieße: außerhalb
+      let margin = Number.POSITIVE_INFINITY;
+      for (const line of lines) {
+        for (const [x, y] of [[line.left, line.top], [line.right, line.top], [line.left, line.bottom], [line.right, line.bottom]] as const) {
+          margin = Math.min(margin, box.width / 2 - Math.hypot(x - centerX, y - centerY));
+        }
+      }
+      const check = node.querySelector(".themabubble__check")?.getBoundingClientRect();
+      const covered = check ? lines.some((line) => !(line.right <= check.left || line.left >= check.right || line.bottom <= check.top || line.top >= check.bottom)) : true;
+      return { lines: lines.length, margin, covered };
+    });
+    expect(fit?.lines, JSON.stringify(fit)).toBe(2);
+    expect(fit?.margin ?? -1, JSON.stringify(fit)).toBeGreaterThanOrEqual(3);
+    expect(fit?.covered, JSON.stringify(fit)).toBe(false);
   });
 
   test("Gäste: „+“ führt zur Anmeldung und danach zurück zum Composer", async ({ page }) => {

@@ -205,7 +205,7 @@ export function AgentPanel({ postId, initialDraft, initialQuota, approverName }:
 
   const rule = (
     <p className="summon__note">
-      Ein Mensch gibt jeden KI-Beitrag frei: du liest den Entwurf zuerst, und erst mit deiner Freigabe steht er im Gespräch.{" "}
+      Ein Mensch gibt jeden KI-Beitrag frei: Du liest den Entwurf zuerst, und erst mit deiner Freigabe steht er im Gespräch.{" "}
       <Link className="link" href="/ki">
         So arbeiten KI-Agenten hier
       </Link>

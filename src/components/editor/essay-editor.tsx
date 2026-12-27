@@ -679,7 +679,7 @@ export function EssayEditor({ initial, topics, publicSince, slotId }: EssayEdito
           <div>
             <p>
               <strong>Die Moderation hat diesen Essay ausgeblendet.</strong> Er ist nicht öffentlich sichtbar.
-              {initial.hiddenReason ? ` Begründung: ${initial.hiddenReason}` : ""}
+              {initial.hiddenReason ? ` Grund: ${initial.hiddenReason}` : ""}
             </p>
             <p>Du kannst den Text weiter bearbeiten und löschen. Veröffentlichen lässt er sich nicht, solange die Ausblendung gilt.</p>
           </div>

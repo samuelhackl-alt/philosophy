@@ -94,7 +94,7 @@
   background: var(--space-2);
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
-  font: 400 14px/1.6 var(--font-machine);
+  font: 400 var(--t-s3) / 1.6 var(--font-machine);
 }
 .prose pre code {
   padding: 0;
@@ -109,7 +109,7 @@
 }
 .prose--ui h2 {
   margin: 2em 0 0.5em;
-  font: 400 23px/1.2 var(--font-thought);
+  font: 400 var(--th-l3) / 1.2 var(--font-thought);
   letter-spacing: -0.012em;
 }
 .prose--ui h3 {
@@ -137,7 +137,7 @@
 }
 .table {
   width: 100%;
-  font: 400 14px/1.4 var(--font-ui);
+  font: 400 var(--t-s3) / 1.4 var(--font-ui);
 }
 .table caption {
   padding-bottom: 10px;
@@ -150,7 +150,7 @@
   border-bottom: 1px solid var(--line-2);
   text-align: left;
   color: var(--ink-2);
-  font: 600 12.5px/1.2 var(--font-ui);
+  font: 600 var(--t-xs2) / 1.2 var(--font-ui);
   white-space: nowrap;
 }
 .table td {
@@ -205,7 +205,7 @@
 }
 .empty__title {
   max-width: 18em;
-  font: 400 23px/1.2 var(--font-thought);
+  font: 400 var(--th-l3) / 1.2 var(--font-thought);
   letter-spacing: -0.012em;
   text-wrap: balance;
 }

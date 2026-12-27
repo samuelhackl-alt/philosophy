@@ -22,7 +22,7 @@ export function ForgotPasswordForm() {
       <div className="form">
         <FormMessage state={state} />
         <DevLink href={state.devLink} label="Neues Passwort festlegen" />
-        <p className="form__note">Nichts angekommen? Sieh im Spam-Ordner nach oder prüfe, ob du dich mit einer anderen Adresse angemeldet hast.</p>
+        <p className="form__note">Nichts angekommen? Sieh im Spam-Ordner nach oder prüf, ob du dich mit einer anderen Adresse angemeldet hast.</p>
         <div className="form__actions">
           <LinkButton href="/anmelden">Zur Anmeldung</LinkButton>
         </div>

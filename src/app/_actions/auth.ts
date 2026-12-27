@@ -76,7 +76,7 @@ export async function loginAction(
             `Zu viele Versuche mit diesen Zugangsdaten. Bitte versuch es ${retryText(result.retryAfterSeconds)} noch einmal – oder leg über „Passwort vergessen“ ein neues Passwort fest, danach bist du angemeldet.`
           : result.reason === "suspended"
             ? "Dieses Konto ist gesperrt. Wenn du das für einen Irrtum hältst, wende dich an die Moderation."
-            : "Die Zugangsdaten stimmen nicht. Bitte prüfe E-Mail-Adresse oder Benutzername und Passwort.";
+            : "Die Zugangsdaten stimmen nicht. Bitte prüf E-Mail-Adresse oder Benutzername und Passwort.";
     return { ok: false, message, values };
   }
 

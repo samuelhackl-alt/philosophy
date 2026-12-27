@@ -78,7 +78,7 @@ export default async function PrivacyPage() {
             lässt. Hinzu kommen der Zeitpunkt, zu dem das Konto angelegt wurde, und ob die E-Mail-Adresse bestätigt ist.
           </p>
           <p>
-            Freiwillig sind ein Profilbild, ein Leitsatz, ein Text über dich und eine Website. Diese Angaben sind wie Benutzername
+            Freiwillig sind ein Profilbild, eine Kurzzeile, eine Biografie und eine Website. Diese Angaben sind wie Benutzername
             und Anzeigename öffentlich. Deine E-Mail-Adresse ist es nicht.
           </p>
           <p>

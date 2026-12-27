@@ -55,7 +55,7 @@
 }
 .ancestor__who {
   display: block;
-  font: 600 13.5px/1.3 var(--font-ui);
+  font: 600 var(--t-s2) / 1.3 var(--font-ui);
 }
 .ancestor__when {
   color: var(--ink-3);
@@ -69,7 +69,7 @@
   -webkit-line-clamp: 3;
   line-clamp: 3;
   color: var(--ink-2);
-  font: 400 16px/1.42 var(--font-thought);
+  font: 400 var(--t-l) / 1.42 var(--font-thought);
   overflow-wrap: break-word;
 }
 .ancestor__text .ico {
@@ -78,7 +78,7 @@
   color: var(--ink-3);
 }
 .ancestor__text--ki {
-  font: 400 13px/1.55 var(--font-machine);
+  font: 400 var(--t-s) / 1.55 var(--font-machine);
   letter-spacing: -.012em;
 }
 .ancestor__text--essay {
@@ -91,7 +91,7 @@
   min-height: var(--tap);
   padding: 4px 0 6px 4px;
   color: var(--ink-2);
-  font: 400 13.5px/1.4 var(--font-ui);
+  font: 400 var(--t-s2) / 1.4 var(--font-ui);
 }
 .ancestor--gone .ico {
   position: relative;
@@ -136,16 +136,26 @@
 }
 .root__name {
   display: block;
-  font: 600 15.5px/1.25 var(--font-ui);
+  font: 600 var(--t-m2) / 1.25 var(--font-ui);
   color: var(--ink);
 }
 .root__bio {
   display: block;
   color: var(--ink-2);
-  font: 400 12.5px/1.3 var(--font-ui);
+  font: 400 var(--t-xs2) / 1.3 var(--font-ui);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Wer für einen KI-Beitrag geradesteht, ist immer ganz zu lesen: Die Zeile wird nie gekürzt. Sie bekommt den
+   Platz für eine Zeile – Kennzeichen und „Folgen“ rücken dafür am Telefon in die zweite Reihe – und bricht um,
+   wenn selbst das nicht reicht. */
+.root__bio--ok {
+  white-space: normal;
+  overflow: visible;
+}
+.root--ki .root__who {
+  flex-basis: calc(52px + 13.5em);
 }
 .root__head .badge {
   flex: none;
@@ -166,7 +176,7 @@
 .root__thought {
   max-width: none;
   margin: 14px 0 4px;
-  font-size: 22px;
+  font-size: var(--th-l2);
   line-height: 1.4;
   letter-spacing: -.008em;
   white-space: pre-line;
@@ -174,7 +184,7 @@
 /* Beschreibung unter einer Aufnahme */
 .root__thought--caption {
   margin-top: 4px;
-  font-size: 19px;
+  font-size: var(--th-m);
   line-height: 1.42;
 }
 .root .maudio {
@@ -196,7 +206,7 @@
   padding: 18px 18px 14px;
 }
 .ki--root .ki__text {
-  font-size: 15.5px;
+  font-size: var(--t-m2);
   line-height: 1.66;
   white-space: pre-line;
 }
@@ -213,7 +223,7 @@
   max-width: none;
   margin: 0;
   padding: 0 17%;
-  font-size: 21px;
+  font-size: var(--th-l);
   line-height: 1.36;
   -webkit-hyphens: none;
   hyphens: none;
@@ -234,7 +244,7 @@
   margin-top: 14px;
   min-height: 32px;
   color: var(--ink-3);
-  font: 400 13px/1.3 var(--font-ui);
+  font: 400 var(--t-s) / 1.3 var(--font-ui);
 }
 .root__meta time {
   white-space: nowrap;
@@ -265,7 +275,7 @@
   border: 0;
   background: none;
   color: var(--ink-2);
-  font: 500 12px/1.2 var(--font-ui);
+  font: 500 var(--t-xs) / 1.2 var(--font-ui);
   text-align: center;
 }
 .action__glyph {
@@ -283,7 +293,7 @@
   --d: 44px;
 }
 .action .reso__orb .num {
-  font-size: 12.5px;
+  font-size: var(--t-xs2);
 }
 .action > span:last-child {
   max-width: 100%;
@@ -331,13 +341,13 @@ a.action {
 .grew__text {
   flex: 1;
   min-width: 0;
-  font: 400 13px/1.35 var(--font-ui);
+  font: 400 var(--t-s) / 1.35 var(--font-ui);
   color: var(--ink-2);
 }
 .grew__text b {
   display: block;
   color: var(--ink);
-  font: 400 16.5px/1.25 var(--font-thought);
+  font: 400 var(--th-s) / 1.25 var(--font-thought);
 }
 .grew .ico {
   color: var(--ink-3);
@@ -356,7 +366,7 @@ a.action {
   padding: 16px 0 4px;
 }
 .conv__title {
-  font: 600 15px/1.2 var(--font-ui);
+  font: 600 var(--t-m) / 1.2 var(--font-ui);
 }
 .conv__title .num {
   margin-left: 4px;
@@ -365,7 +375,7 @@ a.action {
 }
 .conv__sort {
   color: var(--ink-3);
-  font: 400 12.5px/1 var(--font-ui);
+  font: 400 var(--t-xs2) / 1 var(--font-ui);
 }
 .conv {
   scroll-margin-top: calc(var(--topbar-h) + 8px);
@@ -416,7 +426,7 @@ a.action {
   flex-direction: row-reverse;
 }
 .reply .thought {
-  font-size: 18px;
+  font-size: var(--t-xl);
   line-height: 1.45;
   margin: 0 0 2px;
 }
@@ -448,11 +458,11 @@ a.action {
   text-transform: none;
   /* --ink-2, nicht --ink-3: auf der dichteren Maschinenfläche wäre Meta-Grau zu schwach (unter 4,5:1) */
   color: var(--ink-2);
-  font: 400 12px/1 var(--font-ui);
+  font: 400 var(--t-xs) / 1 var(--font-ui);
 }
 .ki__text {
   margin: 12px 0 12px;
-  font: 400 14.5px/1.62 var(--font-machine);
+  font: 400 var(--t-s4) / 1.62 var(--font-machine);
   letter-spacing: -.012em;
   color: var(--ink);
   overflow-wrap: break-word;
@@ -464,7 +474,7 @@ a.action {
   padding-top: 10px;
   border-top: 1px dashed var(--line-2);
   color: var(--ink-2);
-  font: 400 12.5px/1.2 var(--font-ui);
+  font: 400 var(--t-xs2) / 1.2 var(--font-ui);
 }
 .ki__ok .ico {
   width: 16px;
@@ -491,7 +501,7 @@ a.action {
   border: 1px dashed var(--line-2);
   border-radius: var(--r-machine);
   color: var(--ink-2);
-  font: 400 13.5px/1.5 var(--font-ui);
+  font: 400 var(--t-s2) / 1.5 var(--font-ui);
 }
 .veto .ico {
   width: 20px;
@@ -510,7 +520,7 @@ a.action {
   min-height: 44px;
   margin: -4px 0 12px;
   color: var(--ink-2);
-  font: 500 13.5px/1 var(--font-ui);
+  font: 500 var(--t-s2) / 1 var(--font-ui);
 }
 .morelink .ico {
   width: 18px;
@@ -538,7 +548,7 @@ a.action {
 }
 .summon__title {
   margin: 0;
-  font: 600 15px/1.2 var(--font-ui);
+  font: 600 var(--t-m) / 1.2 var(--font-ui);
 }
 .summon__toggle {
   display: flex;
@@ -622,12 +632,12 @@ a.action {
   cursor: default;
 }
 .summon__rolename {
-  font: 600 14.5px/1.25 var(--font-ui);
+  font: 600 var(--t-s4) / 1.25 var(--font-ui);
 }
 .summon__roledesc {
   grid-column: 2;
   color: var(--ink-2);
-  font: 400 13px/1.4 var(--font-ui);
+  font: 400 var(--t-s) / 1.4 var(--font-ui);
 }
 .summon__go {
   display: flex;
@@ -639,13 +649,13 @@ a.action {
 .summon__quota,
 .ki__left {
   color: var(--ink-2);
-  font: 400 13px/1.4 var(--font-ui);
+  font: 400 var(--t-s) / 1.4 var(--font-ui);
 }
 .summon__note {
   margin: 0;
   max-width: 40em;
   color: var(--ink-2);
-  font: 400 13px/1.5 var(--font-ui);
+  font: 400 var(--t-s) / 1.5 var(--font-ui);
 }
 .summon__note .link {
   white-space: nowrap;
@@ -655,8 +665,8 @@ a.action {
   align-items: flex-start;
   gap: 8px;
   margin: 0 0 12px;
-  color: var(--danger-ink);
-  font: 400 13.5px/1.45 var(--font-ui);
+  color: var(--danger);
+  font: 400 var(--t-s2) / 1.45 var(--font-ui);
 }
 .summon__error .ico {
   flex: none;
@@ -691,8 +701,8 @@ a.action {
   color: var(--ink-2);
 }
 .ki__text--failed {
-  color: var(--danger-ink);
-  font: 400 14px/1.5 var(--font-ui);
+  color: var(--danger);
+  font: 400 var(--t-s3) / 1.5 var(--font-ui);
   letter-spacing: 0;
 }
 .ki__dots {
@@ -800,7 +810,7 @@ a.action {
   border-radius: 22px;
   background: var(--space);
   color: var(--ink);
-  font: 400 16px/1.4 var(--font-ui);
+  font: 400 var(--t-l) / 1.4 var(--font-ui);
   resize: none;
   overflow-y: auto;
   -webkit-appearance: none;
@@ -828,7 +838,7 @@ a.action {
   border-radius: 50%;
   background: none;
   color: var(--ink-2);
-  font: 500 13.5px/1 var(--font-ui);
+  font: 500 var(--t-s2) / 1 var(--font-ui);
   cursor: pointer;
 }
 .replybar__way > span {
@@ -856,11 +866,11 @@ a.action {
   align-self: center;
   min-width: 30px;
   color: var(--ink-2);
-  font: 500 13px/1 var(--font-ui);
+  font: 500 var(--t-s) / 1 var(--font-ui);
   text-align: right;
 }
 .replybar__count--over {
-  color: var(--danger-ink);
+  color: var(--danger);
   font-weight: 600;
 }
 .replybar__send {
@@ -912,7 +922,7 @@ a.action {
   padding-right: 10px;
   /* --danger, nicht --danger-ink: das ist die Schrift auf rotem Grund und hier unsichtbar */
   color: var(--danger);
-  font: 400 13.5px/1.45 var(--font-ui);
+  font: 400 var(--t-s2) / 1.45 var(--font-ui);
 }
 .replybar__msg .ico {
   flex: none;
@@ -980,7 +990,7 @@ body:has(.replybar) {
   color: var(--ink);
 }
 .themabubble b {
-  font: 600 13.5px/1.15 var(--font-ui);
+  font: 600 var(--t-s2) / 1.15 var(--font-ui);
   max-width: 78%;
 }
 .themabubble span {
@@ -992,11 +1002,11 @@ body:has(.replybar) {
    Rand haften bleibt, solange das Gespräch zu sehen ist. Die anderen Wege sind beschriftet. */
 @media (min-width:700px) {
   .root__thought {
-    font-size: 24px;
+    font-size: var(--th-l4);
     line-height: 1.38;
   }
   .ancestor__text {
-    font-size: 17px;
+    font-size: var(--th-s2);
   }
   .summon__roles {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1101,7 +1111,7 @@ body:has(.replybar) {
     margin-top: 8px;
   }
   .root__bubble .thought {
-    font-size: 24px;
+    font-size: var(--th-l4);
   }
   .actions {
     grid-template-columns: repeat(4,auto);
@@ -1112,9 +1122,9 @@ body:has(.replybar) {
     flex-direction: row;
     gap: 10px;
     min-height: 52px;
-    font-size: 13.5px;
+    font-size: var(--t-s2);
   }
   .reply .thought {
-    font-size: 19px;
+    font-size: var(--th-m);
   }
 }

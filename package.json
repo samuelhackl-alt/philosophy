@@ -16,7 +16,8 @@
     "db:generate": "drizzle-kit generate",
     "seed": "tsx --conditions=react-server scripts/seed.ts",
     "seed:remove": "tsx --conditions=react-server scripts/seed.ts --remove",
-    "backup": "node scripts/backup.mjs"
+    "backup": "node scripts/backup.mjs",
+    "og": "tsx scripts/og.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.23.0",

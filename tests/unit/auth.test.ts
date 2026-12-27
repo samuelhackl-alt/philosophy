@@ -225,6 +225,36 @@ describe("Registrierung und Anmeldung", () => {
     expect(registerSchema.safeParse({ ...person, consent: "on", displayName: "Thinkle Moderation", username: "admin_" }).success).toBe(false);
   });
 
+  it("leitet die gesperrten Namen und Passwörter aus dem Namen der Plattform ab (site.name)", async () => {
+    // So, wie die Plattform heute heißt …
+    const { site } = await import("@/config/site");
+    const today = site.name.toLowerCase();
+    const { passwordSchema } = await import("@/lib/validation/auth");
+    expect(usernameSchema.safeParse(today).success).toBe(false);
+    expect(passwordSchema.safeParse(`${today}12345`).success).toBe(false);
+    expect(passwordSchema.safeParse(`${site.name}12345`).success).toBe(false);
+
+    // … und nach einem Umbenennen an genau einer Stelle: Die Listen ziehen mit, der alte Name ist frei.
+    vi.resetModules();
+    vi.doMock("@/config/site", async (original) => {
+      const actual = await original<typeof import("@/config/site")>();
+      return { ...actual, site: { ...actual.site, name: "Denk-Werk" } };
+    });
+    try {
+      const renamed = await import("@/lib/validation/auth");
+      expect(renamed.usernameSchema.safeParse("denkwerk").success).toBe(false);
+      expect(renamed.usernameSchema.safeParse("denkwerk_team").success).toBe(false);
+      expect(renamed.passwordSchema.safeParse("denkwerk12345").success).toBe(false);
+      expect(renamed.passwordSchema.safeParse("Denkwerk12345").success).toBe(false);
+      expect(renamed.displayNameSchema.safeParse("Denk-Werk Moderation").success).toBe(false);
+      expect(renamed.usernameSchema.safeParse(`${today}_fan`).success).toBe(true);
+      expect(renamed.passwordSchema.safeParse(`${today}12345`).success).toBe(true);
+    } finally {
+      vi.doUnmock("@/config/site");
+      vi.resetModules();
+    }
+  });
+
   it("legt ein Konto an und meldet an", async () => {
     const created = await registerAccount(person, ORIGIN);
     expect(created.ok).toBe(true);

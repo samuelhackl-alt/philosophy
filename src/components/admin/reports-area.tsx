@@ -225,13 +225,13 @@ function ReportEntry({ report, review, aiOn, viewerId }: { report: ReportView; r
                 title="Beitrag ausblenden?"
                 danger
                 reason={{
-                  label: "Begründung",
-                  help: `${post.author.displayName} liest diesen Satz. Ohne eigene Begründung steht dort der Grund der Meldung: „${report.reasonLabel}“.`,
+                  label: "Grund",
+                  help: `${post.author.displayName} liest diesen Satz. Bleibt das Feld leer, steht dort der Grund der Meldung: „${report.reasonLabel}“.`,
                 }}
                 action={hideReportedAction.bind(null, report.id)}
               >
                 <p>
-                  Der Beitrag von {post.author.displayName} ist dann nur noch für {post.author.displayName} selbst und für die Moderation zu sehen. {post.author.displayName} bekommt eine Mitteilung mit der Begründung.
+                  Der Beitrag von {post.author.displayName} ist dann nur noch für {post.author.displayName} selbst und für die Moderation zu sehen. {post.author.displayName} bekommt eine Mitteilung mit dem Grund.
                 </p>
                 <p>Alle offenen Meldungen zu diesem Beitrag sind damit erledigt. Unter „Beiträge“ kannst du ihn wieder einblenden.</p>
               </ConfirmButton>

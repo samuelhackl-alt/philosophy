@@ -113,17 +113,17 @@
   height: var(--d);
   flex: none;
   text-align: center;
-  font: 400 12.5px/1.2 var(--font-thought);
+  font: 400 var(--t-xs2) / 1.2 var(--font-thought);
 }
 .sp__bubble > span {
   max-width: 70%;
 }
 .sp__bubble--text {
-  font-size: 15px;
+  font-size: var(--t-m);
 }
 .sp__bubble--l {
   max-width: 100%;
-  font-size: 19px;
+  font-size: var(--th-m);
 }
 
 /* Icons */

@@ -5,10 +5,16 @@ import "@/lib/zod-config";
 import { limits, site } from "@/config/site";
 import { cleanName, hasLetterOrDigit } from "@/lib/text";
 
+/**
+ * Der Name der Plattform in Kleinbuchstaben, nur Buchstaben und Ziffern – so, wie er in einem Benutzernamen
+ * oder Passwort stünde. Er kommt aus `site.name`: Wer die Plattform umbenennt, ändert nur dort etwas.
+ */
+const PLATFORM_WORD = site.name.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
 /** Namen, die als Benutzername nicht vergeben werden (Routen, Rollen, Verwechslungsgefahr). */
 const RESERVED_USERNAMES = new Set([
   "admin", "administrator", "moderation", "moderator", "team", "support", "hilfe", "system", "root",
-  "ki", "agent", "kiagent", "thinkle", "api", "media", "essay", "essays", "themen", "thema", "koepfe",
+  "ki", "agent", "kiagent", PLATFORM_WORD, "api", "media", "essay", "essays", "themen", "thema", "koepfe",
   "suche", "neu", "schreiben", "entwuerfe", "bibliothek", "mitteilungen", "einstellungen", "anmelden",
   "registrieren", "abmelden", "impressum", "datenschutz", "richtlinien", "ueber", "willkommen", "null",
   "undefined", "me", "ich", "du",
@@ -18,7 +24,7 @@ const RESERVED_USERNAMES = new Set([
  * Wörter, mit denen sich jemand als die Plattform ausgeben könnte. Die Liste ist bewusst kurz,
  * damit echte Namen durchgehen; der Name der Plattform kommt aus `site.name`.
  */
-const OFFICIAL_WORDS = ["moderation", "moderator", "admin", site.name.toLowerCase()];
+const OFFICIAL_WORDS = ["moderation", "moderator", "admin", PLATFORM_WORD].filter((word) => word.length > 0);
 
 /** Buchstaben und Ziffern eines Wortes, klein geschrieben: „Mod-eration“ → „moderation“. */
 function lettersOf(word: string): string {
@@ -99,7 +105,9 @@ const COMMON_PASSWORDS = new Set([
   "passwort123", "passwort1234", "passwort12345", "iloveyou123", "ichliebedich", "hallohallo", "hallo12345",
   "willkommen1", "willkommen123", "administrator", "basketball", "superman123", "sonnenschein", "schatzi1234",
   "abcdefghij", "abcdefghijk", "abcd123456", "1111111111", "0000000000", "aaaaaaaaaa", "letmein12345",
-  "welcome12345", "password12", "passw0rd123", "thinkle12345", "changeme123", "geheim12345", "fussball123",
+  "welcome12345", "password12", "passw0rd123", "changeme123", "geheim12345", "fussball123",
+  // der Name der Plattform mit angehängten Ziffern – aus `site.name`, nie fest eingetragen
+  `${PLATFORM_WORD}12345`, `${PLATFORM_WORD}123456`,
 ]);
 
 function looksTrivial(password: string): boolean {

@@ -85,7 +85,7 @@ test("Konto erstellen, Themen wählen, anmelden, Passwort zurücksetzen, Profil 
   await page.getByLabel("E-Mail-Adresse oder Benutzername").fill(username);
   await page.getByLabel("Passwort", { exact: true }).fill("ganz-sicher-falsch-99");
   await page.getByRole("button", { name: "Anmelden" }).click();
-  const generic = "Die Zugangsdaten stimmen nicht. Bitte prüfe E-Mail-Adresse oder Benutzername und Passwort.";
+  const generic = "Die Zugangsdaten stimmen nicht. Bitte prüf E-Mail-Adresse oder Benutzername und Passwort.";
   await expect(page.getByRole("alert").filter({ hasText: generic })).toBeVisible();
   await expect(page.getByLabel("Passwort", { exact: true })).toHaveValue("");
   await expect(page.getByLabel("E-Mail-Adresse oder Benutzername")).toHaveValue(username);

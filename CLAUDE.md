@@ -39,6 +39,7 @@ npm run lint        # Stilprüfung
 npm run db:generate # neue Migration nach einer Änderung an src/db/schema.ts
 npm run seed        # Beispielinhalte einspielen (npm run seed:remove entfernt sie wieder)
 npm run backup      # Sicherung von Datenbank und Aufnahmen nach ./backups (scripts/backup.mjs: einfaches node, läuft auch im Docker-Paket)
+npm run og          # Vorschaubild für geteilte Links neu zeichnen (public/og/vorschau.jpg aus site.name und site.claim) – nach dem Umbenennen der Plattform ausführen
 ```
 
 ## Aufbau
@@ -126,8 +127,10 @@ description, alternates: { canonical } }` oder `generateMetadata`.
 **Styles.** `src/styles/index.css` lädt alles; eine neue Datei bekommt dort eine `@import`-Zeile
 vor `motion.css`. Tokens in `tokens.css`: Farben `--space --space-2 --surface --ink --ink-2 --ink-3
 --line --line-2 --field-line --accent --accent-ink --accent-soft --live --danger --danger-ink
---danger-soft`; Schrift `--font-thought` (Serif, für Gedanken), `--font-ui`, `--font-machine` (KI);
-Größen `--t-xs…--t-xl` (12 px ist die Untergrenze: kürzen statt verkleinern), `--th-s…--th-4xl`; Abstände `--s-1…--s-16`; Radien `--r-pill | field |
+--danger-soft` (`--accent-ink` / `--danger-ink` sind Schrift AUF der gefüllten Fläche: nur in Regeln, die auch `background: var(--accent)`
+bzw. `var(--danger)` setzen – Meldungen auf gewöhnlichem Grund nehmen `--danger`); Schrift `--font-thought` (Serif, für Gedanken), `--font-ui`, `--font-machine` (KI);
+Größen `--t-xs…--t-3xl`, `--th-s…--th-4xl` (12 px ist die Untergrenze: kürzen statt verkleinern; eine Ziffer am Namen ist eine
+Zwischenstufe, z. B. `--t-s2`; kein Stylesheet setzt eine Schriftgröße in px – `tests/unit/gestaltung.test.ts`); Abstände `--s-1…--s-16`; Radien `--r-pill | field |
 media | pop | sheet | machine`; `--tap` (44 px), `--gutter`. Themenfarbe: `style={vars({ "--h":
 topic.hue })}`. Breiten: unter 700 Telefon, 700–1179 eine Spalte, ab 1180 mit Seitennavigation.
 Rund = Mensch, eckig = Maschine (KI). `/stilprobe` (nur Entwicklung) zeigt alle Bausteine.

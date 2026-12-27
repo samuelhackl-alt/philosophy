@@ -339,7 +339,7 @@ export default async function Stilprobe({ searchParams }: StilprobeProps) {
           <h2 id="formulare-h">Formulare</h2>
           <div className="sp__cols">
             <form className="form sp__narrow" action="/stilprobe" method="get">
-              <FormMessage state={{ ok: false, message: "Bitte prüfe die markierten Felder." }} />
+              <FormMessage state={{ ok: false, message: "Bitte prüf die markierten Felder." }} />
               <Input label="Name" name="name" defaultValue="Helene Brandt" autoComplete="name" />
               <Input label="E-Mail" name="email" type="email" inputMode="email" autoComplete="email" placeholder="du@beispiel.de" help="Nur für die Anmeldung. Niemand sonst sieht sie." />
               <Input label="Passwort" name="password" type="password" autoComplete="new-password" defaultValue="kurz" error="Das Passwort braucht mindestens 10 Zeichen." />

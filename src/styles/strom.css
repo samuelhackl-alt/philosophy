@@ -29,11 +29,11 @@
   gap: 10px;
   min-height: 44px;
   color: var(--ink);
-  font: 600 14.5px/1.2 var(--font-ui);
+  font: 600 var(--t-s4) / 1.2 var(--font-ui);
 }
 .post__age {
   color: var(--ink-3);
-  font: 400 13px/1.2 var(--font-ui);
+  font: 400 var(--t-s) / 1.2 var(--font-ui);
   white-space: nowrap;
 }
 .post__age::before {
@@ -47,7 +47,7 @@
   align-items: center;
   gap: 5px;
   color: var(--ink-3);
-  font: 500 12px/1 var(--font-ui);
+  font: 500 var(--t-xs) / 1 var(--font-ui);
 }
 .post__kind .ico {
   width: 15px;
@@ -67,14 +67,41 @@ a.post__age {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* „Beispielprofil“ steht am iPhone in einer eigenen Zeile unter dem Namen – so bleibt der Name ganz */
-.post__head {
-  flex-wrap: wrap;
-}
-.post__demo {
-  order: 9;
-  flex: none;
-  margin: -8px calc(100% - 200px) 6px 42px;
+/* Unter 1180 px ist der Kopf ein Raster in einer Zeile: Name · Zeit · Kennzeichen (rechts) · Menü in fester
+   letzter Spalte. Reicht der Platz nicht, schrumpft allein der Name (Auslassungspunkte) – nichts bricht um,
+   das Menü steht bei jeder Karte an derselben Stelle. „Beispielprofil“ steht in einer zweiten Zeile unter
+   dem Namen. Das Blatt des Menüs (absolut in .menu) und die Dialoge (<dialog>, oberste Ebene des Browsers)
+   liegen außerhalb des Flusses und belegen keine Zelle. Ab 1180 px gilt die Namensspalte ganz unten. */
+@media (max-width: 1179.98px) {
+  .post__head {
+    display: grid;
+    grid-template-columns: minmax(0, auto) auto 1fr auto;
+    row-gap: 0;
+  }
+  .post__head > .who {
+    grid-area: 1 / 1;
+  }
+  .post__head > .post__age {
+    grid-area: 1 / 2;
+  }
+  .post__head > .post__kind {
+    grid-area: 1 / 3;
+    justify-self: end;
+    margin-left: 0;
+    white-space: nowrap;
+  }
+  /* ohne Menü (Treffer der Suche) reicht das Kennzeichen bis an den rechten Rand */
+  .post__head > .post__kind:last-child {
+    grid-column: 3 / -1;
+  }
+  .post__head > .post__more {
+    grid-area: 1 / 4;
+  }
+  .post__head > .post__demo {
+    grid-area: 2 / 1 / auto / -1;
+    justify-self: start;
+    margin: 2px 0 6px 42px;
+  }
 }
 .post:focus {
   outline: none;
@@ -89,7 +116,7 @@ a.post__age {
 }
 .thought {
   max-width: 34em;
-  font: 400 19px/1.42 var(--font-thought);
+  font: 400 var(--th-m) / 1.42 var(--font-thought);
   color: var(--ink);
   letter-spacing: -.003em;
   text-wrap: pretty;
@@ -133,7 +160,7 @@ a.post__age {
   gap: 7px;
   min-height: 44px;
   color: var(--ink-2);
-  font: 500 13px/1 var(--font-ui);
+  font: 500 var(--t-s) / 1 var(--font-ui);
   white-space: nowrap;
 }
 .replies .ico {
@@ -161,7 +188,7 @@ a.post__age {
   gap: 10px;
   margin: 2px 0 10px;
   color: var(--ink-2);
-  font: 400 13.5px/1.4 var(--font-ui);
+  font: 400 var(--t-s2) / 1.4 var(--font-ui);
 }
 .post__veto {
   margin-top: 4px;
@@ -246,7 +273,7 @@ a.post__age {
   border-radius: 7px;
   background: var(--media-chip);
   color: var(--on-media);
-  font: 500 12px/1 var(--font-ui);
+  font: 500 var(--t-xs) / 1 var(--font-ui);
 }
 .poster__kind {
   position: absolute;
@@ -256,7 +283,7 @@ a.post__age {
   align-items: center;
   gap: 6px;
   color: var(--on-media-2);
-  font: 500 12px/1 var(--font-ui);
+  font: 500 var(--t-xs) / 1 var(--font-ui);
 }
 .poster__kind .ico {
   width: 16px;
@@ -297,7 +324,7 @@ a.post__age {
   align-items: center;
   gap: 7px;
   color: var(--ink-2);
-  font: 500 12px/1 var(--font-ui);
+  font: 500 var(--t-xs) / 1 var(--font-ui);
 }
 .essaycard__kicker .ico {
   width: 16px;
@@ -308,7 +335,7 @@ a.post__age {
   display: block;
   max-width: 10.5em;
   margin: 52px 0 6px;
-  font: 300 28px/1.08 var(--font-thought);
+  font: 300 var(--th-xl) / 1.08 var(--font-thought);
   letter-spacing: -.016em;
   text-wrap: balance;
 }
@@ -317,7 +344,7 @@ a.post__age {
   display: block;
   max-width: 17em;
   color: var(--ink-2);
-  font: italic 400 16px/1.35 var(--font-thought);
+  font: italic 400 var(--t-l) / 1.35 var(--font-thought);
 }
 
 /* ---------- 9 · Seitenspalte ---------- */
@@ -340,7 +367,7 @@ a.post__age {
 }
 .essaymini__title {
   display: block;
-  font: 400 21px/1.14 var(--font-thought);
+  font: 400 var(--th-l) / 1.14 var(--font-thought);
   letter-spacing: -.012em;
   text-wrap: balance;
 }
@@ -348,13 +375,13 @@ a.post__age {
   display: block;
   margin-top: 4px;
   color: var(--ink-2);
-  font: italic 400 14.5px/1.35 var(--font-thought);
+  font: italic 400 var(--t-s4) / 1.35 var(--font-thought);
 }
 .essaymini__meta {
   display: block;
   margin-top: 10px;
   color: var(--ink-3);
-  font: 400 12.5px/1.3 var(--font-ui);
+  font: 400 var(--t-xs2) / 1.3 var(--font-ui);
 }
 .essaymini__meta b {
   color: var(--ink-2);
@@ -380,7 +407,7 @@ a.post__age {
 }
 .kopf__name {
   display: block;
-  font: 600 14.5px/1.25 var(--font-ui);
+  font: 600 var(--t-s4) / 1.25 var(--font-ui);
   color: var(--ink);
   /* Ein Name ohne Leerzeichen bricht um, statt die Liste aus dem Bild zu schieben. */
   overflow-wrap: anywhere;
@@ -397,7 +424,7 @@ a.post__age {
 .kopf__bio {
   display: block;
   color: var(--ink-2);
-  font: 400 12.5px/1.3 var(--font-ui);
+  font: 400 var(--t-xs2) / 1.3 var(--font-ui);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -406,7 +433,7 @@ a.post__age {
   display: block;
   margin-top: 1px;
   color: var(--ink-3);
-  font: 400 12px/1.3 var(--font-ui);
+  font: 400 var(--t-xs) / 1.3 var(--font-ui);
 }
 @supports not (color:oklch(50% .1 200)) {
   .essaycard,
@@ -444,11 +471,12 @@ a.post__age {
     max-width: 100%;
     align-items: center;
   }
-  .post__head {
-    flex-wrap: nowrap;
+  /* Ein Name, der nicht in die Spalte passt, bekommt weitere Zeilen statt Auslassungspunkten. */
+  .post__head .who__name {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .post__demo {
-    order: 0;
     margin: 0 0 4px 42px;
   }
   a.post__age {
@@ -475,7 +503,7 @@ a.post__age {
   }
   .post .thought {
     margin: 8px 0 8px;
-    font-size: 20px;
+    font-size: var(--th-m2);
     line-height: 1.42;
   }
   .post .player,
@@ -494,7 +522,7 @@ a.post__age {
     padding: 20px 22px 22px;
   }
   .essaycard__title {
-    font-size: 32px;
+    font-size: var(--th-xl3);
     margin-top: 64px;
   }
 }

@@ -344,7 +344,7 @@ export function publishEssay(postId: string, userId: string, options: PublishEss
     if (options.expectedRevision !== undefined && options.expectedRevision !== essay.revision) {
       return refuse(
         "conflict",
-        "Dieser Essay wurde inzwischen in einem anderen Fenster oder auf einem anderen Gerät geändert. Lade die Seite neu und prüfe den Text, bevor du veröffentlichst.",
+        "Dieser Essay wurde inzwischen in einem anderen Fenster oder auf einem anderen Gerät geändert. Lade die Seite neu und prüf den Text, bevor du veröffentlichst.",
       );
     }
     if (post.status === "published" && essay.slug && !essay.hasUnpublishedChanges) {

@@ -319,7 +319,7 @@ export async function requestPasswordReset(email: string, origin: string | undef
       "",
       `${origin}/passwort-zuruecksetzen/${secret}`,
       "",
-      "Der Link gilt 60 Minuten und nur einmal. Wenn du das nicht angefordert hast, musst du nichts tun: dein Passwort bleibt unverändert.",
+      "Der Link gilt 60 Minuten und nur einmal. Wenn du das nicht angefordert hast, musst du nichts tun: Dein Passwort bleibt unverändert.",
     ].join("\n"),
   });
 }

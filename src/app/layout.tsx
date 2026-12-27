@@ -38,7 +38,7 @@ export async function generateMetadata(): Promise<Metadata> {
     },
     appleWebApp: { title: site.name, statusBarStyle: "default" },
     // Titel und Beschreibung einer geteilten Seite nimmt die Vorschau aus <title> und description.
-    // Das Vorschaubild (public/og/thinkle.png, 1200 × 630) gilt für jede Seite, die kein eigenes setzt.
+    // Das Vorschaubild (public/og/vorschau.jpg, 1200 × 630, erzeugt mit `npm run og`) gilt für jede Seite, die kein eigenes setzt.
     // Eine Seite mit eigenem `openGraph` ersetzt dieses Objekt als Ganzes und nimmt deshalb
     // `openGraphBase` aus src/lib/share.ts mit.
     openGraph: { ...openGraphBase, type: "website" },

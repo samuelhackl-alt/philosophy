@@ -221,7 +221,7 @@
   border-radius: var(--r-pill);
   box-shadow: inset 0 0 0 1px var(--line-2);
   color: var(--ink);
-  font: 500 14px/1 var(--font-ui);
+  font: 500 var(--t-s3) / 1 var(--font-ui);
   white-space: nowrap;
 }
 .settings__section {
@@ -308,7 +308,7 @@
   min-width: 0;
 }
 .avataredit__title {
-  font: 600 14px/1.3 var(--font-ui);
+  font: 600 var(--t-s3) / 1.3 var(--font-ui);
 }
 .avataredit__actions {
   display: flex;

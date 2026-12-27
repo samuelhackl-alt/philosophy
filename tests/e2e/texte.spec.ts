@@ -36,7 +36,7 @@ for (const entry of pages) {
     await expect(page).toHaveTitle(/ – /);
     expect((await page.locator('meta[name="description"]').getAttribute("content"))?.length).toBeGreaterThan(40);
     expect(await page.locator('link[rel="canonical"]').getAttribute("href")).toMatch(new RegExp(`${entry.path}$`));
-    expect(await page.locator('meta[property="og:image"]').getAttribute("content")).toContain("/og/thinkle.png");
+    expect(await page.locator('meta[property="og:image"]').getAttribute("content")).toContain("/og/vorschau.jpg");
 
     expect(relevant(problems)).toEqual([]);
   });

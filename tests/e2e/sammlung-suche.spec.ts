@@ -169,6 +169,31 @@ test("die Suche findet einen Essay an einem Wort, ein Thema und einen Kopf", asy
   expectNoProblems(problems);
 });
 
+test("das Suchfeld im Kopf des Denkraums zeigt seinen Platzhalter ganz – neben dem Kürzel", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "Das Feld mit Kürzel gibt es nur am Mac.");
+  await page.goto("/");
+  const form = page.locator(".pagehead__tools .search");
+  const key = form.locator(".search__key");
+  await expect(key).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const fit = await form.locator("input").evaluate((input: HTMLInputElement) => {
+    const style = getComputedStyle(input);
+    const pen = document.createElement("canvas").getContext("2d");
+    if (!pen) return null;
+    pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const text = pen.measureText(input.placeholder).width;
+    const box = input.getBoundingClientRect();
+    const start = box.left + Number.parseFloat(style.borderLeftWidth) + Number.parseFloat(style.paddingLeft);
+    const room = box.width - 2 * Number.parseFloat(style.borderLeftWidth) - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
+    const hint = input.form?.querySelector(".search__key")?.getBoundingClientRect();
+    return { placeholder: input.placeholder, text, room, gap: hint ? hint.left - (start + text) : null };
+  });
+  expect(fit?.placeholder).toBe("Gedanken, Köpfe, Themen");
+  expect(fit && fit.text <= fit.room, JSON.stringify(fit)).toBe(true);
+  // … und das Kürzel („Strg K“ ist das breitere) liegt hinter dem Text, nicht darauf
+  expect(fit?.gap ?? -1, JSON.stringify(fit)).toBeGreaterThanOrEqual(4);
+});
+
 test("die Schnellsuche öffnet sich mit dem Kürzel und führt zu einem Treffer", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "Das Kürzel gibt es nur mit Tastatur.");
   const problems = watchForProblems(page);
