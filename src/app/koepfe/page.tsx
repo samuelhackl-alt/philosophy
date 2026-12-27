@@ -63,7 +63,7 @@ export default async function PeoplePage({ searchParams }: PeoplePageProps) {
           </h2>
           <ul>
             {suggestions.map((person) => (
-              <PersonRow key={person.id} person={person} />
+              <PersonRow key={person.id} person={person} anchorPrefix="vorschlag" />
             ))}
           </ul>
         </section>

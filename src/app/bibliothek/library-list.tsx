@@ -5,6 +5,7 @@ import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useSta
 import { setBookmarkAction } from "@/app/_actions/posts";
 import { PostList, useJumpToRestoredPosition } from "@/components/post/post-list";
 import { recallPosts } from "@/components/post/post-list-memory";
+import { rememberToggle, toggleEpoch } from "@/components/social/toggle-memory";
 import { buttonClass } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { useLoginPrompt } from "@/components/ui/login-prompt-dialog";
@@ -34,7 +35,8 @@ const LIBRARY_HREF = "/bibliothek";
  * Versehen war.
  *
  * Dazu fängt die Liste den Tipp auf das Lesezeichen ab (der Knopf in `.post__tools` mit
- * `aria-pressed`, siehe <PostActions>), bevor die Karte ihn selbst behandelt, und führt Buch
+ * `aria-pressed`, siehe <PostActions>), bevor die Karte ihn selbst behandelt (und bevor sein
+ * Formular abgeschickt wird), und führt Buch
  * über alle geladenen Beiträge: <PostList> bekommt sie nach jeder Änderung als neue erste Seite.
  */
 export function LibraryList({ initial, loadMore, empty }: LibraryListProps) {
@@ -114,10 +116,14 @@ export function LibraryList({ initial, loadMore, empty }: LibraryListProps) {
     focusUndo.current = true;
     queue.current = queue.current.then(async () => {
       try {
+        const asked = toggleEpoch();
         const result = await setBookmarkAction(post.id, false);
         if (!result.ok) {
           restore(entry);
           fail(result);
+        } else {
+          // Auch die Karte desselben Beitrags auf einer gemerkten Seite weiß damit Bescheid.
+          rememberToggle("bookmark", post.id, { on: result.bookmarked }, asked);
         }
       } catch {
         restore(entry);
@@ -132,8 +138,10 @@ export function LibraryList({ initial, loadMore, empty }: LibraryListProps) {
     setUndoing(true);
     queue.current = queue.current.then(async () => {
       try {
+        const asked = toggleEpoch();
         const result = await setBookmarkAction(entry.post.id, true);
         if (result.ok) {
+          rememberToggle("bookmark", entry.post.id, { on: result.bookmarked }, asked);
           restore(entry);
           // Der Fokus geht zurück auf die Karte, die wieder da ist.
           requestAnimationFrame(() => document.getElementById(`beitrag-${entry.post.id}`)?.focus({ preventScroll: true }));

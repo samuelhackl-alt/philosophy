@@ -44,7 +44,7 @@ import {
   unpublishEssayAction,
 } from "@/app/_actions/essays";
 import { markNotificationsReadAction } from "@/app/_actions/notifications";
-import { createThinkleAction, deletePostAction, setBookmarkAction, setResonanceAction } from "@/app/_actions/posts";
+import { bookmarkFormAction, createThinkleAction, deletePostAction, resonanceFormAction, setBookmarkAction, setResonanceAction } from "@/app/_actions/posts";
 import { reportAction } from "@/app/_actions/reports";
 import {
   changePasswordAction,
@@ -56,7 +56,7 @@ import {
   setAvatarAction,
   updateProfileAction,
 } from "@/app/_actions/settings";
-import { setFollowAction, setTopicFollowAction } from "@/app/_actions/social";
+import { followFormAction, setFollowAction, setTopicFollowAction, topicFollowFormAction } from "@/app/_actions/social";
 import { loadAuthorPage, loadLibraryPage, loadRepliesPage, loadStreamPage, loadTopicPage } from "@/app/_actions/stream";
 import { setThemeAction, setThemeChoice } from "@/app/_actions/theme";
 import {
@@ -568,6 +568,116 @@ describe("Unsinnige Eingaben: abgelehnt, bevor etwas geschieht", () => {
   });
 });
 
+/* ─────────────────────────────── Umschalter als Formular ─────────────────────────────── */
+
+describe("Resonanz, Bibliothek und Folgen als Formular (der Weg ohne Skript)", () => {
+  // Jedes der vier Formulare mit etwas, das es gibt: der Kennung, die es umschaltet, und der Tabelle, in der das steht.
+  const forms = (): Array<[name: string, action: (formData: FormData) => Promise<void>, id: string, rows: () => unknown[]]> => [
+    ["resonanceFormAction", resonanceFormAction, annaPost, () => db.select().from(schema.resonances).where(eq(schema.resonances.postId, annaPost)).all()],
+    ["bookmarkFormAction", bookmarkFormAction, annaPost, () => db.select().from(schema.bookmarks).where(eq(schema.bookmarks.postId, annaPost)).all()],
+    ["followFormAction", followFormAction, anna.id, () => db.select().from(schema.follows).where(eq(schema.follows.followeeId, anna.id)).all()],
+    ["topicFollowFormAction", topicFollowFormAction, topicId, () => db.select().from(schema.topicFollows).where(eq(schema.topicFollows.topicId, topicId)).all()],
+  ];
+  const BACK = "/?tab=neu&vor=abc#beitrag-xyz";
+
+  it("Gäste landen bei der Anmeldung – mit dem Weg zurück an die Stelle, und nichts ändert sich", async () => {
+    for (const [name, action, id] of forms()) {
+      asGuest();
+      expect(await withoutTrace(() => redirectOf(() => action(form({ id, on: "1", weiter: BACK })))), name).toBe(`/anmelden?weiter=${encodeURIComponent(BACK)}`);
+      // Ohne Weg zurück (oder vom Denkraum): die Anmeldung ohne Ziel.
+      asGuest();
+      expect(await withoutTrace(() => redirectOf(() => action(form({ id, on: "1" })))), name).toBe("/anmelden");
+    }
+  });
+
+  it("der Weg zurück ist nur ein eigener Pfad: eine fremde Adresse führt zum Denkraum, für Gäste zur Anmeldung ohne Ziel", async () => {
+    const reader = makeUser("rueckweg");
+    const foreign = ["https://boese.example/x", "//boese.example/x", "/\\boese.example", "/.//boese.example/x", "javascript:alert(1)", "boese.example", "x".repeat(501)];
+    for (const [name, action, id] of forms()) {
+      for (const weiter of foreign) {
+        asGuest();
+        expect(await redirectOf(() => action(form({ id, on: "1", weiter }))), `${name} als Gast: ${weiter.slice(0, 30)}`).toBe("/anmelden");
+        asMember(reader.id, { client: "198.51.100.40" });
+        expect(await redirectOf(() => action(form({ id, on: "1", weiter }))), `${name}: ${weiter.slice(0, 30)}`).toBe("/");
+      }
+    }
+    // Aufräumen: was das Mitglied dabei umgeschaltet hat, wieder zurück.
+    for (const [, action, id] of forms()) {
+      asMember(reader.id, { client: "198.51.100.40" });
+      await redirectOf(() => action(form({ id, on: "0", weiter: "/" })));
+    }
+  });
+
+  it("unsinnige Angaben: die Seite kommt unverändert zurück", async () => {
+    const tooLong = "x".repeat(41);
+    for (const [name, action, id] of forms()) {
+      const nonsense: Array<Record<string, string | File>> = [
+        { id: "", on: "1" },
+        { id: tooLong, on: "1" },
+        { id: "gibtesnicht", on: "1" },
+        { id, on: "ja" },
+        { id, on: "true" },
+        { id, on: "" },
+        { id },
+        { on: "1" },
+        { id: PNG, on: "1" },
+        {},
+      ];
+      for (const fields of nonsense) {
+        asMember(bert.id, { client: "198.51.100.41" });
+        expect(await withoutTrace(() => redirectOf(() => action(form({ ...fields, weiter: "/themen#thema-zeit" })))), `${name}: ${JSON.stringify(fields)}`).toBe("/themen#thema-zeit");
+      }
+    }
+  });
+
+  it("was dem Knopf verwehrt ist, bleibt es auch dem Formular: Ausgeblendetes, Entwürfe, das Eigene", async () => {
+    const refused: Array<[name: string, run: () => Promise<void>]> = [
+      ["Resonanz auf Ausgeblendetes", () => resonanceFormAction(form({ id: annaHidden, on: "1", weiter: "/" }))],
+      ["Resonanz auf einen Entwurf", () => resonanceFormAction(form({ id: annaDraft, on: "1", weiter: "/" }))],
+      ["Bibliothek: Entwurf", () => bookmarkFormAction(form({ id: annaDraft, on: "1", weiter: "/" }))],
+    ];
+    for (const [name, run] of refused) {
+      asMember(bert.id, { client: "198.51.100.42" });
+      expect(await withoutTrace(() => redirectOf(run)), name).toBe("/");
+    }
+    asMember(anna.id, { client: "198.51.100.42" });
+    expect(await withoutTrace(() => redirectOf(() => resonanceFormAction(form({ id: annaPost, on: "1", weiter: `/t/${annaPost}` }))))).toBe(`/t/${annaPost}`);
+    asMember(anna.id, { client: "198.51.100.42" });
+    expect(await withoutTrace(() => redirectOf(() => followFormAction(form({ id: anna.id, on: "1", weiter: "/koepfe" }))))).toBe("/koepfe");
+  });
+
+  it("Gegenprobe: mit Konto schaltet jedes Formular um und führt zurück an die Stelle", async () => {
+    const reader = makeUser("ohneskript");
+    for (const [name, action, id, rows] of forms()) {
+      const before = rows().length;
+      asMember(reader.id, { client: "198.51.100.43" });
+      expect(await redirectOf(() => action(form({ id, on: "1", weiter: BACK }))), name).toBe(BACK);
+      expect(rows().length, name).toBe(before + 1);
+      // Dasselbe noch einmal (zurück im Browser, erneut abgeschickt): es bleibt bei einem Eintrag.
+      asMember(reader.id, { client: "198.51.100.43" });
+      expect(await redirectOf(() => action(form({ id, on: "1", weiter: BACK }))), name).toBe(BACK);
+      expect(rows().length, name).toBe(before + 1);
+      asMember(reader.id, { client: "198.51.100.43" });
+      expect(await redirectOf(() => action(form({ id, on: "0", weiter: BACK }))), name).toBe(BACK);
+      expect(rows().length, name).toBe(before);
+    }
+  });
+
+  it("dieselben Grenzen wie für den Knopf: nach dem letzten erlaubten Versuch ändert auch das Formular nichts mehr", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    const eager = makeUser("ungeduldig");
+    asMember(eager.id);
+    // Resonanz und Bibliothek teilen sich 240 Versuche, Köpfe und Themen 120.
+    for (let index = 0; index < RATE.reactionPerUser.limit; index += 1) await redirectOf(() => bookmarkFormAction(form({ id: annaPost, on: index % 2 === 0 ? "1" : "0", weiter: "/" })));
+    expect(db.select().from(schema.bookmarks).where(eq(schema.bookmarks.userId, eager.id)).all()).toEqual([]);
+    expect(await withoutTrace(() => redirectOf(() => bookmarkFormAction(form({ id: annaPost, on: "1", weiter: "/bibliothek" }))))).toBe("/bibliothek");
+    expect(await withoutTrace(() => redirectOf(() => resonanceFormAction(form({ id: annaPost, on: "1", weiter: "/" }))))).toBe("/");
+    for (let index = 0; index < RATE.followPerUser.limit; index += 1) await redirectOf(() => topicFollowFormAction(form({ id: topicId, on: index % 2 === 0 ? "1" : "0", weiter: "/" })));
+    expect(await withoutTrace(() => redirectOf(() => topicFollowFormAction(form({ id: topicId, on: "1", weiter: "/themen" }))))).toBe("/themen");
+    expect(await withoutTrace(() => redirectOf(() => followFormAction(form({ id: anna.id, on: "1", weiter: "/koepfe" }))))).toBe("/koepfe");
+  });
+});
+
 /* ─────────────────────────────── Moderation ─────────────────────────────── */
 
 describe("Die Actions der Moderation: nur mit Rechten, und nur mit gültigen Angaben", () => {
@@ -717,6 +827,19 @@ describe("Gegenprobe: wem es gehört, dem gelingen dieselben Aufrufe", () => {
     expect(await redirectOf(() => revokeSessionAction(sessionId))).toBe("/");
     expect(db.select().from(schema.sessions).where(eq(schema.sessions.userId, anna.id)).all()).toEqual([]);
     annaOtherSession = makeSession(anna.id).id;
+  });
+
+  it("Abmelden: der Eintrag des Kontos unter „online“ ist sofort weg – der eines Gastes bleibt", async () => {
+    const now = Date.now();
+    db.insert(schema.presence).values([
+      { key: `u:${bert.id}`, userId: bert.id, postId: null, lastSeen: now },
+      { key: "g:abschiedstest", userId: null, postId: null, lastSeen: now },
+    ]).run();
+    asMember(bert.id);
+    expect(await redirectOf(() => logoutAction())).toBe("/");
+    expect(db.select({ key: schema.presence.key }).from(schema.presence).where(eq(schema.presence.userId, bert.id)).all()).toEqual([]);
+    expect(db.select({ key: schema.presence.key }).from(schema.presence).where(eq(schema.presence.key, "g:abschiedstest")).all()).toEqual([{ key: "g:abschiedstest" }]);
+    db.delete(schema.presence).where(eq(schema.presence.key, "g:abschiedstest")).run();
   });
 
   it("Profilbild: ein echtes Bild wird gespeichert und wieder entfernt", async () => {

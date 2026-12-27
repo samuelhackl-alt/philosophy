@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 
 import { loadReplyTargetAction } from "@/app/_actions/compose";
 import { forgetAllPosts } from "@/components/post/post-list-memory";
+import { forgetAllToggles } from "@/components/social/toggle-memory";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/dialog";
@@ -167,8 +168,10 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
   if (seenViewer !== viewerId) {
     setSeenViewer(viewerId);
     setDrafts(createDraftStore());
-    // Auch die gemerkten Listen: ihre Karten zeigen Resonanz und Bibliothek der vorigen Person.
+    // Auch die gemerkten Listen: ihre Karten zeigen Resonanz und Bibliothek der vorigen Person –
+    // und was die Umschalter sich gemerkt haben (Resonanz, Bibliothek, Folgen).
     forgetAllPosts();
+    forgetAllToggles();
     if (opening) close();
   }
 

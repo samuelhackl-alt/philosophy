@@ -105,6 +105,7 @@ Leerzeichen ( – ), geschütztes Leerzeichen in „9 Min.“; Zahlen und Daten 
   Funkloch und veraltete Seite (neue Version eingespielt) ab – Text, Aufnahme und offenes Blatt bleiben, eine
   Meldung aus `@/lib/submit-failure` steht im Formular – und setzt den Fokus ins erste Feld mit
   `aria-invalid`. `<FormMessage state={state} />` sagt Feldfehler zusätzlich als eine Meldung an.
+  Einzige Ausnahme: die Umschalter (Resonanz, Bibliothek, Folgen) stehen in `<ToggleForm>` – siehe Beiträge.
 - Keine Anfragen an fremde Server (Schriften liegen im Paket), kein Tracking, nur notwendige Cookies.
 
 **Sicherheit.** Uploads werden gestreamt, in der Größe begrenzt, am Dateianfang auf ihren Typ
@@ -148,13 +149,20 @@ darf im eigenen Effekt den Fokus setzen (`Sheet` und `Dialog` öffnen sich vor d
 sich aus (Chromium nach mehrmals Escape ohne Klick dazwischen, „Zurück“ unter Android), zeigt es sich sofort wieder.
 
 **Beiträge.** `@/components/post/*`: `PostCard({ post, guest })` (mit Menü „Mehr“), `PostMenu({ post,
-guest })`, `PostActions` (`layout="row" | "grid"`), `PostList({ initial, loadMore, pageHref, guest,
+guest })`, `PostActions` (`layout="row" | "grid"`, `anchor`), `PostList({ initial, loadMore, pageHref, guest,
 empty })` (merkt sich Nachgeladenes je `pageHref` im Arbeitsspeicher der Seite, `post-list-memory.ts`: nach
 „Zurück“ ist die Liste so lang wie zuvor, solange die erste Seite gleich beginnt; für Listen, die am Ende wachsen:
 `keepLoaded` – Nachgeladenes bleibt beim Neuladen vom Server stehen –, `tail={{ label, posts }}` – Beiträge, die schon
 unter „Mehr laden“ stehen, bevor die Liste sie erreicht –, `cardClassName`), `EssayMini`, `Rings`, `StatusNote`, `PostTime`. `@/components/social/*`: `FollowButton`,
-`TopicFollowButton`, `PersonRow`, `useToggle`. `@/components/bubbles/*`: `BubbleField`,
+`TopicFollowButton`, `PersonRow`, `useToggle`, `useKnownToggle`, `ToggleForm`. `@/components/bubbles/*`: `BubbleField`,
 `TopicBubbles`, `TopicBubblePicker` (legt `<input type="hidden" name="topic">` ins Formular).
+Ein Umschalter (Resonanz, Bibliothek, Folgen) ist ein Knopf mit `type="submit"` in `<ToggleForm action id wanted anchor onToggle>`:
+Mit Skript schaltet `useToggle` sofort um; ohne Skript geht das Formular an die Action daneben (`resonanceFormAction`, `bookmarkFormAction`,
+`followFormAction`, `topicFollowFormAction` – alle über `runToggleForm()` aus `@/server/toggle-form`), die zurück auf die Seite leitet, an den
+Anker `anchor` (`beitrag-<id>`, `kopf-<id>`, `thema-<slug>`); Gäste landen bei der Anmeldung. Das Formular nimmt keinen Platz ein (`.schalter`)
+und steht nie in einem anderen Formular. Was der Server bestätigt hat, merkt `useToggle` mit `memory: { kind, id, count }` im Arbeitsspeicher
+der Seite (`toggle-memory.ts`, je Konto); `useKnownToggle(kind, id, source, { on, count })` gibt den Stand, mit dem ein Umschalter beginnt –
+das Gemerkte, wenn es jünger ist als das Datenobjekt `source` vom Server. So zeigt eine gemerkte Seite nach „Zurück“ nicht den Stand von damals.
 
 **Gespräch.** `@/components/conversation/*`: `Conversation({ post, viewer, thread? })` (Server
 Component: Antworten, KI-Agent, Antwortleiste bzw. Einladung für Gäste; die Seite braucht
@@ -210,7 +218,8 @@ Ob ein Rekorder gerade etwas hält, das beim Schließen verloren ginge, sagt sei
 `capturing()` (`isCapturing()`). `onChange` meldet beides erst einen Durchlauf später.
 
 **Server Actions (`src/app/_actions/*`).** `auth`, `posts` (createThinkle, setResonance,
-setBookmark, deletePost), `social` (setFollow, setTopicFollow), `settings`, `notifications`,
+setBookmark, deletePost; als Formular: resonanceFormAction, bookmarkFormAction), `social` (setFollow, setTopicFollow;
+als Formular: followFormAction, topicFollowFormAction), `settings`, `notifications`,
 `essays`, `reports` (reportAction), `agents` (KI-Agenten anfordern, abfragen, freigeben, neu
 erzeugen, verwerfen), `compose` (Themenvorschläge, Antwortziel), `stream` (Mehr laden), `theme`.
 
@@ -219,7 +228,7 @@ erzeugen, verwerfen), `compose` (Themenvorschläge, Antwortziel), `stream` (Mehr
 rechnet – Zahlen der Themen, Rangfolgen der Köpfe, Essay der Woche; nur Kennungen und Zahlen, nie etwas, das von
 der schauenden Person abhängt; `forgetShared()` nach allem, was Sichtbares ändert; unter vitest aus),
 `notifications`, `search/query`, `presence` (`recordPulse()`; `leavePresence()` streicht den Eintrag eines Gastes,
-dessen Seite geht; je Anschluss zählen höchstens fünf neue Gastwerte pro Minute mit), `moderation`, `ai` (`aiEnabled()`; ohne Schlüssel
+dessen Seite geht – oder der sich gerade angemeldet hat; je Anschluss zählen höchstens fünf neue Gastwerte pro Minute mit), `moderation`, `ai` (`aiEnabled()`; ohne Schlüssel
 blendet die Oberfläche alles zu KI aus; jeder Modellaufruf wird in der Transaktion, die ihn anlegt, mit
 `recordAiUsage()` ins Verbrauchsbuch `ai_usage` geschrieben – die Grenzen pro Tag zählen nur dort, `countAiUsage()`), `media/*` (Dateien ausliefern nur über `serveFile()`: schließt die Datei auch bei abgebrochenen Anfragen und
 schreibt die Länge in `X-Media-Length`, woraus `media/content-length` beim Absenden `Content-Length` macht –

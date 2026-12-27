@@ -205,6 +205,12 @@
   }
 }
 
+/* Das Formular um einen Umschalter (Resonanz, Bibliothek, Folgen – <ToggleForm>): Es nimmt selbst
+   keinen Platz ein; sein Knopf steht im Raster der Umgebung, als wäre das Formular nicht da. */
+.schalter {
+  display: contents;
+}
+
 /* Folgen: klein, daneben steht immer ein Name. Gedrückt = „Du folgst“. */
 .btn--follow {
   min-height: 34px;

@@ -208,7 +208,7 @@ export default async function ThinklePage({ params, searchParams }: ThinklePageP
             </span>
           </Link>
           {post.author.isDemo ? <DemoBadge /> : null}
-          {post.viewer.isAuthor ? null : <FollowButton userId={post.author.id} name={post.author.displayName} following={follows} guest={guest} />}
+          {post.viewer.isAuthor ? null : <FollowButton userId={post.author.id} name={post.author.displayName} following={follows} guest={guest} anchor={`beitrag-${post.id}`} />}
         </header>
 
         <StatusNote post={post} />

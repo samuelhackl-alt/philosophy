@@ -1,10 +1,11 @@
 import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GET as avatarRoute } from "@/app/api/avatar/[userId]/route";
 
 import { forgetAllPosts, forgetPost, keepLoadedPosts, recallPosts, rememberPosts } from "@/components/post/post-list-memory";
+import { forgetAllToggles, knownToggle, learnToggle, readToggle, rememberToggle, seenAt, subscribeToggles, toggleEpoch } from "@/components/social/toggle-memory";
 import { db, getSqlite, schema } from "@/db";
 import { setEssayFeatured } from "@/server/essays/mutations";
 import { reinstateAccount, suspendAccount } from "@/server/moderation";
@@ -645,6 +646,149 @@ describe("Gedächtnis der Listen: Mehr laden, Beitrag öffnen, zurück", () => {
     rememberPosts(KEY, [...first.posts, ...second.posts], second.nextCursor);
     inBrowser();
     expect(recallPosts(KEY, first)).toBeNull();
+  });
+});
+
+describe("Gedächtnis der Umschalter: Resonanz geben, Beitrag öffnen, zurück", () => {
+  const POST = "beitrag1";
+  /** Ein Zeitpunkt nach allem, was andere Tests in dieser Datei schon gemerkt haben könnten. */
+  let t0: number;
+
+  beforeEach(() => {
+    vi.stubGlobal("window", {});
+    forgetAllToggles();
+    t0 = Date.now() + 10_000;
+  });
+
+  afterEach(() => {
+    forgetAllToggles();
+    vi.unstubAllGlobals();
+  });
+
+  /** Daten, wie sie mit einer Seite vom Server kommen: ein Objekt je Antwort des Servers. */
+  const fromServer = () => ({ id: POST });
+
+  it("eine gemerkte Seite ist älter als die Bestätigung: es gilt, was der Server bestätigt hat", () => {
+    const remembered = fromServer();
+    const age = seenAt(remembered, t0);
+    expect(knownToggle("resonance", POST, age)).toBeNull();
+
+    rememberToggle("resonance", POST, { on: true, count: 8 }, toggleEpoch(), t0 + 1000);
+    // Zurück auf die gemerkte Seite: dasselbe Objekt, derselbe Zeitpunkt wie beim ersten Mal.
+    expect(seenAt(remembered, t0 + 5000)).toBe(age);
+    expect(knownToggle("resonance", POST, seenAt(remembered, t0 + 5000))).toMatchObject({ on: true, count: 8 });
+    // Je Art und Kennung getrennt.
+    expect(knownToggle("bookmark", POST, age)).toBeNull();
+    expect(knownToggle("resonance", "beitrag2", age)).toBeNull();
+    expect(knownToggle("follow", POST, age)).toBeNull();
+  });
+
+  it("neu geladene Daten sind jünger: sie gelten – auch wenn der Stand inzwischen in einem anderen Tab geändert wurde", () => {
+    rememberToggle("resonance", POST, { on: true, count: 8 }, toggleEpoch(), t0);
+    const fresh = fromServer();
+    expect(knownToggle("resonance", POST, seenAt(fresh, t0 + 1000))).toBeNull();
+    // Selbst im selben Augenblick geladen: was später kam, trägt den größeren Zeitpunkt.
+    rememberToggle("bookmark", POST, { on: true }, toggleEpoch(), t0 + 2000);
+    expect(knownToggle("bookmark", POST, seenAt(fromServer(), t0 + 2000))).toBeNull();
+    const early = seenAt(fromServer(), t0 + 3000);
+    rememberToggle("topic", "thema1", { on: true }, toggleEpoch(), t0 + 3000);
+    expect(knownToggle("topic", "thema1", early)).toMatchObject({ on: true, count: null });
+  });
+
+  it("widersprechen jüngere Daten dem Gemerkten, lernt das Gedächtnis: eine noch ältere gemerkte Seite zeigt nicht das Überholte", () => {
+    const remembered = seenAt(fromServer(), t0);
+    rememberToggle("resonance", POST, { on: true, count: 8 }, toggleEpoch(), t0 + 1000);
+    // In einem anderen Tab zurückgenommen, zwei andere haben Resonanz gegeben; dann eine frische Seite.
+    const fresh = seenAt(fromServer(), t0 + 2000);
+    learnToggle("resonance", POST, fresh, { on: false, count: 9 });
+    expect(knownToggle("resonance", POST, fresh)).toBeNull();
+    expect(knownToggle("resonance", POST, remembered)).toMatchObject({ on: false, count: 9 });
+
+    // Ältere Daten lehren nichts, gleiche auch nicht – und ohne Gemerktes wird nichts eingesammelt.
+    const before = readToggle("resonance", POST);
+    learnToggle("resonance", POST, remembered, { on: true, count: 3 });
+    learnToggle("resonance", POST, seenAt(fromServer(), t0 + 3000), { on: false, count: 9 });
+    learnToggle("resonance", POST, seenAt(fromServer(), t0 + 3000), { on: false });
+    expect(readToggle("resonance", POST)).toBe(before);
+    learnToggle("follow", "konto1", seenAt(fromServer(), t0 + 3000), { on: true });
+    expect(readToggle("follow", "konto1")).toBeNull();
+    // Ein Knopf ohne Zahl (Zeile in einer Liste) widerspricht nur dem Stand: Die Zahl geht um die eigene Stimme mit.
+    learnToggle("resonance", POST, seenAt(fromServer(), t0 + 4000), { on: true });
+    expect(readToggle("resonance", POST)).toMatchObject({ on: true, count: 10 });
+    learnToggle("resonance", POST, seenAt(fromServer(), t0 + 5000), { on: false });
+    expect(readToggle("resonance", POST)).toMatchObject({ on: false, count: 9 });
+    // Wo nie eine Zahl gemerkt war (Bibliothek, Themen), bleibt sie unbekannt.
+    rememberToggle("topic", "thema1", { on: true }, toggleEpoch(), t0 + 6000);
+    learnToggle("topic", "thema1", seenAt(fromServer(), t0 + 7000), { on: false });
+    expect(readToggle("topic", "thema1")).toMatchObject({ on: false, count: null });
+  });
+
+  it("zwei Karten desselben Beitrags: die zweite erfährt von der Bestätigung der ersten", () => {
+    let calls = 0;
+    const stop = subscribeToggles(() => {
+      calls += 1;
+    });
+    rememberToggle("resonance", POST, { on: true, count: 8 }, toggleEpoch(), t0);
+    expect(calls).toBe(1);
+    const first = readToggle("resonance", POST);
+    // Ohne Änderung bleibt es dasselbe Objekt (useSyncExternalStore vergleicht danach).
+    expect(readToggle("resonance", POST)).toBe(first);
+    rememberToggle("resonance", POST, { on: false, count: 7 }, toggleEpoch(), t0 + 10);
+    expect(calls).toBe(2);
+    expect(readToggle("resonance", POST)).toMatchObject({ on: false, count: 7 });
+    expect(readToggle("resonance", POST)!.at).toBeGreaterThan(first!.at);
+    stop();
+    rememberToggle("resonance", POST, { on: true, count: 8 }, toggleEpoch(), t0 + 20);
+    expect(calls).toBe(2);
+  });
+
+  it("gehört einem Konto: beim Wechsel ist es leer, und eine Antwort von vorher wird nicht mehr gemerkt", async () => {
+    const asked = toggleEpoch();
+    const remembered = fromServer();
+    const age = seenAt(remembered, t0);
+    rememberToggle("follow", "konto1", { on: true, count: 12 }, asked, t0 + 1000);
+    let told = 0;
+    const stop = subscribeToggles(() => {
+      told += 1;
+    });
+
+    forgetAllToggles();
+    expect(readToggle("follow", "konto1")).toBeNull();
+    // Die Umschalter erfahren es gleich danach – nicht mitten im Zeichnen.
+    expect(told).toBe(0);
+    await Promise.resolve();
+    expect(told).toBe(1);
+    stop();
+
+    // Die Anfrage des vorigen Kontos wird erst jetzt beantwortet.
+    rememberToggle("follow", "konto1", { on: true, count: 12 }, asked, t0 + 2000);
+    expect(readToggle("follow", "konto1")).toBeNull();
+    // Das neue Konto merkt sich wieder etwas; das Objekt der vorigen Person zählt neu.
+    rememberToggle("follow", "konto1", { on: false, count: 11 }, toggleEpoch(), t0 + 3000);
+    expect(readToggle("follow", "konto1")).toMatchObject({ on: false, count: 11 });
+    expect(seenAt(remembered, t0 + 4000)).toBeGreaterThan(age);
+  });
+
+  it("merkt sich auf dem Server nichts – dort teilen sich alle denselben Arbeitsspeicher", () => {
+    vi.unstubAllGlobals();
+    rememberToggle("resonance", POST, { on: true, count: 8 }, toggleEpoch(), t0);
+    learnToggle("resonance", POST, t0 + 10, { on: true, count: 8 });
+    expect(seenAt(fromServer(), t0)).toBe(0);
+    vi.stubGlobal("window", {});
+    expect(readToggle("resonance", POST)).toBeNull();
+  });
+
+  it("bleibt klein: über 1.000 Ständen fällt der älteste weg", () => {
+    for (let index = 0; index < 1005; index += 1) rememberToggle("bookmark", `beitrag-${index}`, { on: true }, toggleEpoch(), t0 + index);
+    expect(readToggle("bookmark", "beitrag-0")).toBeNull();
+    expect(readToggle("bookmark", "beitrag-4")).toBeNull();
+    expect(readToggle("bookmark", "beitrag-5")).not.toBeNull();
+    expect(readToggle("bookmark", "beitrag-1004")).not.toBeNull();
+    // Wer wieder umschaltet, rückt ans Ende der Reihe.
+    rememberToggle("bookmark", "beitrag-5", { on: false }, toggleEpoch(), t0 + 2000);
+    rememberToggle("bookmark", "beitrag-neu", { on: true }, toggleEpoch(), t0 + 2001);
+    expect(readToggle("bookmark", "beitrag-5")).toMatchObject({ on: false });
+    expect(readToggle("bookmark", "beitrag-6")).toBeNull();
   });
 });
 

@@ -6,6 +6,7 @@ import { type ActionResult, loginRequired } from "@/lib/action-result";
 import { getViewer } from "@/server/auth/viewer";
 import { setFollow } from "@/server/people";
 import { RATE, rateLimit, retryText } from "@/server/rate-limit";
+import { runToggleForm } from "@/server/toggle-form";
 import { setTopicFollow } from "@/server/topics";
 
 const idSchema = z.string().min(1).max(40);
@@ -26,6 +27,11 @@ export async function setFollowAction(userId: string, on: boolean): Promise<Acti
   return setFollow(viewer.id, userId, on);
 }
 
+/** Dasselbe für ein Formular (Felder `id`, `on`, `weiter`), damit „Folgen“ auch ohne Skript geht – siehe <ToggleForm>. */
+export async function followFormAction(formData: FormData): Promise<void> {
+  await runToggleForm(formData, setFollowAction);
+}
+
 /** Einem Thema folgen oder nicht mehr folgen. */
 export async function setTopicFollowAction(topicId: string, on: boolean): Promise<ActionResult<{ following: boolean }>> {
   const viewer = await getViewer();
@@ -34,4 +40,9 @@ export async function setTopicFollowAction(topicId: string, on: boolean): Promis
   const limit = rateLimit(`follow:${viewer.id}`, RATE.followPerUser.limit, RATE.followPerUser.windowMs);
   if (!limit.ok) return tooFast(limit.retryAfterSeconds);
   return setTopicFollow(viewer.id, topicId, on);
+}
+
+/** Dasselbe für ein Formular (Felder `id`, `on`, `weiter`): einem Thema ohne Skript folgen – siehe <ToggleForm>. */
+export async function topicFollowFormAction(formData: FormData): Promise<void> {
+  await runToggleForm(formData, setTopicFollowAction);
 }

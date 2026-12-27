@@ -36,8 +36,16 @@ test("Konto erstellen, Themen wählen, anmelden, Passwort zurücksetzen, Profil 
   const firstPassword = "ein-ruhiger-gedanke-17";
   const secondPassword = "zweiter-anlauf-im-nebel-23";
 
+  // Was die Seite über die Anwesenheit meldet: als Gast ein flüchtiger Zufallswert je Herzschlag …
+  const pulses: Array<{ guest?: string; leave?: boolean }> = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/pulse") pulses.push(JSON.parse(request.postData() || "{}"));
+  });
+
   // Konto erstellen: Fehler stehen an den Feldern, die Eingaben bleiben erhalten.
   await openPage(page, "/registrieren");
+  const guestValue = pulses[0]?.guest;
+  expect(guestValue).toMatch(/^[a-z0-9]{24}$/);
   await expect(page.getByRole("heading", { level: 1, name: "Konto erstellen" })).toBeVisible();
   await page.getByLabel("Anzeigename").fill("Karla Probe");
   // Der Benutzername wird aus dem Anzeigenamen vorgeschlagen …
@@ -66,6 +74,12 @@ test("Konto erstellen, Themen wählen, anmelden, Passwort zurücksetzen, Profil 
   // Willkommen: Themen als Blasen wählen, dann in den Denkraum.
   await expect(page).toHaveURL(/\/willkommen$/);
   await expect(page.getByRole("heading", { level: 1, name: "Willkommen, Karla" })).toBeVisible();
+  // … und sobald aus dem Gast ein Mitglied geworden ist (die Seite hat dabei nicht neu geladen), verabschiedet
+  // sie genau diesen Wert: Sonst zählte „n online“ denselben Menschen 75 Sekunden lang doppelt. Danach meldet
+  // sich die Seite ohne Gastwert – es zählt das Konto.
+  await expect.poll(() => pulses.filter((pulse) => pulse.leave)).toEqual([{ guest: guestValue, leave: true }]);
+  await expect.poll(() => pulses.at(-1)).toEqual({});
+  expect(pulses.slice(pulses.findIndex((pulse) => pulse.leave) + 1).some((pulse) => pulse.guest)).toBe(false);
   await expect(page.getByText("Wir haben dir eine E-Mail mit einem Bestätigungslink geschickt.")).toBeVisible();
   const bubbles = page.getByRole("group", { name: "Themen, denen du folgst" }).getByRole("button");
   await bubbles.nth(0).click();

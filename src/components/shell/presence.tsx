@@ -16,6 +16,10 @@ import { formatNumber } from "@/lib/format";
  * Cookie, kein Speicher, nach dem Schließen ist sie weg. Damit ein Neuladen nicht als weiterer
  * Mensch zählt (die neue Seite hat eine neue Kennung), verabschiedet sich die alte Seite beim
  * Verlassen (`pagehide`): der Server streicht ihren Eintrag sofort, statt 75 Sekunden zu warten.
+ * Dasselbe gilt, wenn aus dem Gast ein Mitglied wird, ohne dass die Seite neu lädt (anmelden,
+ * Konto erstellen): Die Seite verabschiedet den Gastwert, sonst zählte derselbe Mensch 75 Sekunden
+ * lang doppelt – einmal als Gast, einmal mit seinem Konto. (Beim Abmelden streicht der Server den
+ * Eintrag des Kontos selbst, siehe `logoutAction`.)
  */
 type PresenceValue = {
   /** Menschen, die gerade da sind; `null`, solange noch keine Antwort kam */
@@ -51,6 +55,18 @@ function randomGuestId(): string {
   return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join("");
 }
 
+/**
+ * Abschied eines Gastwerts: der Server streicht seinen Eintrag sofort. sendBeacon übersteht auch
+ * das Entladen der Seite.
+ */
+function sayGoodbye(guest: string): void {
+  try {
+    navigator.sendBeacon("/api/pulse", JSON.stringify({ guest, leave: true }));
+  } catch {
+    // ohne sendBeacon gilt wie bisher das Fenster von 75 Sekunden
+  }
+}
+
 function count(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
 }
@@ -77,6 +93,8 @@ export function PresenceProvider({ signedIn, initialUnread, children }: Presence
   const postId = useRef<string | null>(null);
   const guestId = useRef<string | null>(null);
   const beatNow = useRef<() => void>(() => {});
+  /** Bricht den Herzschlag ab, der gerade unterwegs ist – auch den eines früheren Durchlaufs des Effekts. */
+  const abortBeat = useRef<() => void>(() => {});
 
   useEffect(() => {
     let stopped = false;
@@ -85,6 +103,17 @@ export function PresenceProvider({ signedIn, initialUnread, children }: Presence
     let running = false;
     let again = false;
     let inFlight: AbortController | null = null;
+
+    // Aus dem Gast ist ein Mitglied geworden, ohne dass die Seite neu geladen hat: Der Gastwert dieser
+    // Seite verabschiedet sich, ab jetzt zählt das Konto. Ein Herzschlag des Gastes, der noch unterwegs
+    // ist, wird abgebrochen, damit er den Eintrag nicht nach dem Abschied wieder anlegt. Nach dem
+    // Abmelden beginnt die Seite mit einem neuen Gastwert.
+    if (signedIn && guestId.current) {
+      abortBeat.current();
+      sayGoodbye(guestId.current);
+      guestId.current = null;
+    }
+    abortBeat.current = () => inFlight?.abort();
 
     async function beat(): Promise<boolean> {
       const watched = postId.current;
@@ -154,19 +183,14 @@ export function PresenceProvider({ signedIn, initialUnread, children }: Presence
       else clearTimeout(timer);
     }
 
-    // Die Seite geht (schließen, neu laden, fremde Adresse): der Gast meldet sich ab. sendBeacon
-    // übersteht das Entladen der Seite. Ein Herzschlag, der gerade unterwegs ist, wird abgebrochen,
-    // damit er den Eintrag nicht nach dem Abschied wieder anlegt.
+    // Die Seite geht (schließen, neu laden, fremde Adresse): der Gast meldet sich ab. Ein Herzschlag,
+    // der gerade unterwegs ist, wird abgebrochen, damit er den Eintrag nicht nach dem Abschied wieder anlegt.
     function onPageHide() {
       clearTimeout(timer);
       const guest = signedIn ? null : guestId.current;
       if (!guest) return;
       inFlight?.abort();
-      try {
-        navigator.sendBeacon("/api/pulse", JSON.stringify({ guest, leave: true }));
-      } catch {
-        // ohne sendBeacon gilt wie bisher das Fenster von 75 Sekunden
-      }
+      sayGoodbye(guest);
     }
     // Aus dem Zwischenspeicher des Browsers zurück (Zurück-Taste): dieselbe Seite, dieselbe Kennung – gleich wieder melden.
     function onPageShow(event: PageTransitionEvent) {

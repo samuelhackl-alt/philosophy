@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo } from "react";
 
-import { setBookmarkAction, setResonanceAction } from "@/app/_actions/posts";
+import { bookmarkFormAction, resonanceFormAction, setBookmarkAction, setResonanceAction } from "@/app/_actions/posts";
 import { orbSize } from "@/components/bubbles/layout";
-import { useToggle } from "@/components/social/use-toggle";
+import { ToggleForm } from "@/components/social/toggle-form";
+import { useKnownToggle, useToggle } from "@/components/social/use-toggle";
 import { IconButton } from "@/components/ui/button";
 import { cx, vars } from "@/components/ui/cx";
 import { Icon } from "@/components/ui/icon";
@@ -25,6 +26,11 @@ type PostActionsProps = {
    * Beitrag auf seiner eigenen Seite; „Antworten“ springt dort zum Gespräch auf derselben Seite.
    */
   layout?: "row" | "grid";
+  /**
+   * Anker der Stelle, an der die Seite ohne Skript nach Resonanz und Bibliothek wieder steht.
+   * Standard: der Beitrag selbst (`beitrag-<id>`); unter einem langen Essay der Fuß des Textes.
+   */
+  anchor?: string;
   className?: string;
 };
 
@@ -34,42 +40,52 @@ function readResonated(result: { resonated: boolean }): boolean {
 function readBookmarked(result: { bookmarked: boolean }): boolean {
   return result.bookmarked;
 }
+function readCount(result: { count: number }): number {
+  return result.count;
+}
 
 /**
  * Die Zeile unter einem Beitrag: Resonanz (die Zahl wohnt in einer kleinen Glasblase, die
  * wächst), Antworten, Bibliothek, Teilen. Alles reagiert sofort; der Server bestätigt im
- * Hintergrund.
+ * Hintergrund. Resonanz und Bibliothek sind Formulare (<ToggleForm>): ohne Skript schickt der
+ * Browser sie ab, und die Seite kommt an derselben Stelle zurück.
+ *
+ * Womit die Umschalter beginnen, sagt `useKnownToggle`: der Stand aus `post` – oder, nach „Zurück“
+ * auf eine gemerkte Seite, was der Server inzwischen bestätigt hat.
  */
-export function PostActions({ post, guest = false, layout = "row", className }: PostActionsProps) {
+export function PostActions({ post, guest = false, layout = "row", anchor, className }: PostActionsProps) {
   const toast = useToast();
-  // Zahl ohne die eigene Resonanz – die eigene kommt je nach Stand des Umschalters dazu.
-  const [others, setOthers] = useState({ count: post.resonanceCount - (post.viewer.resonated ? 1 : 0), from: post.resonanceCount });
-  if (others.from !== post.resonanceCount) setOthers({ count: post.resonanceCount - (post.viewer.resonated ? 1 : 0), from: post.resonanceCount });
+  const back = anchor ?? `beitrag-${post.id}`;
 
+  const knownResonance = useKnownToggle("resonance", post.id, post, { on: post.viewer.resonated, count: post.resonanceCount }, guest);
   const sendResonance = useCallback((on: boolean) => setResonanceAction(post.id, on), [post.id]);
-  const onResonance = useCallback((result: { resonated: boolean; count: number }) => {
-    setOthers((current) => ({ ...current, count: Math.max(0, result.count - (result.resonated ? 1 : 0)) }));
-  }, []);
+  const resonanceMemory = useMemo(() => ({ kind: "resonance" as const, id: post.id, count: readCount }), [post.id]);
   const resonance = useToggle({
-    initial: post.viewer.resonated,
+    initial: knownResonance.on,
     send: sendResonance,
     read: readResonated,
-    onResult: onResonance,
+    memory: resonanceMemory,
     guest,
     loginReason: "Um Resonanz zu geben, brauchst du ein Konto.",
   });
 
+  const knownBookmark = useKnownToggle("bookmark", post.id, post, { on: post.viewer.bookmarked }, guest);
   const sendBookmark = useCallback((on: boolean) => setBookmarkAction(post.id, on), [post.id]);
+  const bookmarkMemory = useMemo(() => ({ kind: "bookmark" as const, id: post.id }), [post.id]);
   const bookmark = useToggle({
-    initial: post.viewer.bookmarked,
+    initial: knownBookmark.on,
     send: sendBookmark,
     read: readBookmarked,
+    memory: bookmarkMemory,
     guest,
     loginReason: "Um Beiträge in deiner Bibliothek zu sammeln, brauchst du ein Konto.",
   });
 
-  const count = others.count + (resonance.on ? 1 : 0);
-  const orb = vars({ "--d": `${orbSize(others.count) + (resonance.on ? 4 : 0)}px` });
+  // Zahl ohne die eigene Resonanz, so wie der Server sie zuletzt nannte – die eigene kommt je nach
+  // Stand des Umschalters dazu.
+  const others = Math.max(0, (knownResonance.count ?? post.resonanceCount) - (knownResonance.on ? 1 : 0));
+  const count = others + (resonance.on ? 1 : 0);
+  const orb = vars({ "--d": `${orbSize(others) + (resonance.on ? 4 : 0)}px` });
 
   async function share() {
     const url = new URL(post.href, window.location.origin).toString();
@@ -111,15 +127,11 @@ export function PostActions({ post, guest = false, layout = "row", className }: 
             <span>Resonanz</span>
           </span>
         ) : (
-          <button
-            type="button"
-            className="action reso"
-            aria-pressed={resonance.on}
-            aria-label={resonanceName(resonance.on, count)}
-            onClick={resonance.toggle}
-          >
-            {orbNumber} <span>Resonanz</span>
-          </button>
+          <ToggleForm action={resonanceFormAction} id={post.id} wanted={!resonance.on} anchor={back} onToggle={resonance.toggle}>
+            <button type="submit" className="action reso" aria-pressed={resonance.on} aria-label={resonanceName(resonance.on, count)}>
+              {orbNumber} <span>Resonanz</span>
+            </button>
+          </ToggleForm>
         )}
         <a className="action" href="#antworten">
           <span className="action__glyph">
@@ -135,12 +147,14 @@ export function PostActions({ post, guest = false, layout = "row", className }: 
             )}
           </span>
         </a>
-        <button type="button" className="action" aria-pressed={bookmark.on} onClick={bookmark.toggle}>
-          <span className="action__glyph">
-            <Icon name="bibliothek" />
-          </span>
-          <span>{bookmark.on ? "In deiner Bibliothek" : "In die Bibliothek"}</span>
-        </button>
+        <ToggleForm action={bookmarkFormAction} id={post.id} wanted={!bookmark.on} anchor={back} onToggle={bookmark.toggle}>
+          <button type="submit" className="action" aria-pressed={bookmark.on}>
+            <span className="action__glyph">
+              <Icon name="bibliothek" />
+            </span>
+            <span>{bookmark.on ? "In deiner Bibliothek" : "In die Bibliothek"}</span>
+          </button>
+        </ToggleForm>
         <button type="button" className="action" onClick={() => void share()}>
           <span className="action__glyph">
             <Icon name="teilen" />
@@ -162,27 +176,25 @@ export function PostActions({ post, guest = false, layout = "row", className }: 
           Resonanz
         </span>
       ) : (
-        <button
-          type="button"
-          className="reso"
-          aria-pressed={resonance.on}
-          aria-label={resonanceName(resonance.on, count)}
-          onClick={resonance.toggle}
-        >
-          <span className="reso__orb glass glass--s" style={orb}>
-            <span className="num">{formatNumber(count)}</span>
-          </span>{" "}
-          Resonanz
-        </button>
+        <ToggleForm action={resonanceFormAction} id={post.id} wanted={!resonance.on} anchor={back} onToggle={resonance.toggle}>
+          <button type="submit" className="reso" aria-pressed={resonance.on} aria-label={resonanceName(resonance.on, count)}>
+            <span className="reso__orb glass glass--s" style={orb}>
+              <span className="num">{formatNumber(count)}</span>
+            </span>{" "}
+            Resonanz
+          </button>
+        </ToggleForm>
       )}
       <Link className="replies" href={`${post.href}#antworten`}>
         <Icon name="antwort" />
         <span className="num">{post.replyCount > 0 ? plural(post.replyCount, "Antwort", "Antworten") : "Antworten"}</span>
       </Link>
-      <span className="post__tools">
-        <IconButton icon="bibliothek" label={bookmark.on ? "Aus der Bibliothek entfernen" : "In die Bibliothek"} pressed={bookmark.on} onClick={bookmark.toggle} />
+      <div className="post__tools">
+        <ToggleForm action={bookmarkFormAction} id={post.id} wanted={!bookmark.on} anchor={back} onToggle={bookmark.toggle}>
+          <IconButton type="submit" icon="bibliothek" label={bookmark.on ? "Aus der Bibliothek entfernen" : "In die Bibliothek"} pressed={bookmark.on} />
+        </ToggleForm>
         <IconButton icon="teilen" label="Teilen" onClick={() => void share()} />
-      </span>
+      </div>
     </footer>
   );
 }

@@ -242,9 +242,10 @@ export default async function EssayPage({ params, searchParams }: EssayPageProps
             <div className="prose essay__text" id={TEXT_ID} lang="de" dangerouslySetInnerHTML={{ __html: essay.html }} />
 
             {live ? (
-              <footer className="essay__foot">
-                {/* „Antworten“ zählt hier wie das Gespräch darunter: ohne die Repliken, die ihre eigene Liste haben. */}
-                <PostActions post={{ ...post, replyCount: answerCount }} guest={guest} layout="grid" />
+              <footer className="essay__foot" id="resonanz">
+                {/* „Antworten“ zählt hier wie das Gespräch darunter: ohne die Repliken, die ihre eigene Liste haben.
+                    Ohne Skript kommt die Seite nach Resonanz und Bibliothek hierher zurück, nicht an den Anfang des Textes. */}
+                <PostActions post={{ ...post, replyCount: answerCount }} guest={guest} layout="grid" anchor="resonanz" />
                 <div className="essay__replik">
                   <p className="essay__replik-text">
                     <b>Anderer Meinung, oder einen Schritt weiter?</b>
@@ -290,7 +291,7 @@ export default async function EssayPage({ params, searchParams }: EssayPageProps
                 </p>
                 {post.author.tagline ? <p className="author__bio">{post.author.tagline}</p> : null}
                 <div className="author__actions">
-                  {post.viewer.isAuthor ? null : <FollowButton userId={post.author.id} name={post.author.displayName} following={follows} guest={guest} />}
+                  {post.viewer.isAuthor ? null : <FollowButton userId={post.author.id} name={post.author.displayName} following={follows} guest={guest} anchor="verfasser-titel" />}
                   <Link className="author__more" href={profile}>
                     Zum Profil
                     <Icon name="weiter" />

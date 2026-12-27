@@ -86,7 +86,8 @@
   grid-area: stats;
   margin-top: 6px;
 }
-.themarow > .btn--follow {
+.themarow > .btn--follow,
+.themarow > .schalter > .btn--follow {
   grid-area: follow;
 }
 

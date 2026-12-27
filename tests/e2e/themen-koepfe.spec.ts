@@ -1,13 +1,15 @@
 import { execFileSync } from "node:child_process";
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { dataDir, insertFollows, openPage, reloadPage, seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
+import { actionAnswered, dataDir, insertFollows, openPage, reloadPage, seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
 
 /**
  * Themen und Köpfe: einem Thema folgen und es zuerst finden, Beiträge nach Resonanz ordnen,
  * einem Kopf folgen, die Reiter eines Profils, ein Profil melden, „Mehr laden“ bei den Köpfen –
  * und der Strom (dieselbe Liste wie auf Themenseiten und Profilen) nach „Mehr laden“ und „Zurück“.
+ * Dazu die Umschalter (Resonanz, Bibliothek, Folgen): nach „Zurück“ zeigen sie, was der Server weiß,
+ * und ohne JavaScript sind sie gewöhnliche Formulare.
  */
 
 /** Ein Beispielprofil mit Thinkles, einem Essay und Antworten (aus den Beispielinhalten). */
@@ -327,4 +329,246 @@ test("Strom: „Mehr laden“, einen Beitrag öffnen, zurück – die Liste ist 
   await openPage(page, "/?tab=resonanz&ansicht=strom");
   await expect(cards).toHaveCount(20);
   expectNoProblems(problems);
+});
+
+test("Resonanz geben, merken, Beitrag öffnen, zurück: die Karten zeigen, was der Server weiß – auch die nachgeladenen", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  await signInAs(context, uniqueName("zurueck"));
+  await openPage(page, "/?tab=neu&ansicht=strom");
+  const cards = page.locator(".stream > article");
+  await expect(cards).toHaveCount(20);
+  await page.getByRole("link", { name: "Mehr laden" }).click();
+  await expect(cards).toHaveCount(40);
+
+  // Eine Karte der ersten Seite und eine nachgeladene: Die eine merkt sich Next.js, die andere die Liste.
+  const firstId = await cards.nth(2).getAttribute("id");
+  const loadedId = await cards.nth(27).getAttribute("id");
+  const first = page.locator(`[id="${firstId}"]`);
+  const loaded = page.locator(`[id="${loadedId}"]`);
+  const given: Record<string, string> = {};
+  for (const [key, card] of [["first", first], ["loaded", loaded]] as const) {
+    const before = Number((await card.getByRole("button", { name: /^Resonanz geben/ }).getAttribute("aria-label"))?.match(/Bisher (\d+)/)?.[1] ?? "0");
+    const answered = actionAnswered(page);
+    await card.getByRole("button", { name: /^Resonanz geben/ }).click();
+    await answered;
+    given[key] = `Resonanz zurücknehmen. Jetzt ${before + 1} Resonanz.`;
+    await expect(card.locator("button.reso")).toHaveAttribute("aria-label", given[key]);
+  }
+  const kept = actionAnswered(page);
+  await loaded.getByRole("button", { name: "In die Bibliothek" }).click();
+  await kept;
+  // Nichts davon hat die Seite neu geladen.
+  await expect(page).toHaveURL(/\?tab=neu&ansicht=strom$/);
+
+  // Den nachgeladenen Beitrag öffnen – dort steht der Stand frisch vom Server – und zurück.
+  const link = loaded.locator('a[href^="/t/"], a[href^="/essay/"]').first();
+  const href = ((await link.getAttribute("href")) ?? "").split("#")[0]!;
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`${href}$`));
+  await expect(page.getByRole("button", { name: /^Resonanz zurücknehmen/ }).first()).toHaveAttribute("aria-pressed", "true");
+  await page.goBack();
+  await expect(page).toHaveURL(/\?tab=neu&ansicht=strom$/);
+  await expect(cards).toHaveCount(40);
+  await expect(first.locator("button.reso")).toHaveAttribute("aria-label", given.first!);
+  await expect(loaded.locator("button.reso")).toHaveAttribute("aria-label", given.loaded!);
+  await expect(loaded.getByRole("button", { name: "Aus der Bibliothek entfernen" })).toHaveAttribute("aria-pressed", "true");
+
+  // Auf der Seite des Beitrags zurückgenommen: Die Karte im Strom weiß es nach „Zurück“ ebenfalls.
+  await page.goForward();
+  await expect(page).toHaveURL(new RegExp(`${href}$`));
+  const taken = actionAnswered(page);
+  await page.getByRole("button", { name: /^Resonanz zurücknehmen/ }).first().click();
+  await taken;
+  await page.goBack();
+  await expect(cards).toHaveCount(40);
+  await expect(loaded.getByRole("button", { name: /^Resonanz geben/ })).toHaveAttribute("aria-pressed", "false");
+  await expect(first.locator("button.reso")).toHaveAttribute("aria-label", given.first!);
+
+  // In einem anderen Tab geändert: Frisch geladene Daten gelten vor dem Gemerkten – ohne dass die Seite neu lädt …
+  const other = await context.newPage();
+  await openPage(other, "/?tab=neu&ansicht=strom");
+  const elsewhere = actionAnswered(other);
+  await other.locator(`[id="${firstId}"]`).getByRole("button", { name: /^Resonanz zurücknehmen/ }).click();
+  await elsewhere;
+  await other.close();
+  await page.getByRole("link", { name: "Resonanz", exact: true }).first().click();
+  await expect(page).toHaveURL(/tab=resonanz/);
+  await page.getByRole("link", { name: "Neu", exact: true }).first().click();
+  await expect(page).toHaveURL(/tab=neu/);
+  await expect(first.getByRole("button", { name: /^Resonanz geben/ })).toHaveAttribute("aria-pressed", "false");
+  // … und nach dem Neuladen erst recht.
+  await reloadPage(page);
+  await expect(first.getByRole("button", { name: /^Resonanz geben/ })).toHaveAttribute("aria-pressed", "false");
+  expectNoProblems(problems);
+});
+
+test("einem Kopf und einem Thema in der Liste folgen, öffnen, zurück: die Zeile zeigt „Du folgst“", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  await signInAs(context, uniqueName("zeile"));
+
+  await openPage(page, "/koepfe?sort=folgende");
+  const row = page.locator(".koepfe__list .kopf").filter({ hasText: KOPF.name });
+  const follow = actionAnswered(page);
+  await row.getByRole("button", { name: `${KOPF.name} folgen` }).click();
+  await follow;
+  await row.getByRole("link").first().click();
+  await expect(page).toHaveURL(new RegExp(`/koepfe/${KOPF.username}$`));
+  const followers = page.locator('.profil [data-stat="folgende"] .num');
+  await expect(page.locator(".profil").getByRole("button", { name: `Du folgst ${KOPF.name}. Nicht mehr folgen` })).toBeVisible();
+  const count = Number(await followers.innerText());
+  await page.goBack();
+  await expect(page).toHaveURL(/\/koepfe\?sort=folgende$/);
+  await expect(row.getByRole("button", { name: `Du folgst ${KOPF.name}. Nicht mehr folgen` })).toHaveAttribute("aria-pressed", "true");
+
+  // In der Zeile wieder gelöst: Das gemerkte Profil zeigt nach „Vor“ den neuen Stand und die neue Zahl.
+  const unfollow = actionAnswered(page);
+  await row.getByRole("button", { name: `Du folgst ${KOPF.name}. Nicht mehr folgen` }).click();
+  await unfollow;
+  await page.goForward();
+  await expect(page).toHaveURL(new RegExp(`/koepfe/${KOPF.username}$`));
+  await expect(page.locator(".profil").getByRole("button", { name: `${KOPF.name} folgen` })).toHaveAttribute("aria-pressed", "false");
+  await expect(followers).toHaveText(String(count - 1));
+
+  // Derselbe Kopf steht zweimal auf der Seite – als Vorschlag und in der Liste: Beide Knöpfe bleiben beieinander.
+  await openPage(page, "/koepfe?sort=folgende");
+  const twice = await page
+    .locator(".koepfe__suggest .kopf")
+    .evaluateAll((rows) => rows.map((node) => node.id.replace(/^vorschlag-/, "")).find((id) => document.getElementById(`kopf-${id}`)) ?? null);
+  expect(twice, "ein Vorschlag, der auch in der Liste steht").not.toBeNull();
+  const suggested = page.locator(`[id="vorschlag-${twice}"]`).getByRole("button");
+  const listed = page.locator(`[id="kopf-${twice}"]`).getByRole("button");
+  await expect(listed).toHaveAttribute("aria-pressed", "false");
+  const together = actionAnswered(page);
+  await suggested.click();
+  await expect(suggested).toHaveAttribute("aria-pressed", "true");
+  await together;
+  await expect(listed).toHaveAttribute("aria-pressed", "true");
+  await expect(listed).toHaveText("Du folgst");
+  const apart = actionAnswered(page);
+  await listed.click();
+  await apart;
+  await expect(suggested).toHaveAttribute("aria-pressed", "false");
+  await expect(suggested).toHaveText("Folgen");
+
+  await openPage(page, "/themen");
+  const topic = page.locator(".themarow").last();
+  const name = (await topic.getByRole("heading").innerText()).trim();
+  const topicId = await topic.getAttribute("id");
+  const stats = page.locator(`[id="${topicId}"] [data-stat="folgende"] .num`);
+  const before = Number(await stats.innerText());
+  const followTopic = actionAnswered(page);
+  await topic.getByRole("button", { name: `Thema ${name} folgen` }).click();
+  await followTopic;
+  await topic.getByRole("link", { name }).click();
+  await expect(page).toHaveURL(/\/themen\/[a-z0-9-]+$/);
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/themen$/);
+  await expect(page.locator(`[id="${topicId}"]`).getByRole("button", { name: `Du folgst dem Thema ${name}. Nicht mehr folgen` })).toHaveAttribute("aria-pressed", "true");
+  await expect(stats).toHaveText(String(before + 1));
+  expectNoProblems(problems);
+});
+
+test.describe("ohne JavaScript", () => {
+  // Wie auf einem Gerät ohne Skripte – und wie in den Sekunden, bevor die Skripte einer Seite laufen.
+  // „Weniger Bewegung“ nur des Werkzeugs wegen (wie in konto.spec.ts): Ohne Skripte kommt der Test-Browser
+  // nicht voran, sobald er eine Seite weich rollen soll, um einen Knopf unter dem Bildschirmrand zu erreichen.
+  test.use({ javaScriptEnabled: false, contextOptions: { reducedMotion: "reduce" } });
+
+  /**
+   * Ein Klick auf einen Knopf, den der Test vorher selbst in die Mitte des Bildschirms rollt: Liegt der Knopf am
+   * Telefon gerade halb unter der Tab-Leiste, kommt der Test-Browser ohne Skripte nicht von allein unter ihr hervor.
+   */
+  async function press(target: Locator): Promise<void> {
+    await target.evaluate((node) => node.scrollIntoView({ block: "center" }));
+    await target.click();
+  }
+
+  test("Resonanz, Bibliothek und Folgen sind Formulare: die Seite kommt an derselben Stelle zurück; Gäste landen bei der Anmeldung", async ({ page, context, browser }) => {
+    await signInAs(context, uniqueName("ohneskript"));
+    await page.goto("/?tab=neu&ansicht=strom");
+    // Eine Karte weit unten: „an derselben Stelle“ heißt, sie steht nach dem Absenden wieder im Bild.
+    const cardId = await page.locator(".stream > article").nth(12).getAttribute("id");
+    const card = page.locator(`[id="${cardId}"]`);
+    const before = Number((await card.getByRole("button", { name: /^Resonanz geben/ }).getAttribute("aria-label"))?.match(/Bisher (\d+)/)?.[1] ?? "0");
+
+    await press(card.getByRole("button", { name: /^Resonanz geben/ }));
+    await expect(page).toHaveURL(new RegExp(`/\\?tab=neu&ansicht=strom#${cardId}$`));
+    await expect(card.locator("button.reso")).toHaveAttribute("aria-label", `Resonanz zurücknehmen. Jetzt ${before + 1} Resonanz.`);
+    await expect(card.locator("button.reso")).toHaveAttribute("aria-pressed", "true");
+    await expect(card.locator("button.reso")).toBeInViewport();
+    await press(card.getByRole("button", { name: /^Resonanz zurücknehmen/ }));
+    await expect(card.locator("button.reso")).toHaveAttribute("aria-label", `Resonanz geben. Bisher ${before} Resonanz.`);
+
+    await press(card.getByRole("button", { name: "In die Bibliothek" }));
+    await expect(card.getByRole("button", { name: "Aus der Bibliothek entfernen" })).toHaveAttribute("aria-pressed", "true");
+    await expect(card.getByRole("button", { name: "Aus der Bibliothek entfernen" })).toBeInViewport();
+    await page.goto("/bibliothek");
+    await expect(page.locator("article.post")).toHaveCount(1);
+    await press(page.locator("article.post").getByRole("button", { name: "Aus der Bibliothek entfernen" }));
+    await expect(page).toHaveURL(new RegExp(`/bibliothek#${cardId}$`));
+    await expect(page.getByRole("heading", { name: "Deine Bibliothek ist noch leer." })).toBeVisible();
+
+    // Einem Kopf folgen: im Profil, in der Liste und über einer Thinkle.
+    await page.goto(`/koepfe/${KOPF.username}`);
+    const followers = page.locator('.profil [data-stat="folgende"] .num');
+    const followerCount = Number(await followers.innerText());
+    await press(page.locator(".profil").getByRole("button", { name: `${KOPF.name} folgen` }));
+    await expect(page).toHaveURL(new RegExp(`/koepfe/${KOPF.username}$`));
+    await expect(page.locator(".profil").getByRole("button", { name: `Du folgst ${KOPF.name}. Nicht mehr folgen` })).toHaveAttribute("aria-pressed", "true");
+    await expect(followers).toHaveText(String(followerCount + 1));
+    await page.goto("/koepfe?sort=folgende");
+    const row = page.locator(".koepfe__list .kopf").filter({ hasText: KOPF.name });
+    const rowId = await row.getAttribute("id");
+    await press(row.getByRole("button", { name: `Du folgst ${KOPF.name}. Nicht mehr folgen` }));
+    await expect(page).toHaveURL(new RegExp(`/koepfe\\?sort=folgende#${rowId}$`));
+    await expect(row.getByRole("button", { name: `${KOPF.name} folgen` })).toHaveAttribute("aria-pressed", "false");
+    await expect(row.getByRole("button", { name: `${KOPF.name} folgen` })).toBeInViewport();
+
+    // Einem Thema folgen: in der Übersicht (das Thema rückt nach „Deine Themen“, die Seite steht bei ihm) und auf seiner Seite.
+    await page.goto("/themen");
+    const topic = page.locator(".themarow").last();
+    const name = (await topic.getByRole("heading").innerText()).trim();
+    const topicId = await topic.getAttribute("id");
+    await press(topic.getByRole("button", { name: `Thema ${name} folgen` }));
+    await expect(page).toHaveURL(new RegExp(`/themen#${topicId}$`));
+    const followed = page.locator(`[id="${topicId}"]`);
+    await expect(followed.getByRole("button", { name: `Du folgst dem Thema ${name}. Nicht mehr folgen` })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".themarow").first().getByRole("heading")).toHaveText(name);
+    await press(followed.getByRole("link", { name }));
+    await press(page.locator(".themahead").getByRole("button", { name: `Du folgst dem Thema ${name}. Nicht mehr folgen` }));
+    await expect(page.locator(".themahead").getByRole("button", { name: `Thema ${name} folgen` })).toHaveAttribute("aria-pressed", "false");
+
+    // Wie die Seite an der Stelle ankommt, zeigt ein Browser, der sich wie gewohnt bewegt: Zurück von einem
+    // Umschalter steht sie sofort dort, statt vom Anfang dorthin zu gleiten …
+    const scrolling = (target: Page) => target.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior);
+    const movingContext = await browser.newContext({ javaScriptEnabled: false, reducedMotion: "no-preference" });
+    const moving = await movingContext.newPage();
+    await moving.goto(`/?tab=neu&ansicht=strom#${cardId}`);
+    expect(await scrolling(moving)).toBe("auto");
+    await expect(moving.locator(`[id="${cardId}"]`)).toBeInViewport();
+    // … sonst gleiten Sprünge wie bisher – und mit Skript ändert sich daran nichts.
+    await moving.goto("/?tab=neu&ansicht=strom");
+    expect(await scrolling(moving)).toBe("smooth");
+    await movingContext.close();
+    const scriptedContext = await browser.newContext({ javaScriptEnabled: true, reducedMotion: "no-preference" });
+    const scripted = await scriptedContext.newPage();
+    await scripted.goto(`/?tab=neu&ansicht=strom#${cardId}`);
+    expect(await scrolling(scripted)).toBe("smooth");
+    await scriptedContext.close();
+
+    // Ein Gast: dieselben Knöpfe führen zur Anmeldung – mit dem Weg zurück an die Stelle.
+    const guestContext = await browser.newContext({ javaScriptEnabled: false, reducedMotion: "reduce" });
+    const guest = await guestContext.newPage();
+    await guest.goto("/?tab=neu&ansicht=strom");
+    const guestCard = guest.locator(".stream > article").nth(5);
+    const guestCardId = await guestCard.getAttribute("id");
+    await press(guestCard.getByRole("button", { name: /^Resonanz geben/ }));
+    await expect(guest).toHaveURL(`/anmelden?weiter=${encodeURIComponent(`/?tab=neu&ansicht=strom#${guestCardId}`)}`);
+    await expect(guest.getByRole("heading", { level: 1, name: "Anmelden" })).toBeVisible();
+    await guest.goto(`/koepfe/${KOPF.username}`);
+    await press(guest.locator(".profil").getByRole("button", { name: `${KOPF.name} folgen` }));
+    await expect(guest).toHaveURL(`/anmelden?weiter=${encodeURIComponent(`/koepfe/${KOPF.username}`)}`);
+    await guestContext.close();
+  });
 });

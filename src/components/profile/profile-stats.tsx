@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
 
 import { FollowButton } from "@/components/social/follow-button";
+import { useKnownToggle } from "@/components/social/use-toggle";
 import { LinkButton } from "@/components/ui/button";
 import { formatNumber } from "@/lib/format";
 
@@ -27,12 +27,9 @@ type ProfileStatsProps = {
  * zurück und wird sofort gezeigt.
  */
 export function ProfileStats({ profile, guest = false }: ProfileStatsProps) {
-  const [followers, setFollowers] = useState(profile.followerCount);
-  const [seen, setSeen] = useState(profile.followerCount);
-  if (seen !== profile.followerCount) {
-    setSeen(profile.followerCount);
-    setFollowers(profile.followerCount);
-  }
+  // Die Zahl aus `profile` – oder, nach „Zurück“ auf eine gemerkte Seite, die aus der letzten Bestätigung.
+  const known = useKnownToggle("follow", profile.id, profile, { on: profile.viewer.follows, count: profile.followerCount }, guest || profile.viewer.isSelf);
+  const followers = known.count ?? profile.followerCount;
   const base = `/koepfe/${profile.username}`;
   return (
     <div className="profil__bar">
@@ -61,7 +58,7 @@ export function ProfileStats({ profile, guest = false }: ProfileStatsProps) {
         ) : (
           <>
             {profile.viewer.followedBy ? <span className="profil__back">Folgt dir</span> : null}
-            <FollowButton userId={profile.id} name={profile.displayName} following={profile.viewer.follows} guest={guest} onChange={(_on, count) => setFollowers(count)} />
+            <FollowButton userId={profile.id} name={profile.displayName} following={profile.viewer.follows} guest={guest} source={profile} />
           </>
         )}
       </div>

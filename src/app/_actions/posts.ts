@@ -9,6 +9,7 @@ import { formText } from "@/lib/form-state";
 import { getViewer } from "@/server/auth/viewer";
 import { createThinkle, deletePost, setBookmark, setResonance } from "@/server/posts/mutations";
 import { RATE, rateLimit, retryText } from "@/server/rate-limit";
+import { runToggleForm } from "@/server/toggle-form";
 
 const idSchema = z.string().min(1).max(40);
 
@@ -64,6 +65,11 @@ export async function setResonanceAction(postId: string, on: boolean): Promise<A
   return setResonance(viewer.id, postId, on);
 }
 
+/** Dasselbe für ein Formular (Felder `id`, `on`, `weiter`), damit Resonanz auch ohne Skript geht – siehe <ToggleForm>. */
+export async function resonanceFormAction(formData: FormData): Promise<void> {
+  await runToggleForm(formData, setResonanceAction);
+}
+
 /** In die Bibliothek legen oder daraus entfernen. */
 export async function setBookmarkAction(postId: string, on: boolean): Promise<ActionResult<{ bookmarked: boolean }>> {
   const viewer = await getViewer();
@@ -72,6 +78,11 @@ export async function setBookmarkAction(postId: string, on: boolean): Promise<Ac
   const limit = rateLimit(`reaction:${viewer.id}`, RATE.reactionPerUser.limit, RATE.reactionPerUser.windowMs);
   if (!limit.ok) return { ok: false, error: `Das war sehr schnell hintereinander. Versuch es ${retryText(limit.retryAfterSeconds)} noch einmal.` };
   return setBookmark(viewer.id, postId, on);
+}
+
+/** Dasselbe für ein Formular (Felder `id`, `on`, `weiter`): die Bibliothek ohne Skript – siehe <ToggleForm>. */
+export async function bookmarkFormAction(formData: FormData): Promise<void> {
+  await runToggleForm(formData, setBookmarkAction);
 }
 
 /** Löscht einen eigenen Beitrag (die Moderation darf jeden löschen). */

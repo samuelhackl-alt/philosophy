@@ -131,7 +131,8 @@
   flex: 1 1 calc(52px + 8.5em);
   min-height: 44px;
 }
-.root__head > .btn {
+.root__head > .btn,
+.root__head > .schalter > .btn {
   margin-left: auto;
 }
 .root__name {
