@@ -1,19 +1,29 @@
 import "server-only";
 
-import { and, desc, eq, exists, isNotNull } from "drizzle-orm";
+import { and, desc, eq, exists, isNotNull, ne } from "drizzle-orm";
 
 import { db, schema } from "@/db";
 
 import { hydratePosts, selectPosts } from "./posts/hydrate";
+// Was öffentlich ist, sagt allein diese eine Bedingung – für Feed und Sitemap wie für Listen und Zähler.
+import { isPublic } from "./posts/queries";
 import type { PostView } from "./posts/types";
 
 const { posts, users, essays, topics } = schema;
 
-const isPublic = and(eq(posts.status, "published"), eq(users.status, "active"));
+/**
+ * Beispielprofile sind erfundene Köpfe. Solange ein Konto so gekennzeichnet ist, stehen weder das
+ * Profil noch seine Beiträge in der Sitemap: Suchmaschinen sollen sie nicht als Personen führen.
+ * (Die Seiten selbst bleiben erreichbar; der Feed nennt sie mit dem Zusatz „Beispielprofil“.)
+ */
+const notExample = eq(users.isDemo, false);
 
 export type SitemapEntry = { path: string; lastModified?: number; priority: number };
 
-/** Alle öffentlichen Adressen für Suchmaschinen: feste Seiten, Themen, Essays, Thinkles, Köpfe. */
+/**
+ * Alle öffentlichen Adressen für Suchmaschinen: feste Seiten, Themen, Essays, Thinkles (Text, Audio
+ * und Video, die ein Gespräch eröffnen), Köpfe. Je Art höchstens `limitPerKind`, die neuesten zuerst.
+ */
 export function listSitemapEntries(limitPerKind = 2000): SitemapEntry[] {
   const entries: SitemapEntry[] = [
     { path: "/", priority: 1 },
@@ -35,7 +45,7 @@ export function listSitemapEntries(limitPerKind = 2000): SitemapEntry[] {
     .from(essays)
     .innerJoin(posts, eq(posts.id, essays.postId))
     .innerJoin(users, eq(users.id, posts.authorId))
-    .where(and(isPublic, isNotNull(essays.slug)))
+    .where(and(isPublic, notExample, isNotNull(essays.slug)))
     .orderBy(desc(posts.publishedAt))
     .limit(limitPerKind)
     .all();
@@ -45,7 +55,7 @@ export function listSitemapEntries(limitPerKind = 2000): SitemapEntry[] {
     .select({ id: posts.id, publishedAt: posts.publishedAt })
     .from(posts)
     .innerJoin(users, eq(users.id, posts.authorId))
-    .where(and(isPublic, eq(posts.isReply, false), eq(posts.kind, "text")))
+    .where(and(isPublic, notExample, eq(posts.isReply, false), ne(posts.kind, "essay")))
     .orderBy(desc(posts.publishedAt))
     .limit(limitPerKind)
     .all();
@@ -57,6 +67,7 @@ export function listSitemapEntries(limitPerKind = 2000): SitemapEntry[] {
     .where(
       and(
         eq(users.status, "active"),
+        notExample,
         exists(db.select({ id: posts.id }).from(posts).where(and(eq(posts.authorId, users.id), eq(posts.status, "published")))),
       ),
     )

@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import type { ActionResult } from "@/lib/action-result";
 import { getViewer } from "@/server/auth/viewer";
-import { type AuthorTab, listBookmarks, listByAuthor, listByTopic, listStream } from "@/server/posts/queries";
+import { type AuthorTab, getPost, listBookmarks, listByAuthor, listByTopic, listReplies, listStream } from "@/server/posts/queries";
 import type { PostPage, StreamTab } from "@/server/posts/types";
 import { RATE, rateLimit, retryText } from "@/server/rate-limit";
 import { clientKey } from "@/server/request";
@@ -76,4 +76,19 @@ export async function loadLibraryPage(cursor: string): Promise<LoadedPage> {
   const viewer = await getViewer();
   if (!viewer) return { ok: false, error: "Melde dich an, um deine Bibliothek zu sehen.", needsLogin: true };
   return { ok: true, ...listBookmarks({ viewer, cursor: parsed.data }) };
+}
+
+/**
+ * Antworten in einem Gespräch, im Verlauf (älteste zuerst). `withoutEssays`: ohne Repliken – so
+ * zeigt es die Leseansicht eines Essays, die Repliken in einer eigenen Liste führt.
+ */
+export async function loadRepliesPage(postId: string, withoutEssays: boolean, cursor: string): Promise<LoadedPage> {
+  const parsed = z.tuple([idSchema, z.boolean(), cursorSchema]).safeParse([postId, withoutEssays, cursor]);
+  if (!parsed.success) return INVALID;
+  const limited = await tooFast();
+  if (limited) return limited;
+  const viewer = await getViewer();
+  // Das Gespräch gehört zu einem Beitrag, den diese Person sehen darf – wie auf seiner Seite.
+  if (!getPost(parsed.data[0], viewer)) return { ok: false, error: "Diesen Beitrag gibt es nicht mehr. Lade die Seite neu." };
+  return { ok: true, ...listReplies({ postId: parsed.data[0], viewer, withoutEssays: parsed.data[1], cursor: parsed.data[2] }) };
 }

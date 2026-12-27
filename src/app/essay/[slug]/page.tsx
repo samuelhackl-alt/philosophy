@@ -18,6 +18,7 @@ import { Rings } from "@/components/post/rings";
 import { Page } from "@/components/shell/page";
 import { HereCount } from "@/components/shell/presence";
 import { FollowButton } from "@/components/social/follow-button";
+import { first, parseCursor } from "@/components/topic/logic";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge, DemoBadge } from "@/components/ui/badge";
 import { Icon } from "@/components/ui/icon";
@@ -90,8 +91,8 @@ export async function generateMetadata({ params }: EssayPageProps): Promise<Meta
  * daneben – auf breiten Bildschirmen – das Inhaltsverzeichnis. Darunter Resonanz und „Replik
  * schreiben“, die Verfasserin oder der Verfasser, Repliken, das Gespräch und „Weiterlesen“.
  */
-export default async function EssayPage({ params }: EssayPageProps) {
-  const { slug } = await params;
+export default async function EssayPage({ params, searchParams }: EssayPageProps) {
+  const [{ slug }, query] = await Promise.all([params, searchParams]);
   const { viewer, essay } = await loadEssay(slug);
   if (!essay || !essay.post.essay) notFound();
 
@@ -106,7 +107,9 @@ export default async function EssayPage({ params }: EssayPageProps) {
 
   // Repliken stehen als eigene Liste über dem Gespräch; dort bleiben die übrigen Antworten.
   const repliken = live ? listRepliken(post.id, viewerRef) : [];
-  const answers = (getThread(post.id, viewerRef)?.replies ?? []).filter((reply) => reply.kind !== "essay");
+  // Seitenweise wie unter einer Thinkle (`?vor=` für „Mehr laden“ ohne Skript); die Zahl gilt für alle Antworten.
+  const thread = getThread(post.id, viewerRef, { withoutEssays: true, replyCursor: parseCursor(first(query.vor)) });
+  const answerCount = thread?.replyTotal ?? 0;
   const related = listRelatedEssays(post.id, 3, viewerRef);
 
   const originInBubble =
@@ -241,7 +244,7 @@ export default async function EssayPage({ params }: EssayPageProps) {
             {live ? (
               <footer className="essay__foot">
                 {/* „Antworten“ zählt hier wie das Gespräch darunter: ohne die Repliken, die ihre eigene Liste haben. */}
-                <PostActions post={{ ...post, replyCount: answers.length }} guest={guest} layout="grid" />
+                <PostActions post={{ ...post, replyCount: answerCount }} guest={guest} layout="grid" />
                 <div className="essay__replik">
                   <p className="essay__replik-text">
                     <b>Anderer Meinung, oder einen Schritt weiter?</b>
@@ -312,7 +315,7 @@ export default async function EssayPage({ params }: EssayPageProps) {
             </section>
           ) : null}
 
-          <Conversation post={post} viewer={viewer} replies={answers} />
+          <Conversation post={post} viewer={viewer} thread={thread ?? undefined} />
 
           {related.length > 0 ? (
             <section className="essay__section essay__section--next" aria-labelledby="weiterlesen-titel">

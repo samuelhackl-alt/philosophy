@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { CONNECTION_FAILED, dataDir, makeActionsStale, seedDemoContent, signInAs, uniqueName, watchForProblems, withoutConnectionNoise } from "./support";
+import { CONNECTION_FAILED, dataDir, insertConversation, makeActionsStale, seedDemoContent, signInAs, uniqueName, watchForProblems, withoutConnectionNoise } from "./support";
 
 /**
  * Die Seite einer Thinkle und ihr Gespräch: antworten, Resonanz, Melden, Löschen, KI-Agent
@@ -144,6 +144,107 @@ test("ein Mitglied antwortet, gibt Resonanz, meldet und löscht die eigene Antwo
   await expect(page.locator(".toast").filter({ hasText: "Die Antwort ist gelöscht." })).toBeVisible();
   await expect(page.locator(`#${ownId}`)).toHaveCount(0);
   await expect(page.getByText(text)).toHaveCount(0);
+  expectNoProblems(problems);
+});
+
+test("ein langes Gespräch: die Überschrift zählt alle Antworten, „Mehr laden“ holt weitere, die eigene steht sofort da", async ({ page, context }) => {
+  test.slow();
+  const problems = watchForProblems(page);
+  // 120 Antworten: drei Seiten zu je 50, die letzte mit 20.
+  const { rootId, replyIds } = insertConversation({ author: uniqueName("fragt"), replier: uniqueName("viele"), replies: 120 });
+  await signInAs(context, uniqueName("spaet"));
+  await page.goto(`/t/${rootId}`);
+
+  const title = page.locator("#antworten-titel");
+  const cards = page.locator("#antworten article");
+  const more = page.locator("#antworten").getByRole("link", { name: "Mehr laden" });
+  /** Die Kennungen der Antworten, wie sie untereinander stehen. */
+  const shownIds = () => cards.evaluateAll((list) => list.map((card) => card.id.replace("beitrag-", "")));
+
+  // Die Überschrift nennt, was es gibt – nicht, was geladen ist.
+  await expect(title).toHaveText("Antworten 120");
+  await expect(page.locator("article.root").getByRole("link", { name: /120 Antworten/ })).toBeVisible();
+  await expect(cards).toHaveCount(50);
+  expect(await shownIds()).toEqual(replyIds.slice(0, 50));
+  // „Mehr laden“ ist ein Link, der auch ohne Skript weiterführt.
+  await expect(more).toHaveAttribute("href", new RegExp(`^/t/${rootId}\\?vor=\\d+_[a-z0-9]+#antworten$`));
+  const secondPage = (await more.getAttribute("href")) ?? "";
+
+  // Die nächste Seite kommt dazu: im Verlauf, ohne Doppelte.
+  await more.click();
+  await expect(cards).toHaveCount(100);
+  expect(await shownIds()).toEqual(replyIds.slice(0, 100));
+  await expect(page.locator("#antworten").getByRole("status").filter({ hasText: "50 weitere Beiträge geladen." })).toHaveCount(1);
+
+  // Antworten: Die eigene Antwort gehört ans Ende – 20 Antworten weiter, als geladen ist – und steht trotzdem da.
+  const text = `Spät dazugekommen ${Date.now()}: und doch gleich zu sehen.`;
+  await answer(page, text);
+  const own = cards.filter({ hasText: text });
+  await expect(own).toBeInViewport();
+  await expect(page.locator("#antworten").getByRole("status").filter({ hasText: "Deine Antwort steht im Gespräch." })).toHaveCount(1);
+  await expect(title).toHaveText("Antworten 121");
+  const tail = page.getByRole("region", { name: "Zuletzt von dir" });
+  await expect(tail.locator("article")).toHaveCount(1);
+  await expect(tail).toContainText(text);
+  // Was nachgeladen war, bleibt stehen; „Mehr laden“ steht zwischen dem Geladenen und der eigenen Antwort.
+  await expect(cards).toHaveCount(101);
+  expect((await shownIds()).slice(0, 100)).toEqual(replyIds.slice(0, 100));
+  await expect(more).toBeVisible();
+  const ownId = ((await own.getAttribute("id")) ?? "").replace("beitrag-", "");
+  expect(ownId).not.toBe("");
+
+  // Erreicht die Liste die eigene Antwort, steht sie einmal da – an ihrer Stelle, am Ende.
+  await more.click();
+  await expect(cards).toHaveCount(121);
+  expect(await shownIds()).toEqual([...replyIds, ownId]);
+  await expect(tail).toHaveCount(0);
+  await expect(more).toHaveCount(0);
+
+  // Die eigene Antwort löschen: Sie verschwindet, alles Nachgeladene bleibt stehen.
+  await page.locator(`#beitrag-${ownId} summary`).click();
+  await page.locator(`#beitrag-${ownId}`).getByRole("button", { name: "Löschen" }).click();
+  const confirm = page.getByRole("dialog", { name: "Die Antwort löschen?" });
+  await confirm.getByRole("button", { name: "Löschen" }).click();
+  await expect(confirm).toBeHidden();
+  await expect(page.locator(`#beitrag-${ownId}`)).toHaveCount(0);
+  await expect(title).toHaveText("Antworten 120");
+  await expect(cards).toHaveCount(120);
+  expect(await shownIds()).toEqual(replyIds);
+
+  // Noch einmal antworten, jetzt am Ende der ganz geladenen Liste: die Antwort schließt unten an.
+  const again = `Zweiter Anlauf ${Date.now()}: am Ende des Gesprächs.`;
+  await answer(page, again);
+  await expect(title).toHaveText("Antworten 121");
+  await expect(cards).toHaveCount(121);
+  expect((await shownIds()).slice(0, 120)).toEqual(replyIds);
+  const againId = ((await cards.filter({ hasText: again }).getAttribute("id")) ?? "").replace("beitrag-", "");
+  expect(againId).not.toBe("");
+
+  // Neu geladen: wieder die erste Seite, die Zahl aller Antworten – und die eigene darunter.
+  await page.reload();
+  await expect(title).toHaveText("Antworten 121");
+  await expect(cards).toHaveCount(51);
+  await expect(page.getByRole("region", { name: "Zuletzt von dir" })).toContainText(again);
+  // Dorthin führt auch der Anker, mit dem der Composer nach dem Teilen zurückkommt.
+  await page.goto(`/t/${rootId}#beitrag-${againId}`);
+  await expect(page.locator(`#beitrag-${againId}`)).toBeInViewport();
+
+  // Die Adresse hinter „Mehr laden“ (ohne Skript, in neuem Tab): die Antworten ab dort, mit Weg zum Anfang.
+  await page.goto(secondPage);
+  await expect(title).toHaveText("Antworten 121");
+  await expect(page.locator("#antworten")).toContainText("Du bist weiter hinten im Gespräch.");
+  await expect(cards.first()).toHaveAttribute("id", `beitrag-${replyIds[50]}`);
+  expect((await shownIds()).slice(0, 50)).toEqual(replyIds.slice(50, 100));
+  await page.locator("#antworten").getByRole("link", { name: "Zum Anfang" }).click();
+  await expect(cards.first()).toHaveAttribute("id", `beitrag-${replyIds[0]}`);
+  await expect(page.locator("#antworten")).not.toContainText("Du bist weiter hinten im Gespräch.");
+
+  // Gäste sehen dieselbe Zahl und dieselbe erste Seite, aber nichts „von dir“.
+  await context.clearCookies();
+  await page.goto(`/t/${rootId}`);
+  await expect(title).toHaveText("Antworten 121");
+  await expect(cards).toHaveCount(50);
+  await expect(page.getByRole("region", { name: "Zuletzt von dir" })).toHaveCount(0);
   expectNoProblems(problems);
 });
 

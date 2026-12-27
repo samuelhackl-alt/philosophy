@@ -18,6 +18,7 @@ import { Page, SideBlock } from "@/components/shell/page";
 import { HereCount } from "@/components/shell/presence";
 import { FollowButton } from "@/components/social/follow-button";
 import { PersonRow } from "@/components/social/person-row";
+import { first, parseCursor } from "@/components/topic/logic";
 import { Avatar } from "@/components/ui/avatar";
 import { DemoBadge, KiBadge } from "@/components/ui/badge";
 import { cx } from "@/components/ui/cx";
@@ -42,17 +43,20 @@ type ThinklePageProps = {
 /** Bis zu dieser Länge (und ohne Links oder Absätze) steht ein Gedanke in der großen Blase. */
 const BUBBLE_CHARS = 160;
 
-/** Beitrag und Gespräch – einmal je Anfrage, für Metadaten und Seite. */
-const loadThread = cache(async (id: string) => {
+/**
+ * Beitrag und Gespräch – einmal je Anfrage, für Metadaten und Seite. `cursor` (aus `?vor=`): die
+ * Antworten ab dort statt der ersten Seite; so funktioniert „Mehr laden“ auch ohne Skript.
+ */
+const loadThread = cache(async (id: string, cursor: string | null) => {
   const viewer = await getViewer();
   // Kennungen sind kurz; alles andere kann kein Beitrag sein.
-  const thread = id.length <= 40 ? getThread(id, viewer ? { id: viewer.id, isAdmin: viewer.isAdmin } : null) : null;
+  const thread = id.length <= 40 ? getThread(id, viewer ? { id: viewer.id, isAdmin: viewer.isAdmin } : null, { replyCursor: cursor }) : null;
   return { viewer, thread };
 });
 
-export async function generateMetadata({ params }: ThinklePageProps): Promise<Metadata> {
-  const { id } = await params;
-  const { thread } = await loadThread(id);
+export async function generateMetadata({ params, searchParams }: ThinklePageProps): Promise<Metadata> {
+  const [{ id }, query] = await Promise.all([params, searchParams]);
+  const { thread } = await loadThread(id, parseCursor(first(query.vor)));
   if (!thread) return { title: "Nicht gefunden", robots: { index: false, follow: false } };
   const { post } = thread;
   if (post.kind === "essay") return { title: post.essay?.title ?? "Essay", alternates: { canonical: post.href } };
@@ -101,11 +105,11 @@ function Ancestor({ post }: { post: PostView }) {
  * Gedanke selbst (groß, in der Serife; eine Aufnahme mit ihrem Abspieler; ein KI-Beitrag eckig
  * und in Mono), darunter die Antworten, der KI-Agent und die Antwortleiste.
  */
-export default async function ThinklePage({ params }: ThinklePageProps) {
-  const { id } = await params;
-  const { viewer, thread } = await loadThread(id);
+export default async function ThinklePage({ params, searchParams }: ThinklePageProps) {
+  const [{ id }, query] = await Promise.all([params, searchParams]);
+  const { viewer, thread } = await loadThread(id, parseCursor(first(query.vor)));
   if (!thread) notFound();
-  const { post, ancestors, replies, parentRemoved, parentHidden, root } = thread;
+  const { post, ancestors, parentRemoved, parentHidden, root } = thread;
   // Essays haben ihre eigene Leseansicht (Entwürfe ihren Editor).
   if (post.kind === "essay") redirect(post.href);
 
@@ -266,7 +270,7 @@ export default async function ThinklePage({ params }: ThinklePageProps) {
         ) : null}
       </article>
 
-      <Conversation post={post} viewer={viewer} replies={replies} />
+      <Conversation post={post} viewer={viewer} thread={thread} />
     </Page>
   );
 }

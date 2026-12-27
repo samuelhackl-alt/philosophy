@@ -474,6 +474,33 @@ describe("Neu erzeugen", () => {
   });
 });
 
+describe("Sehr lange Gespräche", () => {
+  it("der Agent liest die neuesten Antworten – nicht die erste Seite – und erfährt, wie viele fehlen", async () => {
+    // 230 ältere Antworten; die Antwort aus der Vorbereitung ist die neueste (231 insgesamt).
+    const base = Date.now() - 500_000;
+    for (let index = 0; index < 230; index++) {
+      db.insert(schema.posts)
+        .values({ id: newId(), authorId: tariq.id, kind: "text", status: "published", body: `Einwand Nummer ${index}.`, isReply: true, replyToId: rootId, rootId, createdAt: base + index, publishedAt: base + index })
+        .run();
+    }
+    const provider = fakeProvider("Das Gespräch kreist um die Frage, wann Alleinsein dem Denken hilft.");
+    setAiProviderForTests(provider);
+    const { draft } = must(requestAgentDraft({ postId: rootId, role: "zusammenfassung", userId: emil.id }, { start: false }));
+    await runAgentDraft(draft.id);
+
+    const { user } = provider.requests[0]!;
+    // Die zwölf neuesten: elf Einwände und die Antwort von eben.
+    expect(user).toContain("Einwand Nummer 229.");
+    expect(user).toContain("Einwand Nummer 219.");
+    expect(user).toContain("Erst im Gespräch merke ich, was ich wirklich denke.");
+    expect(user).not.toContain("Einwand Nummer 218.");
+    expect(user).not.toContain("Einwand Nummer 199.");
+    expect(user).not.toContain("Einwand Nummer 0.");
+    expect(user.match(/stellung="antwort"/g)).toHaveLength(12);
+    expect(user).toContain("Es gibt 219 weitere, ältere Antworten, die hier fehlen.");
+  });
+});
+
 describe("Feindliche und unbrauchbare Antworten des Modells", () => {
   async function draftWith(answer: string | Error, role: "rueckfrage" | "gegenrede" | "zusammenfassung" = "gegenrede") {
     setAiProviderForTests(fakeProvider(answer));

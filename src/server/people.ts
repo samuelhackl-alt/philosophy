@@ -208,30 +208,54 @@ export function listPeople(options: { viewerId: string | null; sort?: PeopleSort
   return loadPeople(ids.map((row) => row.id), options.viewerId).map((row) => toPerson(row, options.viewerId));
 }
 
-export function listFollowers(userId: string, viewerId: string | null, limit = 100): PersonView[] {
-  const rows = db.all<PersonRow>(sql`
-    SELECT ${personColumns(viewerId)}
+/** So viele Köpfe zeigen „Folgende“ und „Folgt“ je Seite. */
+export const FOLLOW_PAGE_SIZE = 50;
+const FOLLOW_PAGE_MAX = 100;
+
+/** Eine Seite einer Personenliste; mit `nextCursor` geht es weiter, `null` heißt: das war alles. */
+export type PeoplePage = { people: PersonView[]; nextCursor: string | null };
+
+type FollowPageOptions = { limit?: number; cursor?: string | null };
+
+/**
+ * Eine Seite von „Folgende“ (`followers`) oder „Folgt“ (`following`): wer zuletzt dazukam, zuerst.
+ * Der Cursor ist „<Zeitpunkt des Folgens>_<Kennung des Kontos>“ der letzten gezeigten Zeile; die
+ * Kennung entscheidet, wenn mehrere im selben Augenblick dazukamen. Ein Cursor in anderer Form
+ * zählt als „von vorn“. Gesperrte Konten fehlen – wie in der Zahl, die das Profil nennt.
+ */
+function followPage(side: "followers" | "following", userId: string, viewerId: string | null, options: FollowPageOptions): PeoplePage {
+  const size = Math.min(Math.max(1, Math.floor(options.limit ?? FOLLOW_PAGE_SIZE)), FOLLOW_PAGE_MAX);
+  // Die Seite der Beziehung, deren Liste es ist, und die andere, die gezeigt wird.
+  const own = side === "followers" ? sql`rel.followee_id` : sql`rel.follower_id`;
+  const other = side === "followers" ? sql`rel.follower_id` : sql`rel.followee_id`;
+  const match = options.cursor?.match(/^(\d{1,16})_([a-z0-9]{6,40})$/);
+  const after = match ? sql`AND (rel.created_at < ${Number(match[1])} OR (rel.created_at = ${Number(match[1])} AND ${other} < ${match[2]}))` : sql``;
+  // Zwei Schritte wie in `listPeople`: zuerst nur die Kennungen der Seite, dann die Zeilen dazu – die
+  // Zahlen einer Zeile rechnet die Datenbank so nur für die Köpfe, die gezeigt werden.
+  const refs = db.all<{ id: string; followedAt: number }>(sql`
+    SELECT ${other} AS id, rel.created_at AS followedAt
       FROM follows rel
-      JOIN users u ON u.id = rel.follower_id
-      LEFT JOIN user_avatars a ON a.user_id = u.id
-     WHERE rel.followee_id = ${userId} AND u.status = 'active'
-     ORDER BY rel.created_at DESC
-     LIMIT ${limit}
+      JOIN users u ON u.id = ${other}
+     WHERE ${own} = ${userId} AND u.status = 'active' ${after}
+     ORDER BY rel.created_at DESC, ${other} DESC
+     LIMIT ${size + 1}
   `);
-  return rows.map((row) => toPerson(row, viewerId));
+  const page = refs.slice(0, size);
+  const last = page[page.length - 1];
+  return {
+    people: loadPeople(page.map((ref) => ref.id), viewerId).map((row) => toPerson(row, viewerId)),
+    nextCursor: refs.length > size && last ? `${last.followedAt}_${last.id}` : null,
+  };
 }
 
-export function listFollowing(userId: string, viewerId: string | null, limit = 100): PersonView[] {
-  const rows = db.all<PersonRow>(sql`
-    SELECT ${personColumns(viewerId)}
-      FROM follows rel
-      JOIN users u ON u.id = rel.followee_id
-      LEFT JOIN user_avatars a ON a.user_id = u.id
-     WHERE rel.follower_id = ${userId} AND u.status = 'active'
-     ORDER BY rel.created_at DESC
-     LIMIT ${limit}
-  `);
-  return rows.map((row) => toPerson(row, viewerId));
+/** Wer diesem Konto folgt – seitenweise, die Neuesten zuerst. */
+export function listFollowers(userId: string, viewerId: string | null, options: FollowPageOptions = {}): PeoplePage {
+  return followPage("followers", userId, viewerId, options);
+}
+
+/** Wem dieses Konto folgt – seitenweise, die Neuesten zuerst. */
+export function listFollowing(userId: string, viewerId: string | null, options: FollowPageOptions = {}): PeoplePage {
+  return followPage("following", userId, viewerId, options);
 }
 
 const DAY = 24 * 60 * 60 * 1000;

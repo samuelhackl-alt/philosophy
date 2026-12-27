@@ -131,7 +131,7 @@ export function requestAgentDraft(input: RequestAgentDraftInput, options: { star
   if (!member || member.status !== "active") return fail("Melde dich an, um einen KI-Agenten dazuzuholen.");
 
   // Öffentlich sichtbar heißt: veröffentlicht und von einem aktiven Konto – so sieht es ein Gast.
-  const thread = getThread(input.postId, null, 0);
+  const thread = getThread(input.postId, null, { replies: "none" });
   if (!thread) return fail("Diesen Beitrag gibt es nicht mehr, oder er ist nicht öffentlich.");
 
   const now = Date.now();
@@ -210,7 +210,8 @@ async function generate(draftId: string): Promise<void> {
     return;
   }
 
-  const thread = getThread(draft.postId, null, 200);
+  // Der Agent schließt an das Ende des Gesprächs an: Er liest die neuesten Antworten, nicht die erste Seite.
+  const thread = getThread(draft.postId, null, { replies: "latest", replyLimit: PROMPT_LIMITS.replies });
   if (!thread) {
     finish({ status: "failed", error: POST_GONE });
     return;

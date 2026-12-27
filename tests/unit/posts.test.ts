@@ -4,7 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { GET as avatarRoute } from "@/app/api/avatar/[userId]/route";
 
-import { forgetAllPosts, recallPosts, rememberPosts } from "@/components/post/post-list-memory";
+import { forgetAllPosts, forgetPost, keepLoadedPosts, recallPosts, rememberPosts } from "@/components/post/post-list-memory";
 import { db, getSqlite, schema } from "@/db";
 import { setEssayFeatured } from "@/server/essays/mutations";
 import { reinstateAccount, suspendAccount } from "@/server/moderation";
@@ -302,7 +302,7 @@ describe("Zahlen folgen den Listen", () => {
     expect(thread.post.replyCount).toBe(thread.replies.length);
     expect(listByTopic({ topicId: religion, sort: "neu", viewer: null }).posts.find((post) => post.id === root)!.replyCount).toBe(thread.replies.length);
 
-    const followers = listFollowers(nora.id, null);
+    const followers = listFollowers(nora.id, null).people;
     expect(getProfile("nora", null)!.followerCount).toBe(followers.length);
     expect(listPeople({ viewerId: null, limit: 60 }).find((person) => person.id === nora.id)!.followerCount).toBe(followers.length);
     expect(searchPeople("nora", null)[0]!.followerCount).toBe(followers.length);
@@ -356,7 +356,7 @@ describe("Zahlen folgen den Listen", () => {
 
     // „Folgen“ meldet dieselbe Zahl, die das Profil zeigt.
     expect(must(setFollow(dora.id, nora.id, true)).followerCount).toBe(2);
-    expect(listFollowers(nora.id, null)).toHaveLength(2);
+    expect(listFollowers(nora.id, null).people).toHaveLength(2);
     expect(must(setFollow(dora.id, nora.id, false)).followerCount).toBe(1);
   });
 
@@ -609,6 +609,35 @@ describe("Gedächtnis der Listen: Mehr laden, Beitrag öffnen, zurück", () => {
     expect(recallPosts("/themen/thema-0", first)).toBeNull();
     expect(recallPosts("/themen/thema-8", first)).not.toBeNull();
     expect(Array.from({ length: 9 }, (_, index) => recallPosts(`/themen/thema-${index}`, first)).filter(Boolean).length).toBeLessThanOrEqual(6);
+  });
+
+  it("eine Liste, die am Ende wächst, behält Nachgeladenes, wenn die erste Seite neu vom Server kommt", () => {
+    inBrowser();
+    const [first, second] = pages as [ReturnType<typeof listStream>, ReturnType<typeof listStream>];
+    const shown = [...first.posts, ...second.posts];
+    const ids = (posts: { id: string }[] | null) => posts?.map((post) => post.id) ?? null;
+
+    // Dieselbe erste Seite, frisch geladen (nach dem Senden einer Antwort): alles bleibt stehen.
+    const again = listStream({ tab: "neu", viewer: null, limit: 3 });
+    const kept = keepLoadedPosts(shown, again)!;
+    expect(ids(kept)).toEqual(ids(shown));
+    again.posts.forEach((post, index) => expect(kept[index]).toBe(post));
+    // Nichts nachgeladen, eine andere erste Seite, eine leere Liste: die frische Seite gilt.
+    expect(keepLoadedPosts(first.posts, again)).toBeNull();
+    expect(keepLoadedPosts(shown, { posts: [second.posts[0]!, ...first.posts.slice(1)], nextCursor: null })).toBeNull();
+    expect(keepLoadedPosts(shown, { posts: [], nextCursor: null })).toBeNull();
+
+    // Ein Beitrag weiter hinten wurde auf dieser Seite gelöscht: er verschwindet, der Rest bleibt.
+    forgetPost(second.posts[1]!.id);
+    expect(ids(keepLoadedPosts(shown, again))).toEqual(ids(shown.filter((post) => post.id !== second.posts[1]!.id)));
+    // Einer aus der ersten Seite wurde gelöscht: die neue erste Seite rückt auf, Nachgeladenes bleibt.
+    forgetPost(first.posts[0]!.id);
+    const moved = { posts: [first.posts[1]!, first.posts[2]!, second.posts[0]!], nextCursor: "x" };
+    expect(ids(keepLoadedPosts(shown, moved))).toEqual(ids([first.posts[1]!, first.posts[2]!, second.posts[0]!, second.posts[2]!]));
+    // Auch das Gedächtnis für „Zurück“ zeigt Gelöschtes nicht wieder.
+    rememberPosts(KEY, shown, second.nextCursor);
+    forgetPost(second.posts[2]!.id);
+    expect(ids(recallPosts(KEY, { posts: first.posts, nextCursor: first.nextCursor })?.posts ?? null)).toEqual(ids([...first.posts, second.posts[0]!, second.posts[1]!]));
   });
 
   it("merkt sich auf dem Server nichts – dort teilen sich alle denselben Arbeitsspeicher", () => {

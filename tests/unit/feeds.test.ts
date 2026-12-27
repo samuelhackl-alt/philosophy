@@ -9,7 +9,7 @@ import { listFeedEssays, listSitemapEntries } from "@/server/feeds";
 import { createThinkle, hidePost } from "@/server/posts/mutations";
 import { listTopicRefs } from "@/server/topics";
 
-import { makeUser } from "../helpers/factories";
+import { makeMedia, makeUser } from "../helpers/factories";
 import { findAll, parseXml } from "../helpers/xml";
 
 // Die Route liest die eigene Adresse aus den Kopfzeilen der Anfrage.
@@ -111,6 +111,71 @@ describe("Sitemap und Feed", () => {
     // Echte Mitglieder bleiben, wie sie heißen.
     expect(names).toContain("Helene");
     expect(names.filter((name) => name?.includes("Beispielprofil"))).toHaveLength(1);
+  });
+
+  it("die Sitemap nennt auch Gespräche, die mit einer Aufnahme beginnen", () => {
+    const stimme = makeUser("stimme");
+    const insertRecording = (kind: "audio" | "video", replyToId: string | null) => {
+      const id = newId();
+      db.insert(schema.posts)
+        .values({ id, authorId: stimme.id, kind, status: "published", body: "Beschreibung der Aufnahme.", mediaId: makeMedia(stimme.id, kind), isReply: replyToId !== null, replyToId, rootId: replyToId, createdAt: Date.now(), publishedAt: Date.now() })
+        .run();
+      return id;
+    };
+    const audio = insertRecording("audio", null);
+    const video = insertRecording("video", null);
+    const spokenAnswer = insertRecording("audio", thinkleId);
+
+    const paths = listSitemapEntries().map((entry) => entry.path);
+    expect(paths).toContain(`/t/${audio}`);
+    expect(paths).toContain(`/t/${video}`);
+    // Antworten stehen weiterhin nicht einzeln darin, und ein Essay nur unter seiner Leseadresse.
+    expect(paths).not.toContain(`/t/${spokenAnswer}`);
+    expect(paths.filter((path) => path.startsWith("/t/")).sort()).toEqual([`/t/${thinkleId}`, `/t/${audio}`, `/t/${video}`].sort());
+  });
+
+  it("Beispielprofile und ihre Beiträge fehlen in der Sitemap, solange sie so gekennzeichnet sind", () => {
+    const demo = makeUser("beispielkopf", { displayName: "Bea Beispiel", isDemo: true });
+    const thought = createThinkle({ authorId: demo.id, kind: "text", body: "Ein Gedanke aus den Beispielinhalten." });
+    if (!thought.ok) throw new Error(thought.error);
+    makeEssay(demo.id, "beispiel-essay", "Ein Beispiel-Essay", Date.now() - 20_000);
+
+    const marked = listSitemapEntries().map((entry) => entry.path);
+    expect(marked).not.toContain("/koepfe/beispielkopf");
+    expect(marked).not.toContain(`/t/${thought.id}`);
+    expect(marked).not.toContain("/essay/beispiel-essay");
+    // Echte Mitglieder stehen weiter darin.
+    expect(marked).toContain("/koepfe/helene");
+    expect(marked).toContain("/essay/ueber-maschinen");
+
+    // Ohne die Kennzeichnung ist es ein Profil wie jedes andere.
+    db.update(schema.users).set({ isDemo: false }).where(eq(schema.users.id, demo.id)).run();
+    const unmarked = listSitemapEntries().map((entry) => entry.path);
+    expect(unmarked).toContain("/koepfe/beispielkopf");
+    expect(unmarked).toContain(`/t/${thought.id}`);
+    expect(unmarked).toContain("/essay/beispiel-essay");
+  });
+
+  it("wird ein Konto gesperrt, verschwinden seine Essays aus Feed und Sitemap – und kommen mit ihm zurück", async () => {
+    const author = makeUser("spaetgesperrt");
+    makeEssay(author.id, "vor-der-sperre", "Vor der Sperre", Date.now() - 30_000);
+    const slugs = () => listFeedEssays(100).map((entry) => entry.post.essay?.slug);
+    const feedLinks = async () => findAll(parseXml(await (await feedRoute()).text()), "entry").map((entry) => findAll(entry, "link")[0]?.attributes.href);
+    expect(slugs()).toContain("vor-der-sperre");
+    expect(await feedLinks()).toContain("https://thinkle.example/essay/vor-der-sperre");
+
+    db.update(schema.users).set({ status: "suspended" }).where(eq(schema.users.id, author.id)).run();
+    expect(slugs()).not.toContain("vor-der-sperre");
+    // Das gesperrte Konto aus der Vorbereitung war nie zu sehen.
+    expect(slugs()).not.toContain("von-gesperrt");
+    expect(await feedLinks()).not.toContain("https://thinkle.example/essay/vor-der-sperre");
+    const paths = listSitemapEntries().map((entry) => entry.path);
+    expect(paths).not.toContain("/essay/vor-der-sperre");
+    expect(paths).not.toContain("/koepfe/spaetgesperrt");
+
+    db.update(schema.users).set({ status: "active" }).where(eq(schema.users.id, author.id)).run();
+    expect(slugs()).toContain("vor-der-sperre");
+    expect(listSitemapEntries().map((entry) => entry.path)).toContain("/essay/vor-der-sperre");
   });
 
   it("der XML-Prüfer der Tests erkennt, was Feed-Leser ablehnen", () => {

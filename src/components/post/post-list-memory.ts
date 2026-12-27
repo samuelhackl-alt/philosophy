@@ -52,9 +52,39 @@ export function recallPosts(key: string, first: PostPage, now = Date.now()): Pos
 }
 
 /**
+ * Beiträge, die in dieser geöffneten Seite gelöscht wurden. Eine Liste, die Nachgeladenes behält
+ * (`keepLoadedPosts`), erfährt sonst nicht, dass eine Karte aus einer späteren Seite fort ist: Der
+ * Server liefert nach dem Löschen nur die erste Seite neu.
+ */
+const removed = new Set<string>();
+
+/** Nach dem Löschen eines Beitrags: Er steht in keiner gemerkten und keiner behaltenen Liste mehr. */
+export function forgetPost(id: string): void {
+  if (typeof window === "undefined") return;
+  removed.add(id);
+  for (const [key, list] of lists) {
+    if (list.posts.some((post) => post.id === id)) lists.set(key, { ...list, posts: list.posts.filter((post) => post.id !== id) });
+  }
+}
+
+/**
+ * Für Listen, die am Ende wachsen (Antworten im Verlauf): Kommt die erste Seite neu vom Server –
+ * jemand hat geantwortet, etwas wurde gelöscht – und beginnt die Liste noch genauso, bleibt
+ * Nachgeladenes stehen. Die erste Seite kommt frisch vom Server, der Rest aus dem, was zu sehen war
+ * (ohne hier Gelöschtes). `null`: nichts zu behalten, die frische Seite gilt.
+ */
+export function keepLoadedPosts(shown: PostView[], first: PostPage): PostView[] | null {
+  const still = shown.filter((post) => !removed.has(post.id));
+  if (first.posts.length === 0 || still.length <= first.posts.length) return null;
+  if (!first.posts.every((post, index) => still[index]?.id === post.id)) return null;
+  return [...first.posts, ...still.slice(first.posts.length)];
+}
+
+/**
  * Leert das Gedächtnis – beim Wechsel des Kontos: die Karten tragen, was die vorige Person
  * gesehen hat (eigene Resonanz, Bibliothek, „dein Beitrag“).
  */
 export function forgetAllPosts(): void {
   lists.clear();
+  removed.clear();
 }

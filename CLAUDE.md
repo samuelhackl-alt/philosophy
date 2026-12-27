@@ -146,13 +146,18 @@ sich aus (Chromium nach mehrmals Escape ohne Klick dazwischen, „Zurück“ unt
 **Beiträge.** `@/components/post/*`: `PostCard({ post, guest })` (mit Menü „Mehr“), `PostMenu({ post,
 guest })`, `PostActions` (`layout="row" | "grid"`), `PostList({ initial, loadMore, pageHref, guest,
 empty })` (merkt sich Nachgeladenes je `pageHref` im Arbeitsspeicher der Seite, `post-list-memory.ts`: nach
-„Zurück“ ist die Liste so lang wie zuvor, solange die erste Seite gleich beginnt), `EssayMini`, `Rings`, `StatusNote`, `PostTime`. `@/components/social/*`: `FollowButton`,
+„Zurück“ ist die Liste so lang wie zuvor, solange die erste Seite gleich beginnt; für Listen, die am Ende wachsen:
+`keepLoaded` – Nachgeladenes bleibt beim Neuladen vom Server stehen –, `tail={{ label, posts }}` – Beiträge, die schon
+unter „Mehr laden“ stehen, bevor die Liste sie erreicht –, `cardClassName`), `EssayMini`, `Rings`, `StatusNote`, `PostTime`. `@/components/social/*`: `FollowButton`,
 `TopicFollowButton`, `PersonRow`, `useToggle`. `@/components/bubbles/*`: `BubbleField`,
 `TopicBubbles`, `TopicBubblePicker` (legt `<input type="hidden" name="topic">` ins Formular).
 
-**Gespräch.** `@/components/conversation/*`: `Conversation({ post, viewer, replies? })` (Server
+**Gespräch.** `@/components/conversation/*`: `Conversation({ post, viewer, thread? })` (Server
 Component: Antworten, KI-Agent, Antwortleiste bzw. Einladung für Gäste; die Seite braucht
-`chrome="sub"` oder `"bare"`), `ReplyBar`, `ThoughtLens`. `@/components/report/*`: `ReportButton({
+`chrome="sub"` oder `"bare"`), `ReplyBar`, `ThoughtLens`. Antworten kommen in Seiten (`REPLY_PAGE_SIZE`, älteste
+zuerst): `getThread(id, viewer, { replyCursor, withoutEssays })` liefert eine Seite, `replyTotal` (die Zahl in der
+Überschrift – nie die Länge der geladenen Liste) und `ownReplies` (eigene neue Antworten hinter der Seite);
+weiter geht es mit `listReplies()` bzw. `?vor=<cursor>`. Der KI-Agent liest die neuesten (`replies: "latest"`). `@/components/report/*`: `ReportButton({
 targetType: "post" | "user", targetId, subject, guest, as: "button" | "menu" })`, `ReportDialog`.
 `@/components/agent/*`: `AgentPanel` (Rolle wählen, Entwurf, Freigeben / Neu erzeugen / Verwerfen).
 
@@ -172,7 +177,8 @@ beginnen“ – legt erst beim Absenden etwas an), `EssayRow`, `DeleteEssayButto
 `@/components/essay/*`: `ReadingProgress`, `EssayToc`, `EssayMenu`, `ReplikForm`.
 
 **Themen und Köpfe.** `@/components/topic/*`: `TopicRow`, `TopicFollowStats`.
-`@/components/profile/*`: `ProfileStats`, `ProfileMenu`, `FollowList`, `loadProfile()` /
+`@/components/profile/*`: `ProfileStats`, `ProfileMenu`, `FollowList` (seitenweise: `listFollowers()` /
+`listFollowing()` geben `{ people, nextCursor }`, weiter mit `?vor=<cursor>`), `loadProfile()` /
 `requireProfile()` (server-only).
 
 **Suche und Mitteilungen.** `@/components/search/*`: Befehlspalette (`CommandPaletteProvider`
@@ -215,7 +221,7 @@ blendet die Oberfläche alles zu KI aus; jeder Modellaufruf wird in der Transakt
 schreibt die Länge in `X-Media-Length`, woraus `media/content-length` beim Absenden `Content-Length` macht –
 Next.js entfernt den Kopf sonst; höchstens `MAX_UNSHARED_MEDIA` nie geteilte Aufnahmen je Konto; `ffmpegAvailable()`),
 `maintenance` (`runMaintenance()`: stündliche Hausarbeit – nie geteilte Aufnahmen, abgelaufene Sitzungen und Links,
-alte Anwesenheit, Zeilen im KI-Verbrauchsbuch nach 24 Stunden; was nach einer Frist verschwinden soll, kommt dort als weiterer Schritt dazu), `feeds`, `demo`, `mail` (`sendMail()` wartet nicht
+alte Anwesenheit, Zeilen im KI-Verbrauchsbuch nach 24 Stunden; was nach einer Frist verschwinden soll, kommt dort als weiterer Schritt dazu), `feeds` (Feed und Sitemap; die Sitemap nennt je Art die neuesten 2.000 und lässt Beispielprofile samt ihren Beiträgen aus), `demo`, `mail` (`sendMail()` wartet nicht
 auf den Mailserver; `mailCanBeSent()` entscheidet, was die Oberfläche über E-Mails sagt), `startup`
 (`configurationWarnings()`: was an der Einrichtung fehlt, auch ein fehlendes ffmpeg – steht beim Start im Protokoll und oben
 unter /admin; Arbeiten beim Start des Servers: `register()` in `src/instrumentation.ts`). Richtlinien als Daten:
@@ -247,7 +253,8 @@ Content-Security-Policy im Betrieb einen `eval`-Versuch).
 
 **Tests.** Je Bereich eine Datei in `tests/unit` und `tests/e2e`; gemeinsame Hilfen der
 Browser-Tests in `tests/e2e/support.ts` (`signInAs`, `seedDemoContent`, `uniqueName`,
-`watchForProblems`, `makeActionsStale`, `slowActions`, `accountMenu` – der sichtbare Auslöser des Kontomenüs). `npm run test:e2e` startet selbst einen Server mit leerer Datenbank. Gegen ein fertiges Paket:
+`watchForProblems`, `makeActionsStale`, `slowActions`, `accountMenu` – der sichtbare Auslöser des Kontomenüs;
+`insertConversation`, `insertFollows` – lange Gespräche und Listen direkt in der Datenbank, über `tests/e2e/fixtures.ts`). `npm run test:e2e` startet selbst einen Server mit leerer Datenbank. Gegen ein fertiges Paket:
 `E2E_BASE_URL=… E2E_DATA_DIR=… E2E_SERVER_LOG=<Ausgabe des Servers> npx playwright test --trace off`
 (der Server braucht dafür `SESSION_COOKIE_INSECURE=1 MAIL_LOG_LINKS=1`; `mailLink()` liest Links aus E-Mails dann aus dem Protokoll).
 Was im Browser geschieht, gilt erst als geprüft, wenn der Test auch gegen das fertige Paket grün ist: Beim Entwickeln

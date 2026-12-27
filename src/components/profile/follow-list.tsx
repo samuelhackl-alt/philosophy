@@ -1,13 +1,23 @@
+import Link from "next/link";
+
 import { PersonRow } from "@/components/social/person-row";
 import { LinkButton } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { LoadMore } from "@/components/ui/load-more";
 import { formatNumber } from "@/lib/format";
 import type { PersonView } from "@/server/people";
 
 type FollowListProps = {
+  /** die Köpfe dieser Seite der Liste */
   people: PersonView[];
-  /** Zahl aller Einträge; ist sie größer als die Liste, sagt eine Zeile, dass nur die neuesten zu sehen sind */
+  /** Zahl aller Einträge; zeigt die Seite nicht alle, sagt eine Zeile, wie viele es sind */
   total: number;
+  /** Adresse der Liste (ohne Cursor), z. B. `/koepfe/<name>/folgende` */
+  listHref: string;
+  /** Cursor der nächsten Seite (`PeoplePage.nextCursor`); `null`: mit dieser Seite endet die Liste */
+  nextCursor: string | null;
+  /** true, wenn die Seite nicht am Anfang der Liste beginnt (`?vor=<cursor>`) */
+  continued: boolean;
   guest: boolean;
   /** Was die Liste zeigt – wird vorgelesen */
   label: string;
@@ -19,8 +29,19 @@ type FollowListProps = {
   self: boolean;
 };
 
-/** Die Listen „Folgende“ und „Folgt“ eines Profils: Köpfe als Zeilen, jeweils mit „Folgen“. */
-export function FollowList({ people, total, guest, label, emptyTitle, emptyText, profileHref, self }: FollowListProps) {
+/**
+ * Die Listen „Folgende“ und „Folgt“ eines Profils: Köpfe als Zeilen, jeweils mit „Folgen“. Lange
+ * Listen kommen in Seiten; „Mehr laden“ führt zum nächsten Abschnitt (`?vor=<cursor>`, auch ohne Skript).
+ */
+export function FollowList({ people, total, listHref, nextCursor, continued, guest, label, emptyTitle, emptyText, profileHref, self }: FollowListProps) {
+  if (people.length === 0 && continued) {
+    // Ein Cursor hinter dem Ende (die Liste ist inzwischen kürzer) oder aus einem alten Link.
+    return (
+      <EmptyState as="h2" icon="koepfe" title="Hier geht es nicht weiter." text="Diese Stelle in der Liste gibt es nicht mehr.">
+        <LinkButton href={listHref}>Zum Anfang</LinkButton>
+      </EmptyState>
+    );
+  }
   if (people.length === 0) {
     return (
       <EmptyState as="h2" icon="koepfe" title={emptyTitle} text={emptyText}>
@@ -29,17 +50,26 @@ export function FollowList({ people, total, guest, label, emptyTitle, emptyText,
     );
   }
   return (
-    <>
+    <div className="koepfe__paged" id="liste">
+      {continued ? (
+        <p className="koepfe__hint">
+          Du bist weiter hinten in der Liste.{" "}
+          <Link className="link" href={listHref}>
+            Zum Anfang
+          </Link>
+        </p>
+      ) : null}
       <ul className="koepfe__list" aria-label={label}>
         {people.map((person) => (
           <PersonRow key={person.id} person={person} guest={guest} />
         ))}
       </ul>
-      {total > people.length ? (
+      {(continued || nextCursor) && total > people.length ? (
         <p className="koepfe__hint koepfe__hint--end">
-          Zu sehen sind die neuesten {formatNumber(people.length)} von {formatNumber(total)}.
+          {continued ? `Zu sehen sind ${formatNumber(people.length)} weitere von ${formatNumber(total)}.` : `Zu sehen sind die neuesten ${formatNumber(people.length)} von ${formatNumber(total)}.`}
         </p>
       ) : null}
-    </>
+      {nextCursor ? <LoadMore href={`${listHref}?vor=${encodeURIComponent(nextCursor)}#liste`} scroll /> : null}
+    </div>
   );
 }

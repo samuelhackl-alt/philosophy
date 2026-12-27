@@ -18,6 +18,7 @@ import { CONNECTION_FAILED } from "@/lib/submit-failure";
 import { useFormAction } from "@/lib/use-form-action";
 import type { PostView } from "@/server/posts/types";
 
+import { forgetPost } from "./post-list-memory";
 import { afterDeleteHref, canExpandToEssay, deletedMessage, postNoun } from "./post-menu-rules";
 
 type PostMenuProps = {
@@ -97,6 +98,8 @@ export function PostMenu({ post, guest = false, className }: PostMenuProps) {
         toast(deletedMessage(post), { tone: "success" });
         // Auf der Seite des Beitrags selbst geht es weiter zum Gespräch davor oder in den Denkraum;
         // in einer Liste verschwindet der Beitrag an Ort und Stelle.
+        // Listen, die Nachgeladenes behalten oder sich für „Zurück“ etwas merken, zeigen ihn nicht wieder.
+        forgetPost(post.id);
         const next = afterDeleteHref(post, pathname);
         if (next) router.replace(next);
         else router.refresh();

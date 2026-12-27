@@ -22,6 +22,10 @@
   padding-top: 16px;
   border-top: 1px solid var(--line);
 }
+/* „Mehr laden“ in „Folgende“ und „Folgt“ springt an den Anfang des nächsten Abschnitts (#liste). */
+.koepfe__paged {
+  scroll-margin-top: calc(var(--topbar-h) + 12px);
+}
 .koepfe__list .kopf,
 .koepfe__suggest .kopf {
   min-height: 68px;

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 
 import { expect, test } from "@playwright/test";
 
-import { dataDir, seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
+import { dataDir, insertFollows, seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
 
 /**
  * Themen und Köpfe: einem Thema folgen und es zuerst finden, Beiträge nach Resonanz ordnen,
@@ -147,6 +147,55 @@ test("einem Kopf auf dem Profil folgen: die Zahl der Folgenden geht mit", async 
   expectNoProblems(problems);
 });
 
+test("lange Listen „Folgende“ und „Folgt“ gehen mit „Mehr laden“ weiter und bleiben aus dem Suchindex", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  const me = uniqueName("beliebt");
+  await signInAs(context, me);
+  // 60 Folgende: eine volle Seite (50) und zehn dahinter. Wer zuletzt dazukam, steht vorn.
+  const followers = insertFollows(me, "folgende", 60);
+  const following = insertFollows(me, "folgt", 55);
+  const names = () => page.locator(".koepfe__list .kopf > a").evaluateAll((links) => links.map((link) => (link.getAttribute("href") ?? "").replace("/koepfe/", "")));
+
+  await page.goto(`/koepfe/${me}`);
+  await expect(page.locator('.profil [data-stat="folgende"] .num')).toHaveText("60");
+  await page.locator('.profil a[data-stat="folgende"]').click();
+  await expect(page.getByRole("heading", { level: 1, name: "Folgende" })).toBeVisible();
+  // Dünne Listen von Namen gehören nicht in Suchmaschinen; den Profilen darin dürfen sie folgen.
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, follow");
+  await expect(page.locator(".koepfe__list .kopf")).toHaveCount(50);
+  expect(await names()).toEqual(followers.slice(0, 50));
+  await expect(page.getByText("Zu sehen sind die neuesten 50 von 60.")).toBeVisible();
+
+  // „Mehr laden“ führt zum nächsten Abschnitt – an dessen Anfang, nicht an sein Ende.
+  await page.getByRole("link", { name: "Mehr laden" }).click();
+  await expect(page).toHaveURL(new RegExp(`/koepfe/${me}/folgende\\?vor=\\d+_[a-z0-9]+#liste$`));
+  await expect(page.locator(".koepfe__list .kopf")).toHaveCount(10);
+  expect(await names()).toEqual(followers.slice(50));
+  await expect(page.getByText("Zu sehen sind 10 weitere von 60.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Mehr laden" })).toHaveCount(0);
+  await expect(page.locator(".koepfe__list .kopf").first()).toBeInViewport();
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, follow");
+  await page.getByRole("link", { name: "Zum Anfang" }).click();
+  await expect(page).toHaveURL(new RegExp(`/koepfe/${me}/folgende$`));
+  await expect(page.locator(".koepfe__list .kopf")).toHaveCount(50);
+
+  // „Folgt“ genauso; jede Zeile sagt hier „Du folgst …“.
+  await page.goto(`/koepfe/${me}/folgt`);
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, follow");
+  expect(await names()).toEqual(following.slice(0, 50));
+  await expect(page.locator(".koepfe__list").getByRole("button", { name: /^Du folgst / })).toHaveCount(50);
+  await page.getByRole("link", { name: "Mehr laden" }).click();
+  await expect(page.locator(".koepfe__list .kopf")).toHaveCount(5);
+  expect(await names()).toEqual(following.slice(50));
+
+  // Ein Cursor hinter dem Ende: ein Hinweis und der Weg zurück, kein Fehler.
+  await page.goto(`/koepfe/${me}/folgt?vor=1_aaaaaaaa`);
+  await expect(page.getByRole("heading", { name: "Hier geht es nicht weiter." })).toBeVisible();
+  await page.getByRole("link", { name: "Zum Anfang" }).click();
+  await expect(page.locator(".koepfe__list .kopf")).toHaveCount(50);
+  expectNoProblems(problems);
+});
+
 test("die Reiter eines Profils zeigen Thinkles, Essays und Antworten", async ({ page }) => {
   const problems = watchForProblems(page);
   await page.goto(`/koepfe/${KOPF.username}`);
@@ -221,7 +270,14 @@ test("„Mehr laden“ bei den Köpfen", async ({ page, context }) => {
   await expect.poll(() => rows.count()).toBeGreaterThan(20);
   // Ab der zweiten Seite nicht mehr: Sie folgen den Links zu den Profilen, nehmen die längere Liste aber nicht auf.
   await expect(robots).toHaveAttribute("content", "noindex, follow");
-  await expect(page.locator('head link[rel="canonical"]')).toHaveAttribute("href", /\/koepfe$/);
+  // Die Adresse für Suchmaschinen prüfen wir am frisch geladenen Dokument – so, wie ein Suchroboter es bekommt.
+  // (Nach einem Wechsel im Browser lässt React die Angabe der vorigen Seite manchmal zusätzlich im Kopf stehen.)
+  await page.reload();
+  await expect(rows.nth(20)).toBeVisible();
+  await expect(robots).toHaveAttribute("content", "noindex, follow");
+  const canonical = page.locator('head link[rel="canonical"]');
+  await expect(canonical).toHaveCount(1);
+  await expect(canonical).toHaveAttribute("href", /\/koepfe$/);
 
   // Weiter als Seite zehn (200 Köpfe) geht es nicht: eine größere Zahl zeigt dasselbe wie die zehnte.
   await page.goto("/koepfe?sort=neu&seite=9999");

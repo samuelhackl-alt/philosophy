@@ -1,10 +1,13 @@
+import Link from "next/link";
+
+import { loadRepliesPage } from "@/app/_actions/stream";
 import { AgentPanel } from "@/components/agent/agent-panel";
-import { PostCard } from "@/components/post/post-card";
+import { PostList } from "@/components/post/post-list";
 import { LoginPrompt } from "@/components/ui/login-prompt";
 import { formatNumber } from "@/lib/format";
 import { agentQuota, aiEnabled, getOpenAgentDraft } from "@/server/ai";
 import type { Viewer } from "@/server/auth/viewer";
-import { getThread } from "@/server/posts/queries";
+import { type Thread, getThread } from "@/server/posts/queries";
 import type { PostView } from "@/server/posts/types";
 
 import { ReplyBar } from "./reply-bar";
@@ -15,10 +18,10 @@ type ConversationProps = {
   /** wer schaut (`getViewer()`); `null` für Gäste */
   viewer: Pick<Viewer, "id" | "isAdmin" | "displayName" | "avatarVersion"> | null;
   /**
-   * Die direkten Antworten, falls die Seite sie schon geladen hat (`getThread(...).replies`).
-   * Ohne Angabe lädt das Gespräch sie selbst.
+   * Das Gespräch, falls die Seite es schon geladen hat (`getThread(...)`; für einen Essay mit
+   * `withoutEssays`). Ohne Angabe lädt das Gespräch die erste Seite der Antworten selbst.
    */
-  replies?: PostView[];
+  thread?: Pick<Thread, "replies" | "replyCursor" | "repliesContinued" | "ownReplies" | "replyTotal">;
 };
 
 /**
@@ -28,34 +31,59 @@ type ConversationProps = {
  * Leiste die Einladung zum Konto. Antworten in Form eines Essays (Repliken) erscheinen mit
  * Titel und Lesezeit.
  *
+ * Lange Gespräche kommen in Seiten (`REPLY_PAGE_SIZE`): Die Überschrift nennt die Zahl aller
+ * Antworten, „Mehr laden“ holt die nächsten. Was die schauende Person gerade selbst geantwortet
+ * hat, steht in jedem Fall da – unter „Mehr laden“, bis die Liste es erreicht.
+ *
  *   <Conversation post={post} viewer={viewer} />
  *
  * Die Seite, die das Gespräch zeigt, sollte `chrome="sub"` verwenden: am iPhone dockt die
  * Antwortleiste unten an.
  */
-export function Conversation({ post, viewer, replies }: ConversationProps) {
+export function Conversation({ post, viewer, thread }: ConversationProps) {
   const viewerRef = viewer ? { id: viewer.id, isAdmin: viewer.isAdmin } : null;
-  const answers = replies ?? getThread(post.id, viewerRef)?.replies ?? [];
+  const isEssay = post.kind === "essay";
+  // Unter einem Essay stehen Repliken in einer eigenen Liste; das Gespräch zählt und zeigt sie nicht.
+  const loaded = thread ?? getThread(post.id, viewerRef, { withoutEssays: isEssay });
+  const answers = loaded?.replies ?? [];
+  const own = loaded?.ownReplies ?? [];
+  const total = Math.max(loaded?.replyTotal ?? 0, answers.length + own.length);
   const open = post.status === "published";
   const guest = !viewer;
-  const isEssay = post.kind === "essay";
   const withAgent = open && viewer !== null && aiEnabled();
 
   return (
     <section className="conv" id="antworten" aria-labelledby="antworten-titel">
       <header className="conv__head">
         <h2 className="conv__title" id="antworten-titel">
-          Antworten {answers.length > 0 ? <span className="num">{formatNumber(answers.length)}</span> : null}
+          Antworten {total > 0 ? <span className="num">{formatNumber(total)}</span> : null}
         </h2>
-        {answers.length > 1 ? <span className="conv__sort">im Verlauf</span> : null}
+        {total > 1 ? <span className="conv__sort">im Verlauf</span> : null}
       </header>
 
+      {loaded?.repliesContinued ? (
+        <p className="conv__where">
+          Du bist weiter hinten im Gespräch.{" "}
+          <Link className="link" href={`${post.href}#antworten`}>
+            Zum Anfang
+          </Link>
+        </p>
+      ) : null}
+
       {answers.length > 0 ? (
-        <div className="conv__list">
-          {answers.map((answer) => (
-            <PostCard key={answer.id} post={answer} guest={guest} className="post--answer" />
-          ))}
-        </div>
+        <PostList
+          // Dieselbe Liste über jedes Neuladen hinweg, solange sie gleich beginnt – eine andere Stelle im Gespräch ist eine neue.
+          key={`${post.id}:${loaded?.repliesContinued ? answers[0]?.id : ""}`}
+          initial={{ posts: answers, nextCursor: loaded?.replyCursor ?? null }}
+          loadMore={loadRepliesPage.bind(null, post.id, isEssay)}
+          pageHref={`${post.href}#antworten`}
+          guest={guest}
+          label="Antworten im Verlauf"
+          className="conv__list"
+          cardClassName="post--answer"
+          keepLoaded
+          tail={own.length > 0 ? { label: "Zuletzt von dir", posts: own } : undefined}
+        />
       ) : (
         <p className="conv__empty">
           {open

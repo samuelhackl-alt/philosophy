@@ -117,7 +117,8 @@ describe("Prompt der KI-Agenten", () => {
   it("kürzt lange Gespräche sinnvoll und sagt dem Modell, was fehlt", () => {
     const ancestors = Array.from({ length: 20 }, (_, index) => post(`a${index}`, `u${index % 3}`, `Vorgänger ${index}`));
     const replies = Array.from({ length: 30 }, (_, index) => post(`r${index}`, `u${index % 4}`, `Antwort ${index}`));
-    const thread: Thread = { post: post("p", "u1", "x".repeat(2000)), ancestors, replies, parentRemoved: false, parentHidden: false, root: null };
+    const paging = { replyCursor: null, repliesContinued: false, ownReplies: [] };
+    const thread: Thread = { post: post("p", "u1", "x".repeat(2000)), ancestors, replies, replyTotal: 30, ...paging, parentRemoved: false, parentHidden: false, root: null };
 
     const input = threadToAgentInput(thread, { role: "zusammenfassung" });
     expect(input.omittedAncestors).toBe(20 - PROMPT_LIMITS.ancestors);
@@ -143,11 +144,17 @@ describe("Prompt der KI-Agenten", () => {
     expect(user).not.toContain("Name u1");
     expect(user).not.toContain("konto-u1");
     expect(user.length).toBeLessThan(PROMPT_LIMITS.entryChars * 22 + 4000);
+
+    // Ein sehr langes Gespräch: geladen sind nur die neuesten Antworten, gezählt werden alle.
+    const long = threadToAgentInput({ ...thread, replies: replies.slice(-PROMPT_LIMITS.replies), replyTotal: 729 }, { role: "zusammenfassung" });
+    expect(long.entries.at(-1)!.body).toBe("Antwort 29");
+    expect(long.omittedReplies).toBe(729 - PROMPT_LIMITS.replies);
+    expect(buildAgentPrompt(long).user).toContain(`Es gibt ${729 - PROMPT_LIMITS.replies} weitere, ältere Antworten`);
   });
 
   it("stellt einen gebrochenen Gesprächsanfang voran und kürzt lange Essays", () => {
     const essay = post("e", "u1", "Auszug", { kind: "essay", essay: { slug: "s", title: "Titel <eins>", subtitle: "", readingMinutes: 9 } });
-    const thread: Thread = { post: essay, ancestors: [], replies: [], parentRemoved: false, parentHidden: false, root: post("w", "u2", "Der Anfang") };
+    const thread: Thread = { post: essay, ancestors: [], replies: [], replyCursor: null, repliesContinued: false, ownReplies: [], replyTotal: 0, parentRemoved: false, parentHidden: false, root: post("w", "u2", "Der Anfang") };
     const input = threadToAgentInput(thread, { role: "gegenrede", essayText: "Satz. ".repeat(10_000) });
     expect(input.entries.map((item) => item.position)).toEqual(["anfang", "bezug"]);
     const { user } = buildAgentPrompt(input);

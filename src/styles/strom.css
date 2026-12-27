@@ -10,6 +10,13 @@
 .stream > .post:first-child {
   border-top: 0;
 }
+/* Unter „Mehr laden“: Beiträge, die schon dastehen, bevor die Liste bis zu ihnen reicht
+   (die eigene neue Antwort am Ende eines langen Gesprächs). */
+.stream__taillabel {
+  padding: 14px 0 8px;
+  color: var(--ink-3);
+  font: 400 var(--t-s) / 1.3 var(--font-ui);
+}
 .post__head {
   display: flex;
   align-items: center;

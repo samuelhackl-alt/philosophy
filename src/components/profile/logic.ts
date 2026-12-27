@@ -22,6 +22,15 @@ export const PEOPLE_PAGE_SIZE = 20;
  */
 export const PEOPLE_MAX_PAGE = 10;
 
+/**
+ * `?vor=` der Listen „Folgende“ und „Folgt“: nur die Form, die diese Listen selbst ausgeben –
+ * „<Zeitpunkt des Folgens>_<Kennung des Kontos>“. Alles andere zählt als „von vorn“.
+ */
+export function parseFollowCursor(value: string | undefined): string | null {
+  if (!value) return null;
+  return /^\d{1,16}_[a-z0-9]{6,40}$/.test(value) ? value : null;
+}
+
 /** `?seite=` der Köpfe: eine ganze Zahl ab 1, begrenzt. */
 export function parsePeoplePage(value: string | undefined): number {
   if (!value || !/^\d{1,4}$/.test(value)) return 1;

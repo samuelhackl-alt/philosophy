@@ -56,6 +56,23 @@ export function seedDemoContent(): void {
 }
 
 /**
+ * Legt ein langes Gespräch direkt in der Datenbank des getesteten Servers an: eine Thinkle von
+ * `author` und `replies` Antworten von `replier` darauf („Antwort 1 von …“ ist die älteste). Die
+ * Konten entstehen dabei, falls es sie noch nicht gibt.
+ */
+export function insertConversation(options: { author: string; replier: string; replies: number }): { rootId: string; replyIds: string[] } {
+  return JSON.parse(runScript("tests/e2e/fixtures.ts", ["conversation", options.author, options.replier, String(options.replies)])) as { rootId: string; replyIds: string[] };
+}
+
+/**
+ * Legt `count` neue Konten an, die `username` folgen (`folgende`) oder denen `username` folgt
+ * (`folgt`). Gibt ihre Benutzernamen in der Reihenfolge der Liste zurück: wer zuletzt dazukam, zuerst.
+ */
+export function insertFollows(username: string, side: "folgende" | "folgt", count: number): string[] {
+  return (JSON.parse(runScript("tests/e2e/fixtures.ts", ["follows", username, side, String(count)])) as { usernames: string[] }).usernames;
+}
+
+/**
  * Der Pfad des Links aus einer E-Mail der Plattform. Beim Entwickeln zeigt die Seite den Link als
  * Hilfe an (`data-testid="dev-link"`). Im Betrieb erscheint er dort nie; ohne Mailversand steht die
  * Nachricht dann nur im Protokoll des Servers. Läuft der Test gegen ein fertiges Paket, liest er

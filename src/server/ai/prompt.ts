@@ -132,7 +132,8 @@ export function threadToAgentInput(
     role: options.role,
     entries,
     omittedAncestors: before.length - keptBefore.length,
-    omittedReplies: thread.replies.length - keptReplies.length,
+    // Gezählt wird gegen alle Antworten des Gesprächs, nicht nur gegen die geladenen.
+    omittedReplies: Math.max(thread.replyTotal, thread.replies.length) - keptReplies.length,
     attempt: options.attempt ?? 1,
     previousDraft: options.previousDraft,
   };

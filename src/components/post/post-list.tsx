@@ -8,10 +8,10 @@ import { useLoginPrompt } from "@/components/ui/login-prompt-dialog";
 import { Notice } from "@/components/ui/notice";
 import type { ActionResult } from "@/lib/action-result";
 import { plural } from "@/lib/format";
-import type { PostPage } from "@/server/posts/types";
+import type { PostPage, PostView } from "@/server/posts/types";
 
 import { PostCard } from "./post-card";
-import { recallPosts, rememberPosts } from "./post-list-memory";
+import { keepLoadedPosts, recallPosts, rememberPosts } from "./post-list-memory";
 
 type PostListProps = {
   /** Die erste Seite, vom Server geladen. */
@@ -24,8 +24,8 @@ type PostListProps = {
   loadMore?: (cursor: string) => Promise<ActionResult<PostPage>>;
   /**
    * Adresse dieser Liste, z. B. `/?tab=neu`. Damit ist „Mehr laden“ auch ohne Skript ein Link:
-   * er hängt den Cursor als `vor=<cursor>` an, und die Seite zeigt dann ab dort. Ohne Angabe
-   * ist „Mehr laden“ ein Knopf.
+   * er hängt den Cursor als `vor=<cursor>` an, und die Seite zeigt dann ab dort. Ein Anker am Ende
+   * (`/t/<id>#antworten`) bleibt am Ende stehen. Ohne Angabe ist „Mehr laden“ ein Knopf.
    */
   pageHref?: string;
   /** true für Gäste: Resonanz und Bibliothek öffnen die Einladung zum Konto */
@@ -35,6 +35,19 @@ type PostListProps = {
   /** Inhalt für die leere Liste (z. B. <EmptyState>) */
   empty?: ReactNode;
   className?: string;
+  /** Klasse für jede Karte, z. B. `post--answer` im Gespräch */
+  cardClassName?: string;
+  /**
+   * Für Listen, die am Ende wachsen (Antworten im Verlauf): Kommt die erste Seite neu vom Server
+   * und beginnt wie zuvor, bleibt Nachgeladenes stehen – wer antwortet, verliert seine Stelle nicht.
+   */
+  keepLoaded?: boolean;
+  /**
+   * Beiträge, die schon zu sehen sein sollen, bevor die Liste bis zu ihnen reicht (die eigene neue
+   * Antwort am Ende eines langen Gesprächs). Sie stehen unter „Mehr laden“ in einem eigenen
+   * Abschnitt mit dieser Überschrift – und nur, solange die Liste sie nicht selbst enthält.
+   */
+  tail?: { label: string; posts: PostView[] };
 };
 
 const OFFLINE = "Mehr ließ sich gerade nicht laden. Prüf deine Verbindung und versuch es noch einmal.";
@@ -67,7 +80,7 @@ export function useJumpToRestoredPosition(restored: boolean): void {
  * Nachgeladenes bleibt gemerkt (post-list-memory.ts): wer einen Beitrag öffnet und zurückgeht,
  * findet die Liste so lang wie zuvor und landet wieder an seiner Stelle.
  */
-export function PostList({ initial, loadMore, pageHref, guest = false, label = "Strom", empty, className }: PostListProps) {
+export function PostList({ initial, loadMore, pageHref, guest = false, label = "Strom", empty, className, cardClassName, keepLoaded = false, tail }: PostListProps) {
   const memoryKey = pageHref ?? label;
   const [state, setState] = useState(() => {
     // Zurück auf der Seite: beginnt die erste Seite wie zuvor, stehen die nachgeladenen Karten
@@ -82,9 +95,11 @@ export function PostList({ initial, loadMore, pageHref, guest = false, label = "
   const loading = useRef(false);
   const askLogin = useLoginPrompt();
 
-  // Eine neue erste Seite vom Server (anderer Reiter, neu geladen) ersetzt alles Nachgeladene.
+  // Eine neue erste Seite vom Server (anderer Reiter, neu geladen) ersetzt alles Nachgeladene –
+  // außer die Liste wächst nur am Ende (`keepLoaded`) und beginnt noch genauso: dann bleibt es stehen.
   if (state.from !== initial) {
-    setState({ posts: initial.posts, cursor: initial.nextCursor, from: initial, restored: false });
+    const kept = keepLoaded ? keepLoadedPosts(state.posts, initial) : null;
+    setState(kept ? { posts: kept, cursor: state.cursor, from: initial, restored: false } : { posts: initial.posts, cursor: initial.nextCursor, from: initial, restored: false });
     setError(null);
     setStatus("");
   }
@@ -137,23 +152,30 @@ export function PostList({ initial, loadMore, pageHref, guest = false, label = "
     }
   }
 
-  if (state.posts.length === 0) return <>{empty ?? null}</>;
+  // Was die Liste schon selbst zeigt, steht nicht noch einmal darunter.
+  const shown = new Set(state.posts.map((post) => post.id));
+  const tailPosts = tail ? tail.posts.filter((post) => !shown.has(post.id)) : [];
+
+  if (state.posts.length === 0 && tailPosts.length === 0) return <>{empty ?? null}</>;
 
   const hasMore = Boolean(state.cursor && loadMore);
   const moreClass = buttonClass({ variant: "secondary" });
+  // Der Cursor kommt in die Adresse, ein Anker bleibt dahinter.
+  const [pagePath = "", pageAnchor] = (pageHref ?? "").split("#");
+  const moreHref = `${pagePath}${pagePath.includes("?") ? "&" : "?"}vor=${encodeURIComponent(state.cursor ?? "")}${pageAnchor ? `#${pageAnchor}` : ""}`;
 
   return (
     <>
       <section className={cx("stream", className)} aria-label={label}>
         {state.posts.map((post) => (
-          <PostCard key={post.id} post={post} guest={guest} />
+          <PostCard key={post.id} post={post} guest={guest} className={cardClassName} />
         ))}
       </section>
       {error ? <Notice tone="error">{error}</Notice> : null}
       {hasMore ? (
         <div className="loadmore">
           {pageHref ? (
-            <a className={moreClass} href={`${pageHref}${pageHref.includes("?") ? "&" : "?"}vor=${encodeURIComponent(state.cursor ?? "")}`} aria-busy={busy || undefined} onClick={more}>
+            <a className={moreClass} href={moreHref} aria-busy={busy || undefined} onClick={more}>
               Mehr laden
             </a>
           ) : (
@@ -162,6 +184,14 @@ export function PostList({ initial, loadMore, pageHref, guest = false, label = "
             </button>
           )}
         </div>
+      ) : null}
+      {tail && tailPosts.length > 0 ? (
+        <section className={cx("stream", "stream--tail", className)} aria-label={tail.label}>
+          <p className="stream__taillabel">{tail.label}</p>
+          {tailPosts.map((post) => (
+            <PostCard key={post.id} post={post} guest={guest} className={cardClassName} />
+          ))}
+        </section>
       ) : null}
       <p className="visually-hidden" role="status">
         {status}

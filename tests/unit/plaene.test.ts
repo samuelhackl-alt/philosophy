@@ -4,9 +4,9 @@ import { db, getSqlite, schema } from "@/db";
 import { deleteAccount } from "@/server/auth/accounts";
 import { findPlayableMedia } from "@/server/media/access";
 import { listNotifications, unreadNotificationCount } from "@/server/notifications";
-import { listPeople, setFollow, suggestPeople, updateProfile } from "@/server/people";
+import { listFollowers, listFollowing, listPeople, setFollow, suggestPeople, updateProfile } from "@/server/people";
 import { createThinkle, deletePost, hidePost, setResonance, unhidePost } from "@/server/posts/mutations";
-import { countRepliken, getFeaturedEssay, getThread, listByAuthor, listByTopic, listStream } from "@/server/posts/queries";
+import { countRepliken, getFeaturedEssay, getThread, listByAuthor, listByTopic, listReplies, listStream } from "@/server/posts/queries";
 import { listTopicRefs, listTopics, mostActiveInTopic, setTopicFollow } from "@/server/topics";
 
 import { makeMedia, makeUser } from "../helpers/factories";
@@ -185,6 +185,17 @@ describe("Pläne der heißen Abfragen", () => {
   it("Gespräch, Repliken, Profil", () => {
     expect(problemsIn(plansOf(() => expect(getThread(firstPost, null)?.replies.length).toBe(1)))).toEqual([]);
     expect(problemsIn(plansOf(() => countRepliken(firstPost)))).toEqual([]);
+    // Lange Gespräche: die nächste Seite („Mehr laden“), die eigenen neuen Antworten dahinter, die neuesten für den KI-Agenten.
+    const replies = plansOf(() => {
+      expect(listReplies({ postId: firstPost, viewer: emil, cursor: "1_aaaaaaaa", limit: 1 }).posts).toHaveLength(1);
+      expect(getThread(firstPost, emil, { replyLimit: 1 })?.replyTotal).toBe(1);
+      expect(getThread(firstPost, null, { replies: "latest", replyLimit: 12, withoutEssays: true })?.replies).toHaveLength(1);
+    });
+    expect(problemsIn(replies)).toEqual([]);
+    // Jede davon beginnt bei den Antworten auf diesen einen Beitrag.
+    for (const plan of replies.filter((entry) => /"posts"\."reply_to_id" = \?/.test(entry.sql) && !/count\(\*\)/.test(entry.sql))) {
+      expect(plan.steps.join("\n")).toMatch(/SEARCH posts USING INDEX posts_reply_(status|to)_idx \(reply_to_id=\?/);
+    }
     for (const tab of ["thinkles", "antworten", "essays"] as const) {
       expect(problemsIn(plansOf(() => listByAuthor({ authorId: helene.id, tab, viewer: null })))).toEqual([]);
     }
@@ -205,6 +216,16 @@ describe("Pläne der heißen Abfragen", () => {
     for (const sort of ["aktiv", "folgende", "neu"] as const) {
       expect(problemsIn(plansOf(() => expect(listPeople({ viewerId: null, sort }).length).toBe(3)))).toEqual([]);
     }
+    // „Folgende“ und „Folgt“, auch mit Cursor: über die Zeilen dieser einen Beziehung.
+    const lists = plansOf(() => {
+      expect(listFollowers(helene.id, null).people).toHaveLength(1);
+      expect(listFollowing(emil.id, emil.id, { cursor: "99999999999999_zzzzzzzz" }).people).toHaveLength(1);
+    });
+    expect(problemsIn(lists)).toEqual([]);
+    expect(lists.filter((plan) => /FROM follows rel/.test(plan.sql)).map((plan) => plan.steps.find((step) => /\brel\b/.test(step)))).toEqual([
+      expect.stringContaining("SEARCH rel USING INDEX follows_followee_idx (followee_id=?)"),
+      expect.stringContaining("SEARCH rel USING"),
+    ]);
     expect(problemsIn(plansOf(() => suggestPeople(null, 3)))).toEqual([]);
     expect(problemsIn(plansOf(() => suggestPeople(emil.id, 3)))).toEqual([]);
   });

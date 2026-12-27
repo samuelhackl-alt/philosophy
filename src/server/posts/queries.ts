@@ -132,8 +132,19 @@ export type Thread = {
   post: PostView;
   /** vom Anfang des Gesprächs bis zum direkt beantworteten Beitrag */
   ancestors: PostView[];
-  /** direkte Antworten, älteste zuerst */
+  /** direkte Antworten, älteste zuerst – eine Seite davon (siehe `ThreadOptions`) */
   replies: PostView[];
+  /** Cursor für die Antworten nach dieser Seite (`listReplies`); `null`: mit dieser Seite endet das Gespräch */
+  replyCursor: string | null;
+  /** true, wenn die Seite nicht mit der ersten Antwort beginnt (ein Cursor aus `?vor=` galt) */
+  repliesContinued: boolean;
+  /**
+   * Eigene Antworten der schauenden Person aus den letzten 24 Stunden, die erst hinter dieser Seite
+   * kämen (im Verlauf, höchstens fünf): Wer gerade geantwortet hat, sieht seine Antwort sofort.
+   */
+  ownReplies: PostView[];
+  /** So viele direkte Antworten gibt es insgesamt – die Zahl, die über dem Gespräch steht. */
+  replyTotal: number;
   /** true, wenn dies eine Antwort ist, deren Bezug gelöscht wurde */
   parentRemoved: boolean;
   /**
@@ -145,7 +156,96 @@ export type Thread = {
   root: PostView | null;
 };
 
-export function getThread(postId: string, viewer: ViewerRef, replyLimit = 200): Thread | null {
+/** So viele Antworten zeigt ein Gespräch je Seite; „Mehr laden“ holt die nächste. */
+export const REPLY_PAGE_SIZE = 50;
+/** So viele eigene neue Antworten stehen höchstens schon da, bevor ihre Seite geladen ist. */
+const OWN_REPLY_LIMIT = 5;
+
+/** Direkte, öffentlich sichtbare Antworten auf einen Beitrag; auf Wunsch ohne Repliken (Essays als Antwort). */
+function repliesTo(postId: string, withoutEssays: boolean | undefined): SQL | undefined {
+  return and(eq(posts.replyToId, postId), isPublic, withoutEssays ? ne(posts.kind, "essay") : undefined);
+}
+
+/** Die Form des Cursors nach Zeit: „<Zeitpunkt>_<Kennung>“. */
+const TIME_CURSOR = /^(\d{1,16})_([a-z0-9]{6,40})$/;
+
+/** „später im Verlauf als …“: nach Zeitpunkt, bei gleichem Zeitpunkt nach Kennung. */
+function laterThan(time: number, id: string): SQL | undefined {
+  return or(gt(posts.publishedAt, time), and(eq(posts.publishedAt, time), gt(posts.id, id)));
+}
+
+type ReplyListOptions = {
+  postId: string;
+  viewer: ViewerRef;
+  /** Cursor der vorigen Seite; ohne Angabe (oder in anderer Form) beginnt die Liste bei der ersten Antwort */
+  cursor?: string | null;
+  limit?: number;
+  /** Repliken weglassen – die Leseansicht eines Essays führt sie in einer eigenen Liste */
+  withoutEssays?: boolean;
+};
+
+/**
+ * Eine Seite der direkten Antworten auf einen Beitrag, im Verlauf (älteste zuerst). Der Cursor ist
+ * „<Zeitpunkt>_<Kennung>“ der letzten gezeigten Antwort – dieselbe Form wie bei den Strömen, nur
+ * geht es hier vorwärts in der Zeit.
+ */
+export function listReplies(options: ReplyListOptions): PostPage {
+  const size = clampLimit(options.limit ?? REPLY_PAGE_SIZE);
+  const match = options.cursor?.match(TIME_CURSOR);
+  const rows = selectPosts()
+    .where(and(repliesTo(options.postId, options.withoutEssays), match ? laterThan(Number(match[1]), match[2]!) : undefined))
+    .orderBy(asc(posts.publishedAt), asc(posts.id))
+    .limit(size + 1)
+    .all();
+  const page = rows.slice(0, size);
+  const last = page[page.length - 1];
+  return {
+    posts: hydratePosts(page, options.viewer),
+    nextCursor: rows.length > size && last ? `${last.publishedAt ?? last.createdAt}_${last.id}` : null,
+  };
+}
+
+/** Die neuesten direkten Antworten, trotzdem im Verlauf (älteste zuerst) – das liest der KI-Agent. */
+function listLatestReplies(postId: string, viewer: ViewerRef, limit: number, withoutEssays: boolean | undefined): PostView[] {
+  const rows = selectPosts()
+    .where(repliesTo(postId, withoutEssays))
+    .orderBy(desc(posts.publishedAt), desc(posts.id))
+    .limit(limit)
+    .all();
+  return hydratePosts(rows.reverse(), viewer);
+}
+
+/**
+ * Eigene Antworten aus den letzten 24 Stunden, die im Verlauf erst nach `last` kommen (höchstens
+ * fünf, älteste zuerst). Ein langes Gespräch zeigt sie unter „Mehr laden“: Die Antwort, die jemand
+ * gerade gesendet hat, steht sonst auf einer Seite, die noch nicht geladen ist.
+ */
+function listOwnRepliesAfter(postId: string, viewer: NonNullable<ViewerRef>, last: PostView, withoutEssays: boolean | undefined, now: number): PostView[] {
+  const rows = selectPosts()
+    .where(and(repliesTo(postId, withoutEssays), eq(posts.authorId, viewer.id), gt(posts.publishedAt, now - DAY), laterThan(last.publishedAt, last.id)))
+    .orderBy(desc(posts.publishedAt), desc(posts.id))
+    .limit(OWN_REPLY_LIMIT)
+    .all();
+  return hydratePosts(rows.reverse(), viewer);
+}
+
+export type ThreadOptions = {
+  /**
+   * Welche Antworten mitkommen: `first` (Standard) – die erste Seite im Verlauf bzw. die Seite nach
+   * `replyCursor`; `latest` – die neuesten (für den KI-Agenten, der an das Ende des Gesprächs
+   * anschließt); `none` – keine (wer nur wissen will, ob es den Beitrag gibt).
+   */
+  replies?: "first" | "latest" | "none";
+  /** Cursor aus `?vor=` bzw. von „Mehr laden“ */
+  replyCursor?: string | null;
+  /** so viele Antworten höchstens (Standard: `REPLY_PAGE_SIZE`) */
+  replyLimit?: number;
+  /** Repliken weglassen (Leseansicht eines Essays) */
+  withoutEssays?: boolean;
+  now?: number;
+};
+
+export function getThread(postId: string, viewer: ViewerRef, options: ThreadOptions = {}): Thread | null {
   const post = getPost(postId, viewer);
   if (!post) return null;
 
@@ -165,11 +265,25 @@ export function getThread(postId: string, viewer: ViewerRef, replyLimit = 200): 
     parentId = parent.replyToId;
   }
 
-  const replyRows = selectPosts()
-    .where(and(eq(posts.replyToId, postId), isPublic))
-    .orderBy(asc(posts.publishedAt), asc(posts.id))
-    .limit(replyLimit)
-    .all();
+  const mode = options.replies ?? "first";
+  const { withoutEssays } = options;
+  let page: PostPage = { posts: [], nextCursor: null };
+  let repliesContinued = false;
+  let ownReplies: PostView[] = [];
+  if (mode === "latest") {
+    page = { posts: listLatestReplies(postId, viewer, clampLimit(options.replyLimit ?? REPLY_PAGE_SIZE), withoutEssays), nextCursor: null };
+  } else if (mode === "first") {
+    const list = (cursor: string | null) => listReplies({ postId, viewer, cursor, limit: options.replyLimit, withoutEssays });
+    if (options.replyCursor && TIME_CURSOR.test(options.replyCursor)) {
+      page = list(options.replyCursor);
+      repliesContinued = page.posts.length > 0;
+    }
+    // Ohne Cursor – oder mit einem, hinter dem nichts (mehr) kommt: von vorn.
+    if (!repliesContinued) page = list(null);
+    const last = page.posts[page.posts.length - 1];
+    // Nur wenn es hinter dieser Seite weitergeht, kann dort etwas Eigenes verborgen sein.
+    if (viewer && last && page.nextCursor) ownReplies = listOwnRepliesAfter(postId, viewer, last, withoutEssays, options.now ?? Date.now());
+  }
 
   const firstKnown = ancestors[0] ?? post;
   const root =
@@ -178,7 +292,12 @@ export function getThread(postId: string, viewer: ViewerRef, replyLimit = 200): 
   return {
     post,
     ancestors,
-    replies: hydratePosts(replyRows, viewer),
+    replies: page.posts,
+    replyCursor: page.nextCursor,
+    repliesContinued,
+    ownReplies,
+    // Dieselbe Zahl wie am Beitrag selbst (`replyCount`); ohne Repliken, wenn sie hier nicht mitzählen.
+    replyTotal: Math.max(0, post.replyCount - (withoutEssays ? countRepliken(postId) : 0)),
     parentRemoved: post.isReply && post.replyToId === null,
     parentHidden,
     root,

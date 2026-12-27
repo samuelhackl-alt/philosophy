@@ -1,8 +1,10 @@
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import {
   PEOPLE_MAX_PAGE,
   PEOPLE_PAGE_SIZE,
+  parseFollowCursor,
   parsePeoplePage,
   parsePeopleSort,
   parseProfileTab,
@@ -12,6 +14,10 @@ import {
   websiteLink,
 } from "@/components/profile/logic";
 import { adjustedCount, first, parseCursor, parseTopicSort, splitByFollow, topicHref } from "@/components/topic/logic";
+import { db, schema } from "@/db";
+import { FOLLOW_PAGE_SIZE, type PeoplePage, getProfile, listFollowers, listFollowing } from "@/server/people";
+
+import { makeUser } from "../helpers/factories";
 
 describe("Themen: Adressen und Reihenfolge", () => {
   it("liest den ersten Wert eines Suchparameters", () => {
@@ -128,5 +134,82 @@ describe("Profil: Website und Beschreibung", () => {
     const long = profileDescription({ ...base, bio: "wort ".repeat(100) }, "Thinkle");
     expect(Array.from(long).length).toBeLessThanOrEqual(180);
     expect(long.endsWith("…")).toBe(true);
+  });
+});
+
+describe("Folgende und Folgt: lange Listen", () => {
+  /** Geht mit dem Cursor durch alle Seiten und sammelt die Benutzernamen. */
+  function walk(load: (cursor: string | null) => PeoplePage): { names: string[]; pages: number } {
+    const names: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const page = load(cursor);
+      names.push(...page.people.map((person) => person.username));
+      cursor = page.nextCursor;
+      pages += 1;
+    } while (cursor && pages < 20);
+    return { names, pages };
+  }
+
+  it("„Folgende“ geht mit dem Cursor durch alle – ohne Lücke, ohne Doppelte, die Neuesten zuerst", () => {
+    const star = makeUser("vielgefolgt");
+    const base = Date.now() - 1_000_000;
+    // 125 Folgende, je zehn im selben Augenblick (so legen Beispielinhalte sie an): dann entscheidet die Kennung.
+    const fans = Array.from({ length: 125 }, (_, index) => ({ ...makeUser(`fan${index}`), at: base + Math.floor(index / 10) }));
+    for (const fan of fans) db.insert(schema.follows).values({ followerId: fan.id, followeeId: star.id, createdAt: fan.at }).run();
+
+    const first = listFollowers(star.id, null);
+    expect(first.people).toHaveLength(FOLLOW_PAGE_SIZE);
+    expect(first.nextCursor).toMatch(/^\d+_[a-z0-9]+$/);
+    // Der Cursor hat die Form, die `?vor=` annimmt – und nur die.
+    expect(parseFollowCursor(first.nextCursor ?? undefined)).toBe(first.nextCursor);
+    for (const other of [undefined, "", "12", "3_1700000000000_abcdefgh", "1700000000000_ABCDEFGH", "1700000000000_abc", "x_abcdefgh", "1700000000000_abcdefgh'--"]) {
+      expect(parseFollowCursor(other)).toBeNull();
+    }
+
+    const all = walk((cursor) => listFollowers(star.id, null, { cursor }));
+    expect(all.pages).toBe(3);
+    expect(all.names).toHaveLength(125);
+    expect(new Set(all.names).size).toBe(125);
+    // Die Zahl im Profil und die Liste sagen dasselbe.
+    expect(getProfile("vielgefolgt", null)!.followerCount).toBe(all.names.length);
+    // Neueste zuerst: die letzten fünf (fan120–fan124) stehen vorn, die ersten zehn am Ende.
+    expect(all.names.slice(0, 5).sort()).toEqual(["fan120", "fan121", "fan122", "fan123", "fan124"]);
+    expect(all.names.slice(-10).sort()).toEqual(["fan0", "fan1", "fan2", "fan3", "fan4", "fan5", "fan6", "fan7", "fan8", "fan9"]);
+
+    // Ein gesperrtes Konto fehlt auf jeder Seite – und die letzte Seite endet ohne Cursor.
+    db.update(schema.users).set({ status: "suspended" }).where(eq(schema.users.username, "fan60")).run();
+    const without = walk((cursor) => listFollowers(star.id, null, { cursor }));
+    expect(without.names).toHaveLength(124);
+    expect(without.names).not.toContain("fan60");
+    expect(getProfile("vielgefolgt", null)!.followerCount).toBe(124);
+  });
+
+  it("„Folgt“ blättert genauso", () => {
+    const reader = makeUser("vielleser");
+    const base = Date.now() - 500_000;
+    const heads = Array.from({ length: 60 }, (_, index) => ({ ...makeUser(`kopf${index}`), at: base + index }));
+    for (const head of heads) db.insert(schema.follows).values({ followerId: reader.id, followeeId: head.id, createdAt: head.at }).run();
+
+    const first = listFollowing(reader.id, null);
+    expect(first.people).toHaveLength(FOLLOW_PAGE_SIZE);
+    expect(first.people[0]!.username).toBe("kopf59");
+    const second = listFollowing(reader.id, null, { cursor: first.nextCursor });
+    expect(second.people.map((person) => person.username)).toEqual(["kopf9", "kopf8", "kopf7", "kopf6", "kopf5", "kopf4", "kopf3", "kopf2", "kopf1", "kopf0"]);
+    expect(second.nextCursor).toBeNull();
+    expect(getProfile("vielleser", null)!.followingCount).toBe(60);
+
+    // Genau eine volle Seite: kein „Mehr laden“ ins Leere.
+    expect(listFollowing(reader.id, null, { limit: 60 }).nextCursor).toBeNull();
+    // Die schauende Person sieht, wem sie selbst folgt.
+    const seen = listFollowing(reader.id, reader.id, { limit: 3 });
+    expect(seen.people.every((person) => person.viewerFollows)).toBe(true);
+  });
+
+  it("ein unbrauchbarer Cursor beginnt von vorn, einer hinter dem Ende zeigt nichts", () => {
+    const reader = db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.username, "vielleser")).get()!;
+    expect(listFollowing(reader.id, null, { cursor: "'; DROP TABLE follows; --" }).people).toHaveLength(FOLLOW_PAGE_SIZE);
+    expect(listFollowing(reader.id, null, { cursor: "1_aaaaaaaa" })).toEqual({ people: [], nextCursor: null });
   });
 });

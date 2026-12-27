@@ -376,6 +376,13 @@ a.action {
 .post--answer {
   scroll-margin-top: calc(var(--topbar-h) + 12px);
 }
+/* Hinweis über den Antworten, wenn die Seite nicht am Anfang des Gesprächs beginnt (?vor=). */
+.conv__where {
+  margin: 0;
+  padding: 4px 0 10px;
+  color: var(--ink-3);
+  font: 400 var(--t-s) / 1.4 var(--font-ui);
+}
 .conv__empty {
   margin: 0;
   padding: 6px 0 18px;
