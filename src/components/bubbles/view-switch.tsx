@@ -1,36 +1,45 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { unstable_rethrow } from "next/navigation";
+import { createContext, useCallback, useContext, useMemo, useState, useTransition, type MouseEvent, type ReactNode } from "react";
 
+import { setDenkraumView } from "@/app/_actions/view";
 import { cx, vars } from "@/components/ui/cx";
 
-import { type DenkraumView, VIEW_COOKIE } from "./view";
+import { type DenkraumView } from "./view";
 
 type ViewContextValue = { view: DenkraumView; choose: (next: DenkraumView) => void };
 
 const ViewContext = createContext<ViewContextValue>({ view: "blasen", choose: () => {} });
 
-const YEAR_SECONDS = 365 * 24 * 60 * 60;
-
-/** Merkt sich die Ansicht ein Jahr lang – nur diese eine Einstellung, nichts über die Person. */
-function rememberView(view: DenkraumView): void {
-  const secure = window.location.protocol === "https:" ? "; Secure" : "";
-  document.cookie = `${VIEW_COOKIE}=${view}; Path=/; Max-Age=${YEAR_SECONDS}; SameSite=Lax${secure}`;
-}
-
 /**
  * Hält die gewählte Ansicht (Blasen oder Strom) für alles darin. `initial` kommt vom Server
  * (Adresse `?ansicht=` oder Cookie), damit die Seite schon richtig ankommt; danach schaltet
- * der Browser ohne Umweg über den Server um.
+ * der Browser sofort um. Gemerkt wird die Wahl im Hintergrund vom Server (`setDenkraumView`):
+ * Er setzt das Cookie, weil Safari eines, das ein Skript schreibt, nach sieben Tagen verwirft.
  */
 export function DenkraumViewProvider({ initial, children }: { initial: DenkraumView; children: ReactNode }) {
-  const [state, setState] = useState<{ view: DenkraumView; from: DenkraumView }>({ view: initial, from: initial });
-  // Kommt vom Server eine andere Vorgabe (z. B. über einen Link mit ?ansicht=), gilt sie.
-  if (state.from !== initial) setState({ view: initial, from: initial });
+  // `saving`: wie viele eigene Speicheraufrufe noch unterwegs sind.
+  const [state, setState] = useState<{ view: DenkraumView; from: DenkraumView; saving: number }>({ view: initial, from: initial, saving: 0 });
+  const [, startTransition] = useTransition();
+  // Kommt vom Server eine andere Vorgabe (z. B. über einen Link mit ?ansicht=), gilt sie – außer
+  // sie ist nur das Echo eines eigenen Speicherns: Mit der Antwort schickt der Server die Seite neu,
+  // und wer inzwischen wieder umgeschaltet hat, soll nicht kurz die ältere Wahl sehen.
+  if (state.from !== initial) setState(state.saving > 0 ? { ...state, from: initial } : { view: initial, from: initial, saving: 0 });
 
   const choose = useCallback((next: DenkraumView) => {
-    setState((current) => ({ ...current, view: next }));
-    rememberView(next);
+    setState((current) => ({ ...current, view: next, saving: current.saving + 1 }));
+    startTransition(async () => {
+      try {
+        await setDenkraumView(next);
+      } catch (error) {
+        unstable_rethrow(error);
+        // Ohne Netz bleibt die Seite umgeschaltet; nur gemerkt ist die Wahl dann nicht – kein Grund
+        // für eine Meldung. Beim nächsten Umschalten wird sie wieder gespeichert.
+      } finally {
+        setState((current) => ({ ...current, saving: Math.max(0, current.saving - 1) }));
+      }
+    });
   }, []);
   const value = useMemo(() => ({ view: state.view, choose }), [state.view, choose]);
   return <ViewContext.Provider value={value}>{children}</ViewContext.Provider>;
@@ -53,8 +62,9 @@ type ViewSwitchProps = {
 
 /**
  * „Blasen | Strom“: dieselben Beiträge als Blasenfeld oder nur als Strom. Zwei Links mit
- * Adresse; im Browser schalten sie sofort um, behalten die Wahl in einem Cookie und tragen
- * sie in die Adresse ein.
+ * Adresse; im Browser schalten sie sofort um, tragen die Wahl in die Adresse ein und lassen
+ * sie den Server in einem Cookie merken. Ohne Skript führen die Links zur Adresse der Ansicht;
+ * gemerkt wird sie dann nicht.
  */
 export function ViewSwitch({ hrefs, className }: ViewSwitchProps) {
   const { view, choose } = useDenkraumView();
@@ -63,8 +73,9 @@ export function ViewSwitch({ hrefs, className }: ViewSwitchProps) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault();
     if (next === view) return;
-    choose(next);
+    // Erst die Adresse, dann das Speichern: Die Antwort des Servers gilt so schon der neuen Adresse.
     window.history.replaceState(null, "", hrefs[next]);
+    choose(next);
     if (next === "strom") window.scrollTo(0, 0);
   }
 

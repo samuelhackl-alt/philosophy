@@ -19,6 +19,12 @@ export async function register(): Promise<void> {
   const { configurationWarnings } = await import("@/server/startup");
   for (const warning of configurationWarnings()) console.warn(`[Einrichtung] ${warning}`);
 
+  // Ist ein Schlüssel für die KI eingetragen: einmal nachfragen, ob der Anbieter ihn und das Modell
+  // annimmt (kostet nichts). Darauf wartet der Start nicht; ein Fehler steht im Protokoll und oben
+  // unter /admin – sonst erführe der Betreiber erst von Mitgliedern, dass die KI nicht geht.
+  const { checkAiSetup } = await import("@/server/ai/provider");
+  void checkAiSetup().catch(() => undefined);
+
   // Moderationsrechte mit ADMIN_EMAILS abgleichen: wer nicht mehr eingetragen ist, verliert sie
   // jetzt. Scheitert das, startet der Server nicht – sonst behielte jemand Rechte, die ihm der
   // Betreiber gerade entzogen hat. Die Ursache steht dann in dieser einen Zeile.

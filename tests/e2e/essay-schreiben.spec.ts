@@ -1,6 +1,8 @@
+import { execFileSync } from "node:child_process";
+
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 
-import { openPage, reloadPage, signInAs, uniqueName, watchForProblems } from "./support";
+import { actionAnswered, dataDir, openPage, reloadPage, signInAs, uniqueName, watchForProblems } from "./support";
 
 /**
  * Der Essay-Editor und die Übersicht „Entwürfe“: beginnen, schreiben, von selbst speichern,
@@ -41,6 +43,27 @@ async function appendText(page: Page, text: string): Promise<void> {
   await editorText(page).click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.insertText(text);
+}
+
+/** Fügt in den Text des Essays ein, als käme es aus der Zwischenablage (reiner Text, auf Wunsch auch HTML). */
+async function pasteInto(page: Page, content: { text: string; html?: string }): Promise<void> {
+  await editorText(page).evaluate((element, { text, html }) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", text);
+    if (html) data.setData("text/html", html);
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, content);
+}
+
+/** Die Arbeitsfassung, wie sie auf dem Server liegt – direkt aus der Datenbank. */
+function storedDraft(editorUrl: string): { json: string; revision: number } {
+  const script = `
+    const Database = require("better-sqlite3");
+    const db = new Database(process.argv[1] + "/thinkle.db", { readonly: true });
+    const row = db.prepare("select draft_json as json, revision from essays where post_id = ?").get(process.argv[2]);
+    process.stdout.write(JSON.stringify(row));
+  `;
+  return JSON.parse(execFileSync("node", ["-e", script, dataDir, editorUrl.split("/").pop() ?? ""], { encoding: "utf8" })) as { json: string; revision: number };
 }
 
 async function startEssay(page: Page): Promise<string> {
@@ -290,6 +313,108 @@ test.describe("Essay schreiben", () => {
     await expect(editorText(page)).toHaveText("Geschrieben vor dem Tunnel. Geschrieben im Tunnel. Und danach.");
     await expect(state).toContainText("Gespeichert");
     await expect(conflict).toHaveCount(0);
+
+    expect(relevant(problems)).toEqual([]);
+  });
+
+  test("Eingefügtes mit Richtungs- und Füllzeichen: sofort bereinigt, die Schreibmarke bleibt, kein Konflikt – Persisch und Emoji bleiben ganz", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("unsichtbar"));
+    const editorUrl = await startEssay(page);
+    const state = page.locator(".edstate");
+    const conflict = page.getByRole("dialog", { name: "An anderer Stelle geändert" });
+    const stats = page.getByText(/\d+\sWörter · \d+\sMin\. Lesezeit/).filter({ visible: true });
+    const rawText = () => editorText(page).evaluate((element) => element.textContent ?? "");
+    // U+202E dreht die Anzeige um, U+200B, U+2060, U+FEFF und U+00AD sieht man nicht.
+    const HIDDEN = /[\u202a-\u202e\u2066-\u2069\u200b\u200e\u200f\u2060\ufeff\u00ad]/;
+
+    await page.getByLabel("Titel", { exact: true }).fill("Unsichtbares");
+    await editorText(page).click();
+    await page.keyboard.insertText("Vorher. ");
+
+    // Als reiner Text eingefügt – wie aus einer Nachricht kopiert.
+    await pasteInto(page, { text: "\u202eAda\u200b nit\u2060suA\u202c schrieb zehn\ufeff klare Wör\u00adter über Ma\u200fschinen." });
+    expect(await rawText()).toBe("Vorher. Ada nitsuA schrieb zehn klare Wörter über Maschinen.");
+    // Die Schreibmarke steht hinter dem Eingefügten: Wer weiterschreibt, schreibt dort weiter.
+    await page.keyboard.insertText(" Danach.");
+    expect(await rawText()).toBe("Vorher. Ada nitsuA schrieb zehn klare Wörter über Maschinen. Danach.");
+
+    // Mitten im Text eingefügt, als HTML mit Auszeichnung – wie aus einer Webseite kopiert.
+    await page.keyboard.press("ControlOrMeta+Home");
+    await page.keyboard.insertText("also ");
+    await pasteInto(page, { text: "Erstens:\u202e ganz\u200b vorn", html: "<span>Erstens:\u202e <strong>ganz\u200b</strong> vorn</span>" });
+    await page.keyboard.insertText(" folgt. ");
+    expect(await rawText()).toBe("also Erstens: ganz vorn folgt. Vorher. Ada nitsuA schrieb zehn klare Wörter über Maschinen. Danach.");
+    await expect(editorText(page).locator("strong")).toHaveText("ganz");
+
+    // Getippt (oder von einer Tastatur-App geschickt) fällt es genauso weg.
+    await appendText(page, " Get\u200bippt\u202e.");
+    expect(await rawText()).toBe("also Erstens: ganz vorn folgt. Vorher. Ada nitsuA schrieb zehn klare Wörter über Maschinen. Danach. Getippt.");
+
+    await expect(state).toContainText("Gespeichert");
+    await expect(conflict).toHaveCount(0);
+    await expect(stats).toHaveText(/^16\sWörter/);
+    let stored = storedDraft(editorUrl);
+    expect(stored.json).not.toMatch(HIDDEN);
+    expect(JSON.parse(stored.json)).toEqual({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "also Erstens: " },
+            { type: "text", text: "ganz", marks: [{ type: "bold" }] },
+            { type: "text", text: " vorn folgt. Vorher. Ada nitsuA schrieb zehn klare Wörter über Maschinen. Danach. Getippt." },
+          ],
+        },
+      ],
+    });
+
+    // Persisch braucht den breitenlosen Nichtverbinder mitten im Wort. Er wird getippt, bevor das Wort fertig ist –
+    // dazwischen speichert der Editor (der Server lässt den Verbinder am Zeilenende weg): Das ist kein Konflikt,
+    // und der Verbinder ist danach noch da.
+    await appendText(page, " می\u200c");
+    await expect(state).toContainText("Speichert");
+    await expect(state).toContainText("Gespeichert");
+    expect(storedDraft(editorUrl).json).toContain("Getippt. می\"");
+    await page.keyboard.insertText("خواهم 👨\u200d👩\u200d👧 ");
+    await page.keyboard.insertText("q" + "\u0301".repeat(40) + " Ende");
+    await expect(state).toContainText("Speichert");
+    await expect(state).toContainText("Gespeichert");
+    await expect(conflict).toHaveCount(0);
+    stored = storedDraft(editorUrl);
+    expect(stored.json).toContain("Getippt. می\u200cخواهم 👨\u200d👩\u200d👧 q" + "\u0301".repeat(6) + " Ende");
+    const text = await rawText();
+    expect(text).toContain("می\u200cخواهم 👨\u200d👩\u200d👧 q" + "\u0301".repeat(6) + " Ende");
+
+    // Die Fußnote zählt und übernimmt, was der Server speichert.
+    await page.getByRole("button", { name: "Fußnote", exact: true }).click();
+    const note = page.getByRole("dialog", { name: "Fußnote einfügen" });
+    await note.getByLabel("Text der Fußnote").fill("\u202eEine\u200b Anmerkung\u2060");
+    await expect(note.getByText("486 Zeichen frei.")).toBeVisible();
+    await note.getByRole("button", { name: "Einfügen" }).click();
+    await expect(editorText(page).locator(".fnmark")).toHaveAttribute("data-footnote", "Eine Anmerkung");
+    await expect(state).toContainText("Gespeichert");
+    await expect(conflict).toHaveCount(0);
+
+    // Neu laden: derselbe Text, dieselbe Zahl der Wörter (jetzt vom Server gezählt) – und das bloße Öffnen speichert nichts neu.
+    const words = await stats.textContent();
+    stored = storedDraft(editorUrl);
+    const checked = actionAnswered(page);
+    await reloadPage(page);
+    await checked;
+    await expect(state).toContainText("Gespeichert");
+    await expect(conflict).toHaveCount(0);
+    expect(await rawText()).toBe(text);
+    await expect(stats).toHaveText(words ?? "");
+    expect(storedDraft(editorUrl)).toEqual(stored);
+
+    // Weiterschreiben nach dem Neuladen: auch jetzt kein Konflikt.
+    await appendText(page, " Und weiter.");
+    await expect(state).toContainText("Speichert");
+    await expect(state).toContainText("Gespeichert");
+    await expect(conflict).toHaveCount(0);
+    expect(storedDraft(editorUrl).revision).toBe(stored.revision + 1);
 
     expect(relevant(problems)).toEqual([]);
   });

@@ -49,6 +49,18 @@ export function getAiProvider(): AiProvider {
 }
 
 /**
+ * Prüft ohne Kosten, ob Schlüssel und Modell beim Anbieter gelten. Läuft einmal beim Start des
+ * Servers (`src/instrumentation.ts`) und zu Beginn des Probelaufs (`scripts/ai-check.ts`); was dabei
+ * auffällt, steht im Protokoll und oben unter /admin. `null` heißt: nichts auszusetzen (oder nichts
+ * zu prüfen: keine KI eingerichtet, Beispiel-Anbieter).
+ */
+export async function checkAiSetup(): Promise<AiError | null> {
+  if (!aiEnabled()) return null;
+  const provider = getAiProvider();
+  return provider.check ? provider.check() : null;
+}
+
+/**
  * Nur für Tests: ersetzt den Anbieter (`null` = „keine KI eingerichtet“, `undefined` = wieder die
  * Einstellung aus der Umgebung).
  */

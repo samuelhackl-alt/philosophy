@@ -92,6 +92,84 @@ export function cleanName(input: string): string {
   return sanitize(input, "name");
 }
 
+/* ─────────────────────────────── Text in Stücken ─────────────────────────────── */
+
+/**
+ * Ein Turm aus aufgesetzten Zeichen, in dem einzelne Verbinder stehen dürfen: Ein Verbinder ist kein
+ * Buchstabe und macht aus einem Turm nicht zwei.
+ */
+const TOO_MANY_MARKS_IN_PIECES = new RegExp(`(\\p{M}(?:[\\u200c\\u200d]?\\p{M}){${MAX_MARKS - 1}})(?:[\\u200c\\u200d]?\\p{M})+`, "gu");
+const HAS_JOINER = /[\u200c\u200d]/;
+const HAS_MARK_TOWER = new RegExp(`(?:\\p{M}[\\u200c\\u200d]?){${MAX_MARKS + 1}}`, "u");
+
+/** `kept` ist `pieces.join("")` ohne einige Zeichen: verteilt, was blieb, wieder auf die Stücke. */
+function keepInPieces(pieces: readonly string[], kept: string): string[] {
+  let at = 0;
+  return pieces.map((piece) => {
+    let result = "";
+    // Zeichen für Zeichen (nicht halbe Emoji): was an der Reihe ist, bleibt im Stück.
+    for (const char of piece) {
+      if (kept.startsWith(char, at)) {
+        result += char;
+        at += char.length;
+      }
+    }
+    return result;
+  });
+}
+
+/**
+ * Dieselben Regeln wie `cleanText` für Text, der in Stücken vorliegt – die Zeile eines Essays besteht aus
+ * Stücken mit verschiedener Auszeichnung. Die Stücke bleiben Stücke, und Leerraum an ihrem Rand bleibt
+ * stehen (er gehört zum Satz). Was vom Nachbarn abhängt, gilt über die Grenzen hinweg: Ein Verbinder am
+ * Ende eines Stücks verbindet mit dem nächsten, und aufgesetzte Zeichen zählen je Buchstabe, nicht je Stück.
+ * Ein Umbruch zwischen zwei Stücken wird als eigenes Stück "\n" übergeben.
+ *
+ * Die Reihenfolge der Schritte ist so gewählt, dass das Ergebnis beim nächsten Durchlauf unverändert
+ * bleibt: Darauf verlässt sich das Speichern von Essays (Browser und Server reinigen nacheinander).
+ */
+export function cleanPieces(pieces: readonly string[]): string[] {
+  let clean = pieces.map((piece) => piece.replace(/\r\n?/g, "\n").replace(UNWANTED, ""));
+
+  // Verbinder bleiben nur einzeln und zwischen zwei Zeichen stehen (Emoji-Folgen, Persisch, Hindi).
+  let joined = clean.join("");
+  if (HAS_JOINER.test(joined)) {
+    const kept = joined
+      .replace(/[\u200c\u200d]{2,}/g, "")
+      .replace(/(^|\s)[\u200c\u200d]/g, "$1")
+      .replace(/[\u200c\u200d](?=\s|$)/g, "");
+    if (kept !== joined) clean = keepInPieces(clean, kept);
+  }
+
+  // Erst jetzt zusammensetzen, was zusammengehört (e + ´ = é): vorher stand vielleicht noch etwas dazwischen.
+  clean = clean.map((piece) => piece.normalize("NFC"));
+
+  joined = clean.join("");
+  if (HAS_MARK_TOWER.test(joined)) clean = keepInPieces(clean, joined.replace(TOO_MANY_MARKS_IN_PIECES, "$1"));
+  return clean;
+}
+
+/**
+ * Wo in einem Textstück etwas steht, das der Reiniger in jedem Fall streicht, gleich was daneben steht:
+ * Steuer-, Richtungs- und Füllzeichen und aufgesetzte Zeichen über der Grenze. Für den Essay-Editor, der
+ * solche Zeichen schon beim Einfügen entfernt. Stellen als [von, bis) in der Zählung von `String.length`,
+ * aufsteigend. Verbinder (U+200C, U+200D) stehen hier nicht: ob einer bleibt, zeigt sich erst am fertigen Satz.
+ */
+export function unwantedSpans(text: string): Array<[from: number, to: number]> {
+  const found: Array<[number, number]> = [];
+  for (const match of text.matchAll(UNWANTED)) found.push([match.index, match.index + match[0].length]);
+  for (const match of text.matchAll(TOO_MANY_MARKS)) found.push([match.index + match[1]!.length, match.index + match[0].length]);
+  if (found.length < 2) return found;
+  // Nachbarn zu einer Stelle zusammenfassen.
+  const spans: Array<[number, number]> = [];
+  for (const span of found.sort((a, b) => a[0] - b[0])) {
+    const last = spans[spans.length - 1];
+    if (last && span[0] <= last[1]) last[1] = Math.max(last[1], span[1]);
+    else spans.push(span);
+  }
+  return spans;
+}
+
 /**
  * Steht in dem (gereinigten) Text etwas, das man sieht? Leerzeichen, aufgesetzte Zeichen ohne
  * Buchstaben und Formatzeichen zählen nicht – ein Emoji oder „?“ schon.

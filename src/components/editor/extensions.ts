@@ -6,10 +6,12 @@
  */
 import { Link } from "@tiptap/extension-link";
 import { Placeholder } from "@tiptap/extensions";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Extension, type Extensions, mergeAttributes, Node } from "@tiptap/react";
 import { StarterKit } from "@tiptap/starter-kit";
 
 import { ESSAY_LIMITS, normalizeEssayHref } from "@/lib/essay";
+import { unwantedSpans } from "@/lib/text";
 
 /**
  * Fußnote: ein unteilbares Zeichen im Satz; ihr Text steht im Attribut `text`. Die Ziffer
@@ -78,6 +80,36 @@ const EssayKeys = Extension.create<EditorKeyHandlers>({
   },
 });
 
+/**
+ * Zeichen, die der Server aus jedem Essay streicht (Steuer-, Richtungs- und Füllzeichen, Türme aus Akzenten),
+ * fallen schon hier weg – gleich ob getippt, eingefügt oder hineingezogen. So steht im Editor, was gespeichert
+ * wird: Ein eingefügter Text, den ein Richtungszeichen umdreht, sähe sonst beim Schreiben anders aus als danach.
+ * Die Schreibmarke bleibt, wo sie ist (gestrichen wird nur die einzelne Stelle). Während eine Eingabehilfe
+ * (Koreanisch, Japanisch, Wortvorschläge unter Android) ein Wort zusammensetzt, bleibt der Text unberührt.
+ * Breitenlose Verbinder (Persisch, Emoji-Folgen) bleiben beim Schreiben immer stehen; überzählige nimmt das Speichern heraus.
+ */
+export function cleanTextPlugin(): Plugin {
+  return new Plugin({
+    key: new PluginKey("cleanText"),
+    appendTransaction(transactions, _before, state) {
+      if (!transactions.some((transaction) => transaction.docChanged)) return null;
+      if (transactions.some((transaction) => transaction.getMeta("composition") !== undefined)) return null;
+      const spans: Array<[number, number]> = [];
+      state.doc.descendants((node, position) => {
+        if (!node.isText || !node.text) return;
+        for (const [from, to] of unwantedSpans(node.text)) spans.push([position + from, position + to]);
+      });
+      if (spans.length === 0) return null;
+      const cleanup = state.tr;
+      // von hinten nach vorn: so stimmen die Stellen davor weiter
+      for (let index = spans.length - 1; index >= 0; index -= 1) cleanup.delete(spans[index]![0], spans[index]![1]);
+      return cleanup;
+    },
+  });
+}
+
+const CleanText = Extension.create({ name: "cleanText", addProseMirrorPlugins: () => [cleanTextPlugin()] });
+
 export function essayExtensions(handlers: EditorKeyHandlers, placeholder: string): Extensions {
   return [
     StarterKit.configure({
@@ -92,6 +124,7 @@ export function essayExtensions(handlers: EditorKeyHandlers, placeholder: string
     EssayLink,
     Footnote,
     EssayKeys.configure(handlers),
+    CleanText,
     Placeholder.configure({ placeholder, showOnlyWhenEditable: false }),
   ];
 }

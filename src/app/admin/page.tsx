@@ -12,7 +12,7 @@ import { Notice } from "@/components/ui/notice";
 import { Tabs } from "@/components/ui/tabs";
 import { site } from "@/config/site";
 import { formatDateTime } from "@/lib/format";
-import { aiEnabled, latestReviewFor, type ModerationReviewView } from "@/server/ai";
+import { aiEnabled, aiSetupWarnings, latestReviewFor, type ModerationReviewView } from "@/server/ai";
 import { getViewer, requireAdmin } from "@/server/auth/viewer";
 import { lastMailFailure } from "@/server/mail";
 import { ffmpegAvailable } from "@/server/media/ffmpeg";
@@ -65,6 +65,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
   const envWarnings = configWarnings.length - toolWarnings().length;
   const warnings = [
     ...configWarnings,
+    ...aiSetupWarnings(formatDateTime),
     ...(mailFailure ? [`Die letzte E-Mail konnte nicht verschickt werden (${formatDateTime(mailFailure.at)}). Fehlermeldung: ${mailFailure.message}`] : []),
   ];
 

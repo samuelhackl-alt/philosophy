@@ -8,5 +8,5 @@ export { countDocWords, docFromPlainText, docToText, emptyEssayDoc, essayStats, 
 export { htmlFragmentToDoc } from "./fragment";
 export { ESSAY_TITLE_MIN_CHARS, type EssayPublishInput, type EssayPublishIssue, essayPublishIssues } from "./publish-rules";
 export { ESSAY_FOOTNOTES_HEADING_ID, ESSAY_LINK_REL, escapeHtml, extractToc, renderEssayHtml } from "./render";
-export { ESSAY_LIMITS, type EssayDocErrorCode, essayDocSchema, normalizeEssayHref, parseEssayDoc, type ParsedEssayDoc } from "./schema";
+export { cleanFootnoteText, ESSAY_LIMITS, type EssayDocErrorCode, essayDocSchema, normalizeEssayHref, parseEssayDoc, type ParsedEssayDoc } from "./schema";
 export type * from "./types";

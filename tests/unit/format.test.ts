@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { calendarDaysBetween, formatDuration, plural, relativeTime, spokenDuration } from "@/lib/format";
-import { cleanLine, cleanName, cleanText, countChars, hasLetterOrDigit, hasVisibleText, splitLinks } from "@/lib/text";
+import { cleanLine, cleanName, cleanPieces, cleanText, countChars, hasLetterOrDigit, hasVisibleText, splitLinks, unwantedSpans } from "@/lib/text";
 
 /** Zeitpunkt in Berliner Winterzeit (UTC+1), z. B. at("2026-12-16", "01:00") */
 function at(day: string, time: string): number {
@@ -182,6 +182,57 @@ describe("Texte aufräumen", () => {
     expect(countChars(clean)).toBe(2);
     // Übliche Verbindungen bleiben unberührt (vietnamesisch: zwei Akzente; zerlegt eingegeben).
     expect(cleanText("Vie\u0302\u0323t")).toBe("Việt");
+  });
+
+  it("reinigt Text in Stücken nach denselben Regeln, über die Grenzen der Stücke hinweg", () => {
+    // Für sich genommen wie cleanText – nur der Leerraum am Rand bleibt, er gehört zum Satz.
+    expect(cleanPieces([" Ada\u202e nitsuA\u200b ", "\tund\r\ndie\u2060 Maschine  "])).toStrictEqual([" Ada nitsuA ", "\tund\ndie Maschine  "]);
+    expect(cleanPieces([])).toStrictEqual([]);
+    expect(cleanPieces(["", "\u200b", "a"])).toStrictEqual(["", "", "a"]);
+    // Ein Verbinder am Rand eines Stücks verbindet mit dem Nachbarn; am Rand der Zeile und neben "\n" verbindet er nichts.
+    expect(cleanPieces(["می\u200c", "خواهم"])).toStrictEqual(["می\u200c", "خواهم"]);
+    expect(cleanPieces(["👨", "\u200d👩"])).toStrictEqual(["👨", "\u200d👩"]);
+    expect(cleanPieces(["\u200da\u200c", "\n", "\u200db\u200c", "\u200cc\u200d"])).toStrictEqual(["a", "\n", "b", "c"]);
+    // Aufgesetzte Zeichen zählen je Buchstabe, nicht je Stück – und ein Verbinder dazwischen ist kein Buchstabe.
+    const m = "\u0301";
+    expect(cleanPieces(["q" + m.repeat(4), m.repeat(4), m.repeat(4) + "x"])).toStrictEqual(["q" + m.repeat(4), m.repeat(2), "x"]);
+    expect(cleanPieces(["q" + m.repeat(6) + "\u200d" + m.repeat(6) + "\u200c" + m.repeat(6) + "\u200dx"]).join("")).toBe("q" + m.repeat(6) + "\u200dx");
+    // Ein Emoji aus zwei Hälften wird nie geteilt, auch wenn daneben etwas wegfällt.
+    const note = "\u{1d165}"; // aufgesetztes Zeichen außerhalb der ersten 65 536 (zwei Hälften)
+    const cut = cleanPieces(["a" + note.repeat(5), note.repeat(5) + "😀"]);
+    expect(cut.join("")).toBe("a" + note.repeat(6) + "😀");
+    expect(cut.every((piece) => !/[\ud800-\udfff]/u.test(piece))).toBe(true);
+    // Zusammensetzen (NFC) kommt nach dem Streichen: „e“ und Akut finden zusammen, wenn nur Unsichtbares dazwischen stand.
+    expect(cleanPieces(["e\u200b" + m, "e\u200d\u200d" + m])).toStrictEqual(["é", "é"]);
+  });
+
+  it("liefert beim zweiten Durchlauf dasselbe (Stücke)", () => {
+    const m = "\u0301";
+    const cases = [
+      ["a" + m.repeat(6) + "\u200d\u200d" + m.repeat(6) + "b"],
+      ["\u200d", "\u200c", " a\u200d", "\n", "\u200d\u202e\u200db"],
+      ["e", "\u200b", m + "\u0344".repeat(6), "\u0958\u093c".repeat(4)],
+      ["\u01d6\u200b\u0323" + m.repeat(9), "\u200c" + m.repeat(9) + " \u200c"],
+      ["\u0f73".repeat(5) + "\u200d\u200d" + "\u0f73".repeat(5)],
+      ["\ud83d", "\ude00 lose Hälften", "\udc00"],
+    ];
+    for (const pieces of cases) {
+      const once = cleanPieces(pieces);
+      expect(cleanPieces(once)).toStrictEqual(once);
+      // … auch wenn leere Stücke inzwischen weggefallen sind (so speichert es der Essay)
+      const kept = once.filter((piece) => piece.length > 0);
+      expect(cleanPieces(kept)).toStrictEqual(kept);
+    }
+  });
+
+  it("nennt dem Editor die Stellen, die in jedem Fall wegfallen", () => {
+    const m = "\u0301";
+    expect(unwantedSpans("ganz gewöhnlich, auch می\u200cخواهم und 👨\u200d👩")).toStrictEqual([]);
+    expect(unwantedSpans("a\u202eb\u200b\u2060c")).toStrictEqual([[1, 2], [3, 5]]);
+    expect(unwantedSpans("q" + m.repeat(9) + "x\ufeff")).toStrictEqual([[7, 10], [11, 12]]);
+    const text = "\u200eAda\u202e nitsuA q" + m.repeat(30) + " \u00adEnde";
+    const cut = unwantedSpans(text).reduceRight((rest, [from, to]) => rest.slice(0, from) + rest.slice(to), text);
+    expect(cut).toBe(cleanText(text));
   });
 
   it("erkennt, ob etwas zu sehen ist", () => {

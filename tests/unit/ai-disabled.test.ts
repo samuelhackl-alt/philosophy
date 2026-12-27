@@ -13,6 +13,7 @@ import { newId } from "@/lib/ids";
 import {
   AiError,
   aiEnabled,
+  checkAiSetup,
   getAiProvider,
   latestReviewFor,
   regenerateAgentDraft,
@@ -95,5 +96,18 @@ describe("Einstellung über die Umgebung", () => {
   it("bleibt ohne Schlüssel aus, auch wenn „anthropic“ gewählt ist", () => {
     settings.AI_PROVIDER = "anthropic";
     expect(aiEnabled()).toBe(false);
+  });
+
+  it("prüft die Einrichtung nur beim echten Anbieter – ohne KI und beim Beispiel-Anbieter gibt es nichts zu prüfen", async () => {
+    setAiProviderForTests(undefined);
+    expect(await checkAiSetup()).toBeNull();
+    settings.AI_PROVIDER = "mock";
+    expect(await checkAiSetup()).toBeNull();
+    // Ein ersetzter Anbieter wird gefragt; was er meldet, kommt unverändert zurück.
+    const failure = new AiError("auth");
+    setAiProviderForTests({ name: "probe", generate: async () => { throw failure; }, check: async () => failure });
+    expect(await checkAiSetup()).toBe(failure);
+    setAiProviderForTests(null);
+    expect(await checkAiSetup()).toBeNull();
   });
 });

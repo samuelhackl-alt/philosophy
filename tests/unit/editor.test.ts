@@ -1,4 +1,8 @@
+import { getSchema } from "@tiptap/core";
+import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it } from "vitest";
+
+import { cleanTextPlugin, essayExtensions } from "@/components/editor/extensions";
 
 import {
   ANNOUNCE_EVERY_MS,
@@ -162,6 +166,80 @@ describe("serializeEditorDoc", () => {
     const copy = structuredClone(raw);
     serializeEditorDoc(raw);
     expect(raw).toEqual(copy);
+  });
+});
+
+describe("Unsichtbare Zeichen im Editor", () => {
+  const schema = getSchema(essayExtensions({ onLink: () => {}, onFootnote: () => {}, onSave: () => {} }, ""));
+  const start = (doc: unknown, cursor?: number) => {
+    const node = schema.nodeFromJSON(doc);
+    const state = EditorState.create({ schema, doc: node, plugins: [cleanTextPlugin()] });
+    return cursor === undefined ? state : state.apply(state.tr.setSelection(TextSelection.create(state.doc, cursor)));
+  };
+  const paragraph = (...content: unknown[]) => ({ type: "doc", content: [{ type: "paragraph", content }] });
+  const text = (value: string, marks?: unknown[]) => (marks ? { type: "text", text: value, marks } : { type: "text", text: value });
+
+  it("streicht beim Einfügen, was der Server streichen würde – die Schreibmarke steht danach hinter dem Eingefügten", () => {
+    const state = start(paragraph(text("Anfang Ende")), 8); // zwischen „Anfang “ und „Ende“
+    const pasted = "\u202eAda\u200b nit\u2060suA\u202c q" + "\u0301".repeat(40) + " ";
+    const { state: next } = state.applyTransaction(state.tr.insertText(pasted));
+    expect(next.doc.textContent).toBe("Anfang Ada nitsuA q" + "\u0301".repeat(6) + " Ende");
+    // Die Marke steht vor „Ende“: Wer weiterschreibt, schreibt dort weiter.
+    expect(next.doc.textBetween(next.selection.from, next.doc.content.size)).toBe("Ende");
+    expect(next.selection.empty).toBe(true);
+    const after = next.applyTransaction(next.tr.insertText("und ")).state;
+    expect(after.doc.textContent).toBe("Anfang Ada nitsuA q" + "\u0301".repeat(6) + " und Ende");
+  });
+
+  it("lässt Verbinder beim Schreiben stehen: Persisch und Emoji-Folgen entstehen Zeichen für Zeichen", () => {
+    let state = start(paragraph(text("x")), 2);
+    for (const piece of [" می", "\u200c", "خواهم 👨", "\u200d", "👩"]) state = state.applyTransaction(state.tr.insertText(piece)).state;
+    expect(state.doc.textContent).toBe("x می\u200cخواهم 👨\u200d👩");
+    // Was der Server daraus macht, ist dasselbe: nichts fällt weg.
+    const saved = serializeEditorDoc(state.doc.toJSON());
+    expect(saved).toMatchObject({ ok: true });
+    if (saved.ok) expect(saved.doc).toStrictEqual(paragraph(text("x می\u200cخواهم 👨\u200d👩")));
+  });
+
+  it("rührt den Text nicht an, während eine Eingabehilfe ein Wort zusammensetzt", () => {
+    const state = start(paragraph(text("x")), 2);
+    const composing = state.applyTransaction(state.tr.insertText("\u200b한").setMeta("composition", 1)).state;
+    expect(composing.doc.textContent).toBe("x\u200b한");
+    // Die nächste gewöhnliche Eingabe räumt auf.
+    expect(composing.applyTransaction(composing.tr.insertText("글")).state.doc.textContent).toBe("x한글");
+  });
+
+  it("ändert nichts, wenn nichts zu streichen ist, und fasst auch Code und fette Stücke an", () => {
+    const state = start(paragraph(text("x")), 2);
+    const plain = state.applyTransaction(state.tr.insertText(" und weiter"));
+    expect(plain.transactions).toHaveLength(1);
+    const mixed = start({
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [text("a"), text("b", [{ type: "bold" }])] },
+        { type: "codeBlock", content: [text("c")] },
+      ],
+    });
+    // hinter „b“ (fett) und hinter „c“ (Code) je ein Richtungszeichen
+    const tr = mixed.tr.insertText("\u202e", 6).insertText("\u2066", 3);
+    expect(tr.doc.textContent).toBe("ab\u2066c\u202e");
+    const cleaned = mixed.applyTransaction(tr).state;
+    expect(cleaned.doc.toJSON()).toStrictEqual(mixed.doc.toJSON());
+  });
+
+  it("schickt dem Server die Fassung, die er speichert – eine Antwort, die verloren ging, wird wiedererkannt", () => {
+    // Im Editor kann noch stehen, was erst am fertigen Satz entschieden wird (ein Verbinder am Zeilenende).
+    const raw = { type: "doc", content: [{ type: "paragraph", content: [text("Ein Satz\u200d"), text("mit\u200c", [{ type: "bold" }]), text("\u200cAkzenten e\u0301")] }, { type: "paragraph" }] };
+    const sent = serializeEditorDoc(raw);
+    expect(sent.ok).toBe(true);
+    if (!sent.ok) return;
+    expect(sent.doc).toStrictEqual(paragraph(text("Ein Satz\u200d"), text("mit", [{ type: "bold" }]), text("Akzenten é")));
+    // Der Server prüft dieselbe Fassung noch einmal: Es kommt dasselbe heraus – also kein „geändert“, kein Konflikt.
+    const stored = parseEssayDoc(sent.json);
+    expect(stored).toMatchObject({ ok: true, json: sent.json });
+    const draft = { title: "Titel", subtitle: "", docJson: sent.json, topicIds: ["t1"] };
+    expect(storedDraftKey({ title: "Titel", subtitle: "", doc: sent.doc, topicIds: ["t1"] })).toBe(draftKey(draft));
+    expect(isOwnLostSave(new Set([draftFingerprint(draftKey(draft))]), { title: "Titel", subtitle: "", doc: sent.doc, topicIds: ["t1"] })).toBe(true);
   });
 });
 

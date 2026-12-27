@@ -18,6 +18,7 @@
     "seed": "tsx --conditions=react-server scripts/seed.ts",
     "seed:remove": "tsx --conditions=react-server scripts/seed.ts --remove",
     "backup": "node scripts/backup.mjs",
+    "ki:check": "tsx scripts/ai-check.ts",
     "og": "tsx scripts/og.ts"
   },
   "dependencies": {

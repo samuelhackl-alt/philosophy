@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { AGENT_ROLES, limits, site } from "@/config/site";
 import { guidelineRules, guidelines, guidelinesAsText, reviewCategoryLabel, VETO_CATEGORIES } from "@/lib/guidelines";
@@ -18,7 +18,8 @@ import {
   sanitizeForPrompt,
   threadToAgentInput,
 } from "@/server/ai/prompt";
-import { AiError } from "@/server/ai/types";
+import { aiSetupWarnings, lastAiSetupProblem, noteAiSuccess } from "@/server/ai/health";
+import { AiError, isSetupProblem } from "@/server/ai/types";
 import type { Thread } from "@/server/posts/queries";
 import type { PostView } from "@/server/posts/types";
 
@@ -238,6 +239,9 @@ describe("Prompt und Prüfung der KI-Moderation", () => {
 });
 
 describe("Anbieter „Anthropic“ (ohne Netz, mit vorbereitetem Client)", () => {
+  // Was zuletzt an der Einrichtung scheiterte, liegt im Arbeitsspeicher: je Test von vorn.
+  beforeEach(() => noteAiSuccess());
+
   type Params = Anthropic.Beta.MessageCreateParamsNonStreaming;
   function provider(reply: Partial<Anthropic.Beta.BetaMessage> | Error, model?: string) {
     const calls: Params[] = [];
@@ -280,25 +284,49 @@ describe("Anbieter „Anthropic“ (ohne Netz, mit vorbereitetem Client)", () =>
     expect(calls[0]!.output_config).toMatchObject({ format: { type: "json_schema", schema: MODERATION_JSON_SCHEMA } });
     expect(response.object).toEqual({ verdict: "kein_veto", category: "keine", rationale: "ok" });
     expect(response.model).toBe("claude-sonnet-5-5");
+
+    // Mit Schema steht das JSON im letzten Textblock – davor kann ein Wechsel des Modells vermerkt sein.
+    const afterFallback = provider({
+      model: "claude-opus-4-8",
+      content: [{ type: "fallback", from: { model: "claude-opus-5-5" }, to: { model: "claude-opus-4-8" } }, ...text('{"verdict":"veto","category":"hass","rationale":"x"}')] as never,
+    });
+    expect(await afterFallback.ai.generate({ ...request, purpose: "moderation", schema: MODERATION_JSON_SCHEMA })).toMatchObject({ object: { verdict: "veto" }, model: "claude-opus-4-8" });
   });
 
   it("scheitert geschlossen bei Ablehnung, abgeschnittener, leerer oder kaputter Antwort", async () => {
     await expect(provider({ stop_reason: "refusal", content: text("Teilantwort") }).ai.generate(request)).rejects.toMatchObject({ kind: "refusal" });
+    // Die neueren Modelle können mit Schema enden, ohne es zu erfüllen: Das abgeschnittene JSON wird nicht gelesen.
+    await expect(
+      provider({ stop_reason: "schema_enforcement_failed" as never, content: text('{"verdict":"veto","category":"hass","rationale":"x"}') }).ai.generate({ ...request, schema: MODERATION_JSON_SCHEMA }),
+    ).rejects.toMatchObject({ kind: "invalid_output" });
+    await expect(provider({ stop_reason: "model_context_window_exceeded", content: text("abgeschn") }).ai.generate(request)).rejects.toMatchObject({ kind: "truncated" });
     await expect(provider({ stop_reason: "max_tokens", content: text("abgeschn") }).ai.generate(request)).rejects.toMatchObject({ kind: "truncated" });
     await expect(provider({ content: [] }).ai.generate(request)).rejects.toMatchObject({ kind: "invalid_output" });
     await expect(provider({ content: text("kein json") }).ai.generate({ ...request, schema: MODERATION_JSON_SCHEMA })).rejects.toMatchObject({ kind: "invalid_output" });
   });
 
   it("übersetzt Fehler des SDK in ruhige deutsche Meldungen ohne technische Einzelheiten", async () => {
-    const headers = new Headers();
+    const headers = new Headers({ "request-id": "req_test123" });
+    const api = (status: number, type?: string, details?: Record<string, unknown>) =>
+      Anthropic.APIError.generate(status, { type: "error", error: { type, message: "invalid x-api-key sk-ant-geheim", ...(details ? { details } : {}) } }, undefined, headers);
     const cases: [Error, string][] = [
-      [Anthropic.APIError.generate(401, { error: { type: "authentication_error", message: "invalid x-api-key sk-ant-geheim" } }, undefined, headers), "auth"],
-      [Anthropic.APIError.generate(403, {}, undefined, headers), "auth"],
-      [Anthropic.APIError.generate(404, {}, undefined, headers), "auth"],
-      [Anthropic.APIError.generate(429, {}, undefined, headers), "rate_limit"],
-      [Anthropic.APIError.generate(400, {}, undefined, headers), "bad_request"],
-      [Anthropic.APIError.generate(529, {}, undefined, headers), "overloaded"],
-      [Anthropic.APIError.generate(500, {}, undefined, headers), "overloaded"],
+      [api(401, "authentication_error"), "auth"],
+      [api(402, "billing_error"), "billing"],
+      [api(403, "permission_error"), "forbidden"],
+      [api(404, "not_found_error"), "model"],
+      [api(429, "rate_limit_error"), "rate_limit"],
+      // Die Ausgabengrenze des Kontos kommt auch als 429 – Warten hilft dann nicht.
+      [api(429, "rate_limit_error", { error_code: "enforced_spend_limit_reached" }), "billing"],
+      [api(400, "invalid_request_error"), "bad_request"],
+      [api(413, "request_too_large"), "bad_request"],
+      [api(408), "timeout"],
+      [api(504, "timeout_error"), "timeout"],
+      [api(529, "overloaded_error"), "overloaded"],
+      [api(500, "api_error"), "overloaded"],
+      [api(503), "overloaded"],
+      // Ohne eigene Klasse (Status fehlt, etwa in einem Strom): nach der Art, die der Dienst nennt.
+      [new Anthropic.APIError(undefined, { type: "error", error: { type: "overloaded_error", message: "Overloaded" } }, undefined, undefined), "overloaded"],
+      [new Anthropic.APIError(undefined, { type: "error", error: { type: "not_found_error", message: "model: x" } }, undefined, undefined), "model"],
       [new Anthropic.APIConnectionTimeoutError(), "timeout"],
       [new Anthropic.APIConnectionError({ message: "ECONNRESET" }), "connection"],
       [new TypeError("irgendetwas"), "unknown"],
@@ -306,12 +334,151 @@ describe("Anbieter „Anthropic“ (ohne Netz, mit vorbereitetem Client)", () =>
     for (const [error, kind] of cases) {
       const failure = await provider(error).ai.generate(request).catch((caught: unknown) => caught);
       expect(failure).toBeInstanceOf(AiError);
-      expect(failure).toMatchObject({ kind });
-      const { userMessage, message } = failure as AiError;
-      expect(userMessage).not.toMatch(/sk-ant|x-api-key|ECONNRESET|irgendetwas|\d{3}/);
+      expect(failure, `${error.constructor.name} ${error.message}`).toMatchObject({ kind });
+      const { userMessage, message, operatorMessage } = failure as AiError;
+      expect(userMessage).not.toMatch(/sk-ant|x-api-key|ECONNRESET|irgendetwas|\d{3}|Anthropic|ANTHROPIC|AI_MODEL/);
       expect(message).not.toMatch(/sk-ant|ECONNRESET|irgendetwas/);
       expect(userMessage).not.toContain("!");
+      // Auch die Zeile für den Betreiber nennt nie etwas, das wie ein Schlüssel aussieht.
+      expect(operatorMessage).not.toMatch(/sk-ant-geheim|irgendetwas/);
+      expect(operatorMessage).not.toContain("!");
     }
+  });
+
+  it("sagt dem Betreiber bei falschem Schlüssel und unbekanntem Modell, was zu tun ist", async () => {
+    const headers = new Headers({ "request-id": "req_abc" });
+    const wrongKey = (await provider(Anthropic.APIError.generate(401, { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }, undefined, headers))
+      .ai.generate(request)
+      .catch((caught: unknown) => caught)) as AiError;
+    expect(wrongKey.operatorMessage).toMatch(/^Der KI-Anbieter lehnt den Schlüssel ab\. .*ANTHROPIC_API_KEY.*\(HTTP 401 · Meldung des Anbieters: invalid x-api-key · Anfrage req_abc\)$/);
+    expect(wrongKey.userMessage).toBe("Die KI ist gerade nicht erreichbar. Das liegt an der Einrichtung der Plattform, nicht an dir – die Moderation sieht einen Hinweis dazu.");
+
+    const unknownModel = (await provider(Anthropic.APIError.generate(404, { type: "error", error: { type: "not_found_error", message: "model: claude-opus-9" } }, undefined, headers), "claude-opus-9")
+      .ai.generate(request)
+      .catch((caught: unknown) => caught)) as AiError;
+    expect(unknownModel.kind).toBe("model");
+    expect(unknownModel.operatorMessage).toMatch(/kennt das eingestellte Modell nicht.*AI_MODEL.*HTTP 404.*model: claude-opus-9/);
+    expect(unknownModel.userMessage).toBe(wrongKey.userMessage);
+    expect(isSetupProblem("auth") && isSetupProblem("model") && isSetupProblem("billing") && isSetupProblem("forbidden") && isSetupProblem("bad_request")).toBe(true);
+    expect(isSetupProblem("rate_limit") || isSetupProblem("overloaded") || isSetupProblem("timeout") || isSetupProblem("refusal") || isSetupProblem("connection")).toBe(false);
+  });
+
+  it("merkt sich Fehler der Einrichtung für /admin, bis ein Aufruf wieder gelingt", async () => {
+    const headers = new Headers();
+    const at = () => "heute";
+    expect(aiSetupWarnings(at)).toEqual([]);
+
+    // Überlast und Grenzen pro Minute sind kein Fall für den Betreiber.
+    await provider(Anthropic.APIError.generate(529, {}, undefined, headers)).ai.generate(request).catch(() => undefined);
+    await provider(Anthropic.APIError.generate(429, {}, undefined, headers)).ai.generate(request).catch(() => undefined);
+    await provider(new Anthropic.APIConnectionTimeoutError()).ai.generate(request).catch(() => undefined);
+    expect(lastAiSetupProblem()).toBeNull();
+
+    await provider(Anthropic.APIError.generate(404, { type: "error", error: { type: "not_found_error", message: "model: claude-tippfehler" } }, undefined, headers), "claude-tippfehler")
+      .ai.generate(request)
+      .catch(() => undefined);
+    expect(lastAiSetupProblem()).toMatchObject({ kind: "model", model: "claude-tippfehler" });
+    expect(aiSetupWarnings(at)).toEqual([expect.stringMatching(/^Die KI funktioniert gerade für niemanden \(zuletzt gescheitert heute, Modell claude-tippfehler\)\. Der KI-Anbieter kennt das eingestellte Modell nicht/)]);
+
+    // Ein vorübergehender Fehler danach lässt den Hinweis stehen …
+    await provider(Anthropic.APIError.generate(529, {}, undefined, headers)).ai.generate(request).catch(() => undefined);
+    expect(lastAiSetupProblem()).toMatchObject({ kind: "model" });
+
+    // … der nächste falsche Schlüssel ersetzt ihn, und eine Antwort des Modells räumt ihn weg.
+    await provider(Anthropic.APIError.generate(401, {}, undefined, headers)).ai.generate(request).catch(() => undefined);
+    expect(lastAiSetupProblem()).toMatchObject({ kind: "auth", model: DEFAULT_AI_MODEL });
+    await provider({ content: text("Antwort.") }).ai.generate(request);
+    expect(aiSetupWarnings(at)).toEqual([]);
+
+    // Auch eine Ablehnung ist eine Antwort: Die Einrichtung stimmt.
+    await provider(Anthropic.APIError.generate(402, {}, undefined, headers)).ai.generate(request).catch(() => undefined);
+    expect(lastAiSetupProblem()).toMatchObject({ kind: "billing" });
+    await provider({ stop_reason: "refusal", content: [] }).ai.generate(request).catch(() => undefined);
+    expect(lastAiSetupProblem()).toBeNull();
+  });
+
+  it("prüft Schlüssel und Modell, ohne das Modell aufzurufen", async () => {
+    const headers = new Headers();
+    function checking(outcome: Error | null, model?: string) {
+      const asked: string[] = [];
+      const client = {
+        beta: { messages: { create: (async () => { throw new Error("Die Prüfung darf das Modell nicht aufrufen."); }) as never } },
+        models: {
+          retrieve: (async (id: string) => {
+            asked.push(id);
+            if (outcome) throw outcome;
+            return { id };
+          }) as never,
+        },
+      };
+      return { asked, ai: createAnthropicProvider({ apiKey: "sk-ant-test", model, client }) };
+    }
+
+    const fine = checking(null);
+    expect(await fine.ai.check!()).toBeNull();
+    expect(fine.asked).toEqual([DEFAULT_AI_MODEL]);
+    expect(lastAiSetupProblem()).toBeNull();
+
+    const wrongKey = checking(Anthropic.APIError.generate(401, {}, undefined, headers));
+    expect(await wrongKey.ai.check!()).toMatchObject({ kind: "auth" });
+    expect(lastAiSetupProblem()).toMatchObject({ kind: "auth" });
+
+    const wrongModel = checking(Anthropic.APIError.generate(404, {}, undefined, headers), "claude-gibt-es-nicht");
+    expect(await wrongModel.ai.check!()).toMatchObject({ kind: "model" });
+    expect(wrongModel.asked).toEqual(["claude-gibt-es-nicht"]);
+    expect(lastAiSetupProblem()).toMatchObject({ kind: "model", model: "claude-gibt-es-nicht" });
+
+    expect(await createAnthropicProvider({ apiKey: "" }).check!()).toMatchObject({ kind: "not_configured" });
+    await provider({ content: text("Antwort.") }).ai.generate(request);
+    expect(lastAiSetupProblem()).toBeNull();
+  });
+
+  it("schickt die Anfrage einmal ohne Ersatzmodell, wenn der Dienst sie mit ihm als ungültig abweist", async () => {
+    const calls: Params[] = [];
+    const headers = new Headers();
+    const client = {
+      beta: {
+        messages: {
+          create: (async (params: Params) => {
+            calls.push(params);
+            if (params.fallbacks !== undefined) throw Anthropic.APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: "Unexpected value(s) for the anthropic-beta header." } }, undefined, headers);
+            return { model: "claude-opus-5-5", stop_reason: "end_turn", content: text("Antwort."), usage: { input_tokens: 10, output_tokens: 5 } };
+          }) as never,
+        },
+      },
+    };
+    const ai = createAnthropicProvider({ apiKey: "sk-ant-test", client });
+    expect((await ai.generate(request)).text).toBe("Antwort.");
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatchObject({ fallbacks: "default", betas: ["server-side-fallback-2026-07-01"] });
+    expect(calls[1]).not.toHaveProperty("fallbacks");
+    expect(calls[1]).not.toHaveProperty("betas");
+    expect(calls[1]).toMatchObject({ model: DEFAULT_AI_MODEL, max_tokens: 8000, system: "SYSTEM", output_config: { effort: "medium" } });
+    expect(lastAiSetupProblem()).toBeNull();
+
+    // Danach geht jede Anfrage gleich ohne hinaus – kein doppelter Versuch je Aufruf.
+    await ai.generate(request);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]).not.toHaveProperty("fallbacks");
+
+    // Liegt es nicht am Ersatzmodell, bleibt es bei „ungültige Anfrage“ – und beim Ersatzmodell für später.
+    const always = provider(Anthropic.APIError.generate(400, {}, undefined, headers));
+    await expect(always.ai.generate(request)).rejects.toMatchObject({ kind: "bad_request" });
+    expect(always.calls).toHaveLength(2);
+    await expect(always.ai.generate(request)).rejects.toMatchObject({ kind: "bad_request" });
+    expect(always.calls[2]).toMatchObject({ fallbacks: "default" });
+    expect(lastAiSetupProblem()).toMatchObject({ kind: "bad_request" });
+    await provider({ content: text("Antwort.") }).ai.generate(request);
+  });
+
+  it("schickt nur, was jedes aktuelle Modell annimmt", async () => {
+    const { calls, ai } = provider({ content: text("Antwort.") });
+    await ai.generate(request);
+    // Vorgaben zum Nachdenken, zur Streuung und erzwungene Werkzeuge weisen die aktuellen Modelle mit 400 ab.
+    for (const key of ["thinking", "temperature", "top_p", "top_k", "tool_choice", "tools", "stop_sequences", "speed"]) expect(calls[0]).not.toHaveProperty(key);
+    expect(calls[0]!.messages).toHaveLength(1);
+    expect(calls[0]!.betas).toEqual(["server-side-fallback-2026-07-01"]);
+    expect(Object.keys(calls[0]!).sort()).toEqual(["betas", "fallbacks", "max_tokens", "messages", "model", "output_config", "system"]);
   });
 
   it("verlangt einen Schlüssel, bevor es eine Verbindung aufbaut", async () => {

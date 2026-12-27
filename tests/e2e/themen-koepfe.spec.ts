@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { actionAnswered, dataDir, insertFollows, openPage, reloadPage, seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
+import { actionAnswered, dataDir, insertFollows, openPage, reloadPage, seedDemoContent, signInAs, slowActions, uniqueName, watchForProblems } from "./support";
 
 /**
  * Themen und Köpfe: einem Thema folgen und es zuerst finden, Beiträge nach Resonanz ordnen,
@@ -291,6 +291,89 @@ test("„Mehr laden“ bei den Köpfen", async ({ page, context }) => {
   await expect(page).toHaveURL(/\/koepfe\?sort=folgende$/);
   await expect(rows).toHaveCount(20);
   expectNoProblems(problems);
+});
+
+test("Denkraum: „Strom“ schaltet sofort um, der Server merkt die Wahl in einem Cookie – nach dem Neuladen gilt sie noch", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  await openPage(page, "/");
+  const viewSwitch = page.getByRole("navigation", { name: "Ansicht" });
+  // Die zwei Ansichten gibt es auf iPhone und iPad; am Mac stehen Blasen und Strom nebeneinander.
+  test.skip(!(await viewSwitch.isVisible()), "Der Umschalter ist nur auf schmalen Bildschirmen zu sehen.");
+  await expect(viewSwitch.locator('[aria-current="true"]')).toHaveText("Blasen");
+  expect((await context.cookies()).map((cookie) => cookie.name)).not.toContain("ansicht");
+
+  // Die Antwort des Servers aufhalten: Umgeschaltet ist trotzdem sofort, und noch schreibt niemand ein Cookie –
+  // auch kein Skript (Safari verwürfe ein solches nach sieben Tagen).
+  const release = await slowActions(page, 1500);
+  const saved = actionAnswered(page);
+  await viewSwitch.getByRole("link", { name: "Strom" }).click();
+  await expect(viewSwitch.locator('[aria-current="true"]')).toHaveText("Strom", { timeout: 1000 });
+  await expect(page).toHaveURL(/\/\?ansicht=strom$/);
+  await expect(page.locator(".space")).toHaveClass(/space--off/);
+  expect(await page.evaluate(() => document.cookie)).not.toContain("ansicht=");
+
+  // Das Cookie kommt mit der Antwort des Servers: ein Jahr, für die ganze Plattform.
+  const response = await saved;
+  const header = (await response.allHeaders())["set-cookie"] ?? "";
+  expect(header).toMatch(/^ansicht=strom; Path=\/; Expires=[^;]+; Max-Age=31536000; (Secure; )?SameSite=lax$/i);
+  await release();
+  const stored = (await context.cookies()).find((cookie) => cookie.name === "ansicht");
+  expect(stored).toMatchObject({ value: "strom", path: "/", sameSite: "Lax", httpOnly: false });
+  expect(stored!.expires - Date.now() / 1000).toBeGreaterThan(364 * 24 * 60 * 60);
+
+  // Neu geladen ohne Angabe in der Adresse: Der Denkraum kommt als Strom an.
+  await openPage(page, "/");
+  await expect(viewSwitch.locator('[aria-current="true"]')).toHaveText("Strom");
+  await expect(page.locator(".space")).toHaveClass(/space--off/);
+
+  // Zurück zu den Blasen – und schnell noch einmal hin und her: Es gilt die letzte Wahl, auch im Cookie.
+  const slow = await slowActions(page, 600);
+  const written: string[] = [];
+  page.on("response", (answer) => {
+    void answer.headerValue("set-cookie").then((value) => {
+      const view = /^ansicht=(\w+)/.exec(value ?? "")?.[1];
+      if (view) written.push(view);
+    });
+  });
+  await viewSwitch.getByRole("link", { name: "Blasen" }).click();
+  await viewSwitch.getByRole("link", { name: "Strom" }).click();
+  await viewSwitch.getByRole("link", { name: "Blasen" }).click();
+  // Sofort gilt der letzte Tipp – und er bleibt stehen, während die drei Antworten des Servers nacheinander eintreffen.
+  await expect(viewSwitch.locator('[aria-current="true"]')).toHaveText("Blasen");
+  await expect.poll(() => written).toEqual(["blasen", "strom", "blasen"]);
+  await expect(viewSwitch.locator('[aria-current="true"]')).toHaveText("Blasen");
+  await expect(page.locator(".space")).not.toHaveClass(/space--off/);
+  await expect(page).toHaveURL(/\/\?ansicht=blasen$/);
+  expect((await context.cookies()).find((cookie) => cookie.name === "ansicht")?.value).toBe("blasen");
+  await slow();
+  await reloadPage(page);
+  await expect(viewSwitch.locator('[aria-current="true"]')).toHaveText("Blasen");
+  expectNoProblems(problems);
+});
+
+test("Denkraum: Lässt sich die Wahl der Ansicht nicht speichern, bleibt die Seite still umgeschaltet – das nächste Umschalten speichert wieder", async ({ page, context }) => {
+  await openPage(page, "/");
+  const viewSwitch = page.getByRole("navigation", { name: "Ansicht" });
+  test.skip(!(await viewSwitch.isVisible()), "Der Umschalter ist nur auf schmalen Bildschirmen zu sehen.");
+
+  await context.setOffline(true);
+  await viewSwitch.getByRole("link", { name: "Strom" }).click();
+  await expect(viewSwitch.locator('[aria-current="true"]')).toHaveText("Strom");
+  await expect(page.locator(".space")).toHaveClass(/space--off/);
+  // Keine Meldung, keine Fehlerseite: Der Denkraum steht weiter da.
+  await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  expect((await context.cookies()).map((cookie) => cookie.name)).not.toContain("ansicht");
+
+  await context.setOffline(false);
+  const saved = actionAnswered(page);
+  await viewSwitch.getByRole("link", { name: "Blasen" }).click();
+  await saved;
+  const again = actionAnswered(page);
+  await viewSwitch.getByRole("link", { name: "Strom" }).click();
+  await again;
+  await expect.poll(async () => (await context.cookies()).find((cookie) => cookie.name === "ansicht")?.value).toBe("strom");
+  await expect(viewSwitch.locator('[aria-current="true"]')).toHaveText("Strom");
 });
 
 test("Strom: „Mehr laden“, einen Beitrag öffnen, zurück – die Liste ist so lang wie zuvor, der Beitrag steht im Bild", async ({ page }) => {

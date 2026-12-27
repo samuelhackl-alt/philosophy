@@ -11,6 +11,7 @@
  */
 import { z } from "zod";
 
+import { cleanPieces } from "@/lib/text";
 import "@/lib/zod-config";
 
 import type {
@@ -134,19 +135,23 @@ const marksSchema = z
 
 /* ─────────────────────────────── Text und Zeileninhalt ─────────────────────────────── */
 
-/** Steuerzeichen haben in einem Text nichts zu suchen; Zeilenumbruch und Tabulator bleiben. */
-const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u2028\u2029\ufeff]/g;
-
-function cleanNodeText(text: string): string {
-  return text.replace(/\r\n?/g, "\n").replace(CONTROL_CHARS, "");
-}
-
+/**
+ * Text geht durch den gemeinsamen Reiniger aus `@/lib/text` – dieselben Regeln wie für Thinkles und Namen:
+ * keine Steuer-, Richtungs- und Füllzeichen, aufgesetzte Zeichen je Buchstabe begrenzt, breitenlose Verbinder
+ * nur dort, wo sie etwas verbinden. Gereinigt wird die ganze Zeile auf einmal (`cleanInlineNodes`), nicht das
+ * einzelne Textstück: Ein Verbinder am Rand eines fetten Wortteils verbindet mit dem Stück daneben.
+ */
 const textSchema = z
   .strictObject({ type: z.literal("text"), text: z.string().min(1), marks: marksSchema.optional() })
-  .transform((node): EssayText => {
-    const text = cleanNodeText(node.text);
-    return node.marks && node.marks.length > 0 ? { type: "text", text, marks: node.marks } : { type: "text", text };
-  });
+  .transform((node): EssayText => (node.marks && node.marks.length > 0 ? { type: "text", text: node.text, marks: node.marks } : { type: "text", text: node.text }));
+
+/**
+ * Der Text einer Fußnote ist eine Zeile: gereinigt wie der Text des Essays, Umbrüche und mehrfacher Leerraum
+ * werden ein Leerzeichen. Das Fenster „Fußnote“ im Editor zählt und übernimmt genau diese Fassung.
+ */
+export function cleanFootnoteText(input: string): string {
+  return cleanPieces([input])[0]!.replace(/\s+/g, " ").trim();
+}
 
 const hardBreakSchema = z
   .strictObject({ type: z.literal("hardBreak"), marks: marksSchema.optional() })
@@ -158,7 +163,7 @@ const footnoteSchema = z
     attrs: z.strictObject({
       text: z
         .string()
-        .transform((value) => cleanNodeText(value).replace(/\s+/g, " ").trim())
+        .transform(cleanFootnoteText)
         .refine((value) => value.length <= ESSAY_LIMITS.footnoteChars, MESSAGE.footnote),
     }),
     // Eine Fußnote mitten in fettem oder verlinktem Text erbt im Editor dessen Auszeichnung.
@@ -169,15 +174,24 @@ const footnoteSchema = z
 
 const inlineSchema = z.discriminatedUnion("type", [textSchema, hardBreakSchema, footnoteSchema]);
 
-/** ProseMirror lehnt leere Textstücke ab – nach dem Entfernen von Steuerzeichen können welche entstehen. */
+/** ProseMirror lehnt leere Textstücke ab – nach dem Reinigen können welche entstehen. */
 function dropEmptyText<T extends { type: string; text?: string }>(nodes: T[]): T[] {
   return nodes.filter((node) => node.type !== "text" || (node.text ?? "").length > 0);
+}
+
+/**
+ * Reinigt den Text einer Zeile (Absatz, Überschrift) als Ganzes. Umbruch und Fußnote trennen wie ein
+ * Zeilenende: Ein Verbinder davor oder dahinter verbindet nichts.
+ */
+function cleanInlineNodes(nodes: EssayInline[]): EssayInline[] {
+  const texts = cleanPieces(nodes.map((node) => (node.type === "text" ? node.text : "\n")));
+  return dropEmptyText(nodes.map((node, index) => (node.type === "text" && node.text !== texts[index] ? { ...node, text: texts[index]! } : node)));
 }
 
 const inlineContent = z
   .array(inlineSchema)
   .optional()
-  .transform((nodes): EssayInline[] => dropEmptyText(nodes ?? []));
+  .transform((nodes): EssayInline[] => cleanInlineNodes(nodes ?? []));
 
 /* ─────────────────────────────── Blöcke ─────────────────────────────── */
 
@@ -207,7 +221,7 @@ const codeBlockSchema = z
     content: z.array(z.strictObject({ type: z.literal("text"), text: z.string().min(1) })).optional(),
   })
   .transform((node): EssayCodeBlock => {
-    const content = dropEmptyText((node.content ?? []).map((part) => ({ type: "text" as const, text: cleanNodeText(part.text) })));
+    const content = dropEmptyText(cleanPieces((node.content ?? []).map((part) => part.text)).map((text) => ({ type: "text" as const, text })));
     return content.length > 0 ? { type: "codeBlock", content } : { type: "codeBlock" };
   });
 

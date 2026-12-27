@@ -59,6 +59,7 @@ import {
 import { followFormAction, setFollowAction, setTopicFollowAction, topicFollowFormAction } from "@/app/_actions/social";
 import { loadAuthorPage, loadLibraryPage, loadRepliesPage, loadStreamPage, loadTopicPage } from "@/app/_actions/stream";
 import { setThemeAction, setThemeChoice } from "@/app/_actions/theme";
+import { setDenkraumView } from "@/app/_actions/view";
 import {
   confirmVetoAction,
   deleteTopicAction,
@@ -319,6 +320,15 @@ describe("Ohne Sitzung: jede Action lehnt ab, und die Datenbank bleibt, wie sie 
     expect(written[0]!.options).toMatchObject({ path: "/", sameSite: "lax", httpOnly: false });
   });
 
+  it("die Ansicht des Denkraums merkt der Server auch für Gäste: ein Cookie mit „blasen“ oder „strom“, ein Jahr lang", async () => {
+    const { written } = asGuest();
+    await withoutTrace(() => setDenkraumView("strom"));
+    await withoutTrace(() => setDenkraumView("blasen"));
+    expect(written.map((cookie) => [cookie.name, cookie.value])).toEqual([["ansicht", "strom"], ["ansicht", "blasen"]]);
+    // Dieselben Angaben wie beim Cookie der Darstellung – und so lange, wie /datenschutz es sagt.
+    expect(written[0]!.options).toEqual({ path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax", secure: false, httpOnly: false });
+  });
+
   it("ob ein Benutzername frei ist, erfahren auch Gäste – mehr nicht", async () => {
     asGuest({ client: "198.51.100.2" });
     expect(await withoutTrace(() => checkUsernameAction("anna"))).toEqual({ available: false, message: "Dieser Benutzername ist schon vergeben." });
@@ -517,6 +527,16 @@ describe("Unsinnige Eingaben: abgelehnt, bevor etwas geschieht", () => {
     await setThemeChoice(not({ toString: () => "dark" }));
     await setThemeAction(form({ theme: "dark; Path=/admin" }));
     await setThemeAction(form({}));
+    expect(written).toEqual([]);
+  });
+
+  it("die Ansicht des Denkraums nimmt nur „blasen“ und „strom“", async () => {
+    const { written } = asGuest();
+    await setDenkraumView(not("liste"));
+    await setDenkraumView(not("strom; Path=/admin"));
+    await setDenkraumView(not({ toString: () => "strom" }));
+    await setDenkraumView(not(["strom"]));
+    await setDenkraumView(not(undefined));
     expect(written).toEqual([]);
   });
 

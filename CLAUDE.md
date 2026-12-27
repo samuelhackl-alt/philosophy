@@ -40,6 +40,7 @@ npm run test:e2e:paket # Browser-Tests gegen das fertige Paket (baut, startet, t
 npm run db:generate # neue Migration nach einer Änderung an src/db/schema.ts
 npm run seed        # Beispielinhalte einspielen (npm run seed:remove entfernt sie wieder)
 npm run backup      # Sicherung von Datenbank und Aufnahmen nach ./backups (scripts/backup.mjs: einfaches node, läuft auch im Docker-Paket)
+npm run ki:check    # prüft Schlüssel und Modell der KI und macht fünf kleine Probeaufrufe (kostet wenige Cent; sagt auf Deutsch, was fehlt)
 npm run og          # Vorschaubild für geteilte Links neu zeichnen (public/og/vorschau.jpg aus site.name und site.claim) – nach dem Umbenennen der Plattform ausführen
 ```
 
@@ -221,7 +222,8 @@ Ob ein Rekorder gerade etwas hält, das beim Schließen verloren ginge, sagt sei
 setBookmark, deletePost; als Formular: resonanceFormAction, bookmarkFormAction), `social` (setFollow, setTopicFollow;
 als Formular: followFormAction, topicFollowFormAction), `settings`, `notifications`,
 `essays`, `reports` (reportAction), `agents` (KI-Agenten anfordern, abfragen, freigeben, neu
-erzeugen, verwerfen), `compose` (Themenvorschläge, Antwortziel), `stream` (Mehr laden), `theme`.
+erzeugen, verwerfen), `compose` (Themenvorschläge, Antwortziel), `stream` (Mehr laden), `theme`, `view` (setDenkraumView: das Cookie
+„ansicht“ – wie das Farbschema setzt es der Server, auch für Gäste; ein Cookie aus einem Skript verwirft Safari nach sieben Tagen).
 
 **Server (`src/server/*`).** `posts/queries` und `posts/mutations`, `essays`, `topics`, `people`,
 `shared-memory` (`remember(key, compute)`: hält für 45 s, was für alle gleich ist und über den ganzen Bestand
@@ -229,7 +231,10 @@ rechnet – Zahlen der Themen, Rangfolgen der Köpfe, Essay der Woche; nur Kennu
 der schauenden Person abhängt; `forgetShared()` nach allem, was Sichtbares ändert; unter vitest aus),
 `notifications`, `search/query`, `presence` (`recordPulse()`; `leavePresence()` streicht den Eintrag eines Gastes,
 dessen Seite geht – oder der sich gerade angemeldet hat; je Anschluss zählen höchstens fünf neue Gastwerte pro Minute mit), `moderation`, `ai` (`aiEnabled()`; ohne Schlüssel
-blendet die Oberfläche alles zu KI aus; jeder Modellaufruf wird in der Transaktion, die ihn anlegt, mit
+blendet die Oberfläche alles zu KI aus; ob Schlüssel und Modell taugen, prüft `checkAiSetup()` beim Start, ohne das Modell aufzurufen –
+scheitert die KI an der Einrichtung (Schlüssel, Modell, Guthaben, Rechte), merkt sich das `noteAiFailure()` in `ai/health`, steht mit `[ki]` im
+Protokoll und über `aiSetupWarnings()` oben unter /admin, bis wieder ein Aufruf gelingt; Fehler des Anbieters werden nur in `mapSdkError()` zu
+`AiError` (Meldung fürs Mitglied: `userMessage`, für den Betreiber: `operatorMessage`); jeder Modellaufruf wird in der Transaktion, die ihn anlegt, mit
 `recordAiUsage()` ins Verbrauchsbuch `ai_usage` geschrieben – die Grenzen pro Tag zählen nur dort, `countAiUsage()`), `media/*` (Dateien ausliefern nur über `serveFile()`: schließt die Datei auch bei abgebrochenen Anfragen und
 schreibt die Länge in `X-Media-Length`, woraus `media/content-length` beim Absenden `Content-Length` macht –
 Next.js entfernt den Kopf sonst; höchstens `MAX_UNSHARED_MEDIA` nie geteilte Aufnahmen je Konto; `ffmpegAvailable()`),
@@ -242,7 +247,9 @@ unter /admin; Arbeiten beim Start des Servers: `register()` in `src/instrumentat
 
 **Kleine Hilfen (`src/lib/*`).** `text.ts` (`cleanText` / `cleanLine` / `cleanName` reinigen jede
 Eingabe von Mitgliedern: keine Steuer-, Richtungs- und Füllzeichen; `hasVisibleText` statt „Länge 0“;
-in zod-Schemas steht `.max()` vor `.transform()`; Anzeigenamen nur über `displayNameSchema`),
+in zod-Schemas steht `.max()` vor `.transform()`; Anzeigenamen nur über `displayNameSchema`; `cleanPieces` wendet dieselben Regeln auf
+Text in Stücken an – so reinigt `parseEssayDoc` jede Zeile eines Essays, Fußnoten über `cleanFootnoteText`; das Ergebnis ändert sich beim
+zweiten Durchlauf nicht, darauf baut das Speichern; `unwantedSpans` nennt dem Essay-Editor, was er schon beim Einfügen streicht),
 `format.ts` (Zahlen, Daten, „vor 12 Min.“; Tage zählt `calendarDaysBetween`), `share.ts`
 (`openGraphBase`: eine Seite mit eigenem `openGraph` nimmt es mit, sonst fehlt das Vorschaubild),
 `fetch.ts` (`discardBody(response)`: jede Antwort verwerfen, deren Inhalt nicht gelesen wird –

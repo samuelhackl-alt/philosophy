@@ -67,6 +67,7 @@ export function createMockProvider(options: { delayMs?: number } = {}): AiProvid
 
   return {
     name: "mock",
+    model: MOCK_MODEL,
     async generate(request: AiRequest): Promise<AiResponse> {
       if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
 

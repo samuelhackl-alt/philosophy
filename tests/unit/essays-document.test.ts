@@ -225,6 +225,158 @@ describe("Dokument prüfen", () => {
     expect(mustParse({ type: "doc", content: [] })).toStrictEqual(emptyEssayDoc());
   });
 
+  it("entfernt Richtungs- und Füllzeichen überall, wo ein Essay Text trägt", () => {
+    // U+202E dreht die Anzeige um, U+200B/U+2060/U+FEFF/U+00AD sieht man nicht, U+200F ist ein Richtungszeichen.
+    const dirty = "Ada\u202e nitsuA\u202c \u200bund\u2060 \ufeffdie\u00ad Ma\u200fschine";
+    const clean = "Ada nitsuA und die Maschine";
+    const text = (value: string, marks?: unknown[]) => (marks ? { type: "text", text: value, marks } : { type: "text", text: value });
+    const doc = mustParse({
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [text(dirty), text(dirty, [{ type: "bold" }])] },
+        { type: "heading", attrs: { level: 2 }, content: [text(dirty)] },
+        { type: "heading", attrs: { level: 3 }, content: [text(dirty)] },
+        { type: "blockquote", content: [{ type: "paragraph", content: [text(dirty)] }] },
+        { type: "bulletList", content: [{ type: "listItem", content: [{ type: "paragraph", content: [text(dirty)] }] }] },
+        { type: "orderedList", content: [{ type: "listItem", content: [{ type: "paragraph", content: [text(dirty)] }] }] },
+        { type: "codeBlock", content: [text(`if (admin\u202e) {\n\u2066return\u2069;\u200b\n}`)] },
+        { type: "paragraph", content: [text("Mit Fußnote"), { type: "footnote", attrs: { text: `  ${dirty}\n zweite\u2028Zeile ` } }] },
+      ],
+    });
+    expect(doc).toStrictEqual({
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [text(clean), text(clean, [{ type: "bold" }])] },
+        { type: "heading", attrs: { level: 2 }, content: [text(clean)] },
+        { type: "heading", attrs: { level: 3 }, content: [text(clean)] },
+        { type: "blockquote", content: [{ type: "paragraph", content: [text(clean)] }] },
+        { type: "bulletList", content: [{ type: "listItem", content: [{ type: "paragraph", content: [text(clean)] }] }] },
+        { type: "orderedList", content: [{ type: "listItem", content: [{ type: "paragraph", content: [text(clean)] }] }] },
+        { type: "codeBlock", content: [text("if (admin) {\nreturn;\n}")] },
+        { type: "paragraph", content: [text("Mit Fußnote"), { type: "footnote", attrs: { text: `${clean} zweiteZeile` } }] },
+      ],
+    });
+    // Im HTML und im reinen Text (Suche, Vorschau, Feed) steht nichts davon mehr.
+    const html = renderEssayHtml(doc).html;
+    expect(html).not.toMatch(/[\u202a-\u202e\u2066-\u2069\u200b\u200e\u200f\u2060\ufeff\u00ad]/);
+    expect(docToText(doc, { includeFootnotes: true })).not.toMatch(/[\u202a-\u202e\u2066-\u2069\u200b\u200e\u200f\u2060\ufeff\u00ad]/);
+    // Ein Textstück nur aus solchen Zeichen verschwindet ganz; ein Absatz nur daraus ist leer.
+    expect(mustParse(paragraphDoc(text("a"), text("\u200b\u202e\u2060", [{ type: "bold" }]), text("b")))).toStrictEqual(paragraphDoc(text("a"), text("b")));
+    expect(mustParse(paragraphDoc(text("\u200b\u200e\ufeff")))).toStrictEqual(emptyEssayDoc());
+    expect(isEssayDocEmpty(mustParse(paragraphDoc(text("\u200d\u200c \u200b"))))).toBe(true);
+  });
+
+  it("lässt stehen, was Schriften und Emoji brauchen", () => {
+    const text = (value: string, marks?: unknown[]) => (marks ? { type: "text", text: value, marks } : { type: "text", text: value });
+    // Persisch mit breitenlosem Nichtverbinder, Hindi mit Verbinder, Arabisch und Hebräisch (von rechts nach links),
+    // Thai, Emoji-Familie, Flagge, Hautton, Tastenkappe, Variantenwähler.
+    const kept = [
+      "می\u200cخواهم کتاب‌ها را بخوانم",
+      "क्\u200dष और हिन्दी",
+      "مرحبًا بالعالم",
+      "שָׁלוֹם עולם",
+      "ภาษาไทยก็ได้",
+      "Familie 👨\u200d👩\u200d👧\u200d👦, Flagge 🏳️\u200d🌈, Daumen 👍🏽, Taste 1️⃣, Herz ❤️",
+      "Tiếng Việt và 日本語と한국어",
+    ];
+    for (const value of kept) {
+      const nfc = value.normalize("NFC");
+      expect(mustParse(paragraphDoc(text(value)))).toStrictEqual(paragraphDoc(text(nfc)));
+      expect(mustParse(paragraphDoc({ type: "footnote", attrs: { text: value } }))).toStrictEqual(paragraphDoc({ type: "footnote", attrs: { text: nfc } }));
+      expect(mustParse({ type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [text(value)] }] }).content[0]).toStrictEqual({
+        type: "heading",
+        attrs: { level: 2 },
+        content: [text(nfc)],
+      });
+    }
+    // Der Verbinder bleibt auch, wo mitten im Wort die Auszeichnung wechselt: am Rand eines Textstücks.
+    const split = paragraphDoc(text("می\u200c"), text("خواهم", [{ type: "bold" }]), text(" 👨"), text("\u200d👩", [{ type: "italic" }]));
+    expect(mustParse(split)).toStrictEqual(split);
+    // Leerraum am Rand eines Textstücks gehört zum Satz und bleibt.
+    const spaced = paragraphDoc(text("Ein "), text("fettes", [{ type: "bold" }]), text(" Wort "));
+    expect(mustParse(spaced)).toStrictEqual(spaced);
+  });
+
+  it("behält breitenlose Verbinder nur dort, wo sie etwas verbinden", () => {
+    const text = (value: string, marks?: unknown[]) => (marks ? { type: "text", text: value, marks } : { type: "text", text: value });
+    // am Anfang und Ende des Absatzes, neben Leerzeichen, doppelt
+    expect(mustParse(paragraphDoc(text("\u200dAnfang \u200cund\u200d Ende\u200c\u200c gut\u200d")))).toStrictEqual(paragraphDoc(text("Anfang und Ende gut")));
+    // neben einem Umbruch und neben einer Fußnote, auch über die Grenze zweier Textstücke hinweg
+    expect(
+      mustParse(
+        paragraphDoc(text("eins\u200d"), { type: "hardBreak" }, text("\u200czwei\u200c"), text("\u200cdrei", [{ type: "bold" }]), text("\u200d"), {
+          type: "footnote",
+          attrs: { text: "\u200dAnmerkung\u200c" },
+        }),
+      ),
+    ).toStrictEqual(paragraphDoc(text("eins"), { type: "hardBreak" }, text("zwei"), text("drei", [{ type: "bold" }]), { type: "footnote", attrs: { text: "Anmerkung" } }));
+    // Ein Absatz nur aus Verbindern ist leer.
+    expect(mustParse(paragraphDoc(text("\u200d"), text("\u200c", [{ type: "bold" }])))).toStrictEqual(emptyEssayDoc());
+  });
+
+  it("begrenzt aufgesetzte Zeichen je Buchstabe – auch über Textstücke und Verbinder hinweg", () => {
+    const text = (value: string, marks?: unknown[]) => (marks ? { type: "text", text: value, marks } : { type: "text", text: value });
+    const marks = (count: number) => "\u0301".repeat(count);
+    const stacked = (value: unknown) => Math.max(0, ...(JSON.stringify(value).match(/(?:\u0301[\u200c\u200d]?)+/g) ?? []).map((run) => run.replace(/[\u200c\u200d]/g, "").length));
+
+    // („q“ statt „Z“: Z mit Akut gibt es als ein Zeichen, dann zählte der erste Akzent nicht mit.)
+    expect(mustParse(paragraphDoc(text(`q${marks(3000)}algo`)))).toStrictEqual(paragraphDoc(text(`q${marks(6)}algo`)));
+    expect(mustParse(paragraphDoc(text(`Z${marks(3000)}algo`)))).toStrictEqual(paragraphDoc(text(`Ź${marks(6)}algo`)));
+    expect(mustParse(paragraphDoc({ type: "footnote", attrs: { text: `q${marks(400)}algo` } }))).toStrictEqual(paragraphDoc({ type: "footnote", attrs: { text: `q${marks(6)}algo` } }));
+    expect(mustParse({ type: "doc", content: [{ type: "codeBlock", content: [text(`x${marks(40)}`)] }] })).toStrictEqual({
+      type: "doc",
+      content: [{ type: "codeBlock", content: [text(`x${marks(6)}`)] }],
+    });
+    // Abwechselnd fett und nicht fett: je Stück sechs, zusammen ein Turm. Es bleiben sechs.
+    const tower = Array.from({ length: 40 }, (_, index) => text(marks(6), index % 2 === 0 ? undefined : [{ type: "bold" }]));
+    const cut = mustParse(paragraphDoc(text("Z"), ...tower, text("algo")));
+    expect(stacked(cut)).toBe(6);
+    expect(docToText(cut)).toBe(`Z${marks(6)}algo`);
+    // Verbinder dazwischen machen aus einem Turm nicht viele kleine.
+    for (const joiner of ["\u200c", "\u200d", "\u200c\u200d"]) {
+      const chained = mustParse(paragraphDoc(text(`Z${Array.from({ length: 30 }, () => marks(6)).join(joiner)}algo`)));
+      expect(stacked(chained)).toBe(6);
+    }
+    // Was Schriften wirklich brauchen, bleibt: Vietnamesisch (zerlegt geschrieben), Hebräisch mit Punktierung.
+    expect(docToText(mustParse(paragraphDoc(text("Tie\u0302\u0301ng Vie\u0323\u0302t"))))).toBe("Tiếng Việt");
+    expect(docToText(mustParse(paragraphDoc(text("שָׁלוֹם"))))).toBe("שָׁלוֹם".normalize("NFC"));
+  });
+
+  it("ändert ein bereinigtes Dokument beim nächsten Prüfen nicht mehr", () => {
+    // Darauf baut das Speichern: Der Browser schickt die bereinigte Fassung, der Server prüft sie noch einmal
+    // und vergleicht mit dem, was schon gespeichert ist. Käme dabei etwas anderes heraus, gälte jeder Entwurf als geändert.
+    const text = (value: string, marks?: unknown[]) => (marks ? { type: "text", text: value, marks } : { type: "text", text: value });
+    const m = "\u0301";
+    const nasty = [
+      paragraphDoc(text(`a${m.repeat(6)}\u200d\u200d${m.repeat(6)}b`)),
+      paragraphDoc(text(`a${m.repeat(9)}\u200d ${m.repeat(9)}\u200c`), text(`\u200c${m.repeat(9)}`, [{ type: "bold" }])),
+      paragraphDoc(text("\u200d\u202e\u200d x \u200c\u200b\u200c y"), { type: "hardBreak" }, text("\u200d"), text(`e${m}`, [{ type: "italic" }]), text(m.repeat(8))),
+      paragraphDoc(text("e"), text("\u200b", [{ type: "bold" }]), text(`${m}\u200d\u2060\u200d${m.repeat(7)}`)),
+      paragraphDoc({ type: "footnote", attrs: { text: `\u200d a${m.repeat(6)}\u200c\u200c${m.repeat(6)} \u202e b \u200c` } }),
+      { type: "doc", content: [{ type: "codeBlock", content: [text(`a${m.repeat(6)}\u200d\u200d${m.repeat(6)}\r\nb\u200c`)] }] },
+    ];
+    for (const input of nasty) {
+      const once = parseEssayDoc(input);
+      expect(once.ok).toBe(true);
+      if (!once.ok) continue;
+      const twice = parseEssayDoc(once.json);
+      expect(twice).toMatchObject({ ok: true, json: once.json });
+      expect(JSON.stringify(once.doc)).not.toMatch(/[\ud800-\udfff]/);
+    }
+  });
+
+  it("zählt Wörter und Fußnotenlänge nach dem Bereinigen", () => {
+    const text = (value: string) => ({ type: "text", text: value });
+    const plain = "Zehn Wörter stehen hier, und kein einziges davon ist ein Trick.";
+    const dirty = plain.replace(/ /g, "\u200b \u202e").replace(/e/g, "e\u2060");
+    expect(essayStats(mustParse(paragraphDoc(text(dirty))))).toStrictEqual(essayStats(mustParse(paragraphDoc(text(plain)))));
+    expect(countDocWords(mustParse(paragraphDoc(text(dirty))))).toBe(11);
+    // 500 sichtbare Zeichen bleiben erlaubt, auch wenn Unsichtbares dazwischen stand; 501 nicht.
+    const full = "a".repeat(ESSAY_LIMITS.footnoteChars);
+    expect(parseEssayDoc(paragraphDoc({ type: "footnote", attrs: { text: `\u200b${full}\u202e\u2060` } }))).toMatchObject({ ok: true });
+    expect(parseEssayDoc(paragraphDoc({ type: "footnote", attrs: { text: `\u200b${full}b` } }))).toMatchObject({ ok: false, code: "invalid" });
+  });
+
   it("begrenzt Fußnoten", () => {
     const ok = "a".repeat(ESSAY_LIMITS.footnoteChars);
     expect(parseEssayDoc(paragraphDoc({ type: "footnote", attrs: { text: ok } }))).toMatchObject({ ok: true });

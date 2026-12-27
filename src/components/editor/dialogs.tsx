@@ -5,8 +5,7 @@ import { type FormEvent, type KeyboardEvent, type RefObject, useId, useRef, useS
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Textarea } from "@/components/ui/field";
-import { ESSAY_LIMITS } from "@/lib/essay";
-import { countChars } from "@/lib/text";
+import { cleanFootnoteText, ESSAY_LIMITS } from "@/lib/essay";
 
 import { normalizeLinkInput } from "./logic";
 
@@ -148,12 +147,12 @@ function FootnoteForm({ formId, fieldRef, text, onApply }: { formId: string; fie
   const [value, setValue] = useState(text);
   const [error, setError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
-  const length = countChars(value.trim());
-  const left = ESSAY_LIMITS.footnoteChars - length;
+  // Gezählt und übernommen wird, was der Server speichert: dieselbe Reinigung, dieselbe Zählung.
+  const clean = cleanFootnoteText(value);
+  const left = ESSAY_LIMITS.footnoteChars - clean.length;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const clean = value.replace(/\s+/g, " ").trim();
     if (clean.length === 0) {
       setError("Schreib die Anmerkung, die zu dieser Stelle gehört.");
       return;
