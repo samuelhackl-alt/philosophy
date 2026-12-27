@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 
 import { expect, test } from "@playwright/test";
 
-import { dataDir, seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
+import { actionAnswered, dataDir, openPage, reloadPage, seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
 
 /**
  * Die Leseansicht eines Essays: Kopf und Text, Sprünge (Inhaltsverzeichnis, Fußnoten),
@@ -45,7 +45,7 @@ test.beforeAll(() => {
 test("ein Gast liest den Essay: Titel, Verfasserzeile, Text und Angaben für Suchmaschinen", async ({ page }) => {
   const problems = watchForProblems(page);
   const { slug, title, author } = essays.withNotes;
-  await page.goto(`/essay/${slug}`);
+  await openPage(page, `/essay/${slug}`);
 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
   const byline = page.locator(".byline");
@@ -84,7 +84,7 @@ test("ein Gast liest den Essay: Titel, Verfasserzeile, Text und Angaben für Suc
 
 test("Sprünge: Inhaltsverzeichnis, Fußnote und der Weg zurück", async ({ page }, testInfo) => {
   const problems = watchForProblems(page);
-  await page.goto(`/essay/${essays.withNotes.slug}`);
+  await openPage(page, `/essay/${essays.withNotes.slug}`);
 
   const toc = page.getByRole("navigation", { name: "Inhalt" });
   if (testInfo.project.name === "desktop") {
@@ -119,17 +119,17 @@ test("Sprünge: Inhaltsverzeichnis, Fußnote und der Weg zurück", async ({ page
 test("ein Mitglied gibt Resonanz (bleibt nach dem Neuladen) und antwortet unter dem Essay", async ({ page, context }) => {
   const problems = watchForProblems(page);
   await signInAs(context, uniqueName("leserin"));
-  await page.goto(`/essay/${essays.withNotes.slug}`);
+  await openPage(page, `/essay/${essays.withNotes.slug}`);
 
   const foot = page.locator(".essay__foot");
+  // Der Knopf schaltet sofort um, der Server bestätigt im Hintergrund: erst nach seiner Antwort neu laden.
+  const saved = actionAnswered(page);
   await foot.getByRole("button", { name: /Resonanz geben/ }).click();
   const given = foot.getByRole("button", { name: /Resonanz zurücknehmen/ });
   await expect(given).toHaveAttribute("aria-pressed", "true");
-  // Der Server hat bestätigt, sobald ein neu geladener Stand dieselbe Antwort gibt.
-  await expect(async () => {
-    await page.reload();
-    await expect(page.locator(".essay__foot").getByRole("button", { name: /Resonanz zurücknehmen/ })).toHaveAttribute("aria-pressed", "true", { timeout: 3000 });
-  }).toPass();
+  await saved;
+  await reloadPage(page);
+  await expect(page.locator(".essay__foot").getByRole("button", { name: /Resonanz zurücknehmen/ })).toHaveAttribute("aria-pressed", "true");
 
   // eine Antwort im Gespräch unter dem Essay
   const text = `Eine Rückfrage zum zweiten Abschnitt (${uniqueName("antwort")}).`;
@@ -137,7 +137,7 @@ test("ein Mitglied gibt Resonanz (bleibt nach dem Neuladen) und antwortet unter 
   await page.getByRole("button", { name: "Antwort teilen" }).click();
   await expect(page.locator("#antworten article").filter({ hasText: text })).toBeVisible();
   // … die auch nach dem Neuladen dort steht
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator("#antworten article").filter({ hasText: text })).toBeVisible();
   expectNoProblems(problems);
 });
@@ -145,7 +145,7 @@ test("ein Mitglied gibt Resonanz (bleibt nach dem Neuladen) und antwortet unter 
 test("eine Replik nennt den Essay, auf den sie antwortet, und führt dorthin", async ({ page }) => {
   const problems = watchForProblems(page);
   const { slug, parentSlug, parentTitle } = essays.replik;
-  await page.goto(`/essay/${slug}`);
+  await openPage(page, `/essay/${slug}`);
 
   await expect(page.locator(".essay__kicker")).toContainText("Replik");
   const banner = page.locator(".essay__head").getByRole("link", { name: /Replik auf/ });
@@ -163,6 +163,6 @@ test("eine Replik nennt den Essay, auf den sie antwortet, und führt dorthin", a
 });
 
 test("eine unbekannte Adresse führt zur Seite „Nicht gefunden“", async ({ page }) => {
-  const response = await page.goto("/essay/diesen-essay-gibt-es-nicht");
+  const response = await openPage(page, "/essay/diesen-essay-gibt-es-nicht");
   expect(response?.status()).toBe(404);
 });

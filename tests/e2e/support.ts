@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-import type { BrowserContext, Locator, Page, Route } from "@playwright/test";
+import type { BrowserContext, Frame, Locator, Page, Request, Response, Route } from "@playwright/test";
 
 /**
  * Gemeinsame Hilfen für die Browser-Tests. Jeder Test legt seine eigenen Konten an (eindeutige
@@ -39,6 +39,63 @@ export async function signInAs(context: BrowserContext, username: string, option
   if (!name || !value) throw new Error(`Unerwartete Ausgabe von dev-session: ${output}`);
   const baseURL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:4500";
   await context.addCookies([{ name, value, url: baseURL, httpOnly: true, sameSite: "Lax" }]);
+}
+
+/** Ein Herzschlag der Seite (POST /api/pulse) – nicht der Abschied, den die vorige Seite beim Verlassen schickt. */
+function isHeartbeat(request: Request): boolean {
+  if (request.method() !== "POST" || new URL(request.url()).pathname !== "/api/pulse") return false;
+  return !(request.postData() ?? "").includes('"leave"');
+}
+
+/**
+ * Führt `navigate` aus (eine Adresse laden, neu laden) und wartet, bis die Skripte der neuen Seite laufen.
+ *
+ * Eine Seite ist zu sehen, bevor sie „lebt“: Was der Server geschickt hat, steht schon da; Menüeinträge,
+ * Blätter, Dialoge und Schalter reagieren erst, wenn React die Seite übernommen hat. Ein Test, der gleich
+ * nach dem Laden klickt, trifft sonst manchmal ins Leere. Das Zeichen dafür ist der erste Herzschlag der
+ * neuen Seite: Der Baustein dafür steht ganz außen im Layout, sein Effekt läuft nach allen anderen der Seite.
+ * Kein Warten auf Zeit und kein Wiederholen von Klicks – beides verdeckte, wenn ein Bedienelement wirklich
+ * nicht reagiert.
+ *
+ * Nur für ganze Seiten mit Skripten: nicht ohne JavaScript, nicht für Feeds oder Dateien und nicht nach einem
+ * Klick auf einen Link der Seite (der lädt nichts neu). Ein Sprung innerhalb derselben Seite (`page.goto` mit
+ * nur einem anderen `#anker`) lädt ebenfalls nichts neu – dafür `page.goto` direkt benutzen; hier gäbe es einen Fehler.
+ */
+export async function whenAlive<T>(page: Page, navigate: () => Promise<T>): Promise<T> {
+  // Ein neues Dokument: erst die Anfrage danach, dann sein Einzug in den Rahmen. Ein Sprung zu einem Anker
+  // meldet nur das zweite – und zählt darum nicht.
+  let requested = false;
+  let committed = false;
+  const onRequest = (request: Request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) requested = true;
+  };
+  const onNavigated = (frame: Frame) => {
+    if (requested && frame === page.mainFrame()) committed = true;
+  };
+  page.on("request", onRequest);
+  page.on("framenavigated", onNavigated);
+  // Erst ab dem neuen Dokument zählen: ein Herzschlag der alten Seite sagt nichts über die neue.
+  const alive = page.waitForRequest((request) => committed && isHeartbeat(request));
+  alive.catch(() => {});
+  try {
+    const result = await navigate();
+    if (!committed) throw new Error("whenAlive: Es wurde keine neue Seite geladen (Sprung innerhalb derselben Seite?). Hier page.goto() direkt benutzen.");
+    await alive;
+    return result;
+  } finally {
+    page.off("request", onRequest);
+    page.off("framenavigated", onNavigated);
+  }
+}
+
+/** Lädt eine Seite und wartet, bis ihre Skripte laufen (siehe `whenAlive`). */
+export function openPage(page: Page, path: string): Promise<Response | null> {
+  return whenAlive(page, () => page.goto(path));
+}
+
+/** Lädt die Seite neu und wartet, bis ihre Skripte wieder laufen (siehe `whenAlive`). */
+export function reloadPage(page: Page): Promise<Response | null> {
+  return whenAlive(page, () => page.reload());
 }
 
 /**
@@ -121,6 +178,20 @@ export async function makeActionsStale(page: Page): Promise<() => Promise<void>>
   };
   await page.route("**/*", handler);
   return () => page.unroute("**/*", handler);
+}
+
+/**
+ * Die Antwort der nächsten Server Action dieser Seite – vor dem Klick anlegen, danach abwarten:
+ *
+ *   const saved = actionAnswered(page);
+ *   await button.click();
+ *   await saved;
+ *
+ * Für Bedienelemente, die sofort umschalten und erst im Hintergrund speichern (Resonanz, Folgen): Wer
+ * danach neu lädt, wartet so auf den Server statt auf die Uhr.
+ */
+export function actionAnswered(page: Page): Promise<Response> {
+  return page.waitForResponse((response) => isServerAction(response.request()));
 }
 
 /** Hält jede Server Action dieser Seite `ms` Millisekunden auf – so lässt sich sehen, was währenddessen gilt. */

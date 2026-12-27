@@ -13,6 +13,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test --trace off",
+    "test:e2e:paket": "node scripts/e2e-paket.mjs",
     "db:generate": "drizzle-kit generate",
     "seed": "tsx --conditions=react-server scripts/seed.ts",
     "seed:remove": "tsx --conditions=react-server scripts/seed.ts --remove",

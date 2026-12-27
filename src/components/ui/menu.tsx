@@ -38,8 +38,12 @@ export function Menu({ label, trigger, triggerHasText = false, triggerClassName,
   const ref = useRef<HTMLDetailsElement>(null);
   const pathname = usePathname();
 
-  // Nach einem Seitenwechsel ist das Menü zu.
+  // Nach einem Seitenwechsel ist das Menü zu. Nicht schon beim Start der Skripte: Wer das Menü
+  // gleich nach dem Laden antippt, hat es offen, bevor die Seite „lebt“ – es soll dann offen bleiben.
+  const shownPath = useRef(pathname);
   useEffect(() => {
+    if (shownPath.current === pathname) return;
+    shownPath.current = pathname;
     ref.current?.removeAttribute("open");
   }, [pathname]);
 
@@ -73,7 +77,8 @@ export function Menu({ label, trigger, triggerHasText = false, triggerClassName,
   }
 
   return (
-    <details ref={ref} className={cx("menu", align === "start" && "menu--start", side === "up" && "menu--up", className)}>
+    // suppressHydrationWarning: `open` setzt der Browser, wenn jemand das Menü vor dem Start der Skripte antippt.
+    <details ref={ref} className={cx("menu", align === "start" && "menu--start", side === "up" && "menu--up", className)} suppressHydrationWarning>
       <summary aria-label={triggerHasText ? undefined : label}>
         {/* eigene Hülle: Safari ordnet Inhalte direkt in <summary> nicht verlässlich an */}
         <span className={triggerClassName}>{trigger}</span>

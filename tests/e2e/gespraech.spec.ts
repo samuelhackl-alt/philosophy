@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { CONNECTION_FAILED, dataDir, insertConversation, makeActionsStale, seedDemoContent, signInAs, uniqueName, watchForProblems, withoutConnectionNoise } from "./support";
+import { actionAnswered, CONNECTION_FAILED, dataDir, insertConversation, makeActionsStale, openPage, reloadPage, seedDemoContent, signInAs, uniqueName, watchForProblems, whenAlive, withoutConnectionNoise } from "./support";
 
 /**
  * Die Seite einer Thinkle und ihr Gespräch: antworten, Resonanz, Melden, Löschen, KI-Agent
@@ -44,7 +44,7 @@ test.beforeAll(() => {
 
 test("ein Gast sieht das Gespräch und Einladungen statt Formularen", async ({ page }) => {
   const problems = watchForProblems(page);
-  await page.goto(`/t/${thinkleId}`);
+  await openPage(page, `/t/${thinkleId}`);
 
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Thinkle von");
   await expect(page.getByRole("heading", { level: 2, name: /Antworten/ })).toBeVisible();
@@ -74,7 +74,7 @@ test("ein Gast sieht das Gespräch und Einladungen statt Formularen", async ({ p
 
 test("am schmalen Telefon steht der Name über der Thinkle ganz da, der Knopf heißt, wie er aussieht", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
-  await page.goto(`/t/${thinkleId}`);
+  await openPage(page, `/t/${thinkleId}`);
 
   // Kennzeichen und „Folgen“ rücken unter den Namen, statt ihn auf wenige Buchstaben zu kürzen
   const name = page.locator(".root__head .root__name");
@@ -111,7 +111,7 @@ test("Antwortkarten: „Mehr“ steht in jeder Breite rechts oben, kein Name bri
   const name = uniqueName("veronikaprob");
   await signInAs(context, name);
   await page.setViewportSize({ width: 375, height: 667 });
-  await page.goto(`/t/${thinkleId}`);
+  await openPage(page, `/t/${thinkleId}`);
   const text = `Eine frische Antwort von ${name}.`;
   await answer(page, text);
 
@@ -172,7 +172,7 @@ test("KI-Beitrag am Telefon: „hat diesen KI-Beitrag freigegeben“ ist ganz zu
   const id = seededAgentPostId();
   for (const width of [320, 375, 393, 430]) {
     await page.setViewportSize({ width, height: 700 });
-    await page.goto(`/t/${id}`);
+    await openPage(page, `/t/${id}`);
     const line = page.locator(".root__head .root__bio");
     await expect(line).toHaveText("hat diesen KI-Beitrag freigegeben");
     const cut = await line.evaluate((node) => node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1 || getComputedStyle(node).whiteSpace === "nowrap");
@@ -186,7 +186,7 @@ test("KI-Beitrag am Telefon: „hat diesen KI-Beitrag freigegeben“ ist ganz zu
 test("ein Mitglied antwortet, gibt Resonanz, meldet und löscht die eigene Antwort", async ({ page, context }) => {
   const problems = watchForProblems(page);
   await signInAs(context, uniqueName("gespraech"));
-  await page.goto(`/t/${thinkleId}`);
+  await openPage(page, `/t/${thinkleId}`);
 
   // antworten: die neue Antwort steht an Ort und Stelle im Gespräch
   const text = `Ein Einwand aus dem Test ${Date.now()}: Vielleicht zählt beides.`;
@@ -199,11 +199,12 @@ test("ein Mitglied antwortet, gibt Resonanz, meldet und löscht die eigene Antwo
   const other = page.locator("#antworten article").filter({ hasNotText: text }).filter({ has: page.getByRole("button", { name: /Resonanz geben/ }) }).first();
   const otherId = await other.getAttribute("id");
   expect(otherId).toBeTruthy();
+  // Der Knopf schaltet sofort um, der Server bestätigt im Hintergrund: erst nach seiner Antwort neu laden.
+  const saved = actionAnswered(page);
   await other.getByRole("button", { name: /Resonanz geben/ }).click();
   await expect(page.locator(`#${otherId}`).getByRole("button", { name: /Resonanz zurücknehmen/ })).toBeVisible();
-  // Der Server bestätigt im Hintergrund – kurz warten, dann neu laden.
-  await page.waitForTimeout(800);
-  await page.reload();
+  await saved;
+  await reloadPage(page);
   await expect(page.locator(`#${otherId}`).getByRole("button", { name: /Resonanz zurücknehmen/ })).toBeVisible();
 
   // Melden: Grund wählen, absenden, Bestätigung im Dialog
@@ -237,13 +238,49 @@ test("ein Mitglied antwortet, gibt Resonanz, meldet und löscht die eigene Antwo
   expectNoProblems(problems);
 });
 
+test("Langsame Verbindung: das Menü „Mehr“ bleibt offen, wenn es angetippt wurde, bevor die Skripte liefen", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  await signInAs(context, uniqueName("ungeduldig"));
+
+  // Die Skripte bleiben hängen, bis der Test sie freigibt – wie bei einer langsamen Verbindung.
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/_next\/static\/.*\.js/, async (route) => {
+    await gate;
+    await route.continue();
+  });
+
+  // Die Seite ist zu sehen, lebt aber noch nicht: Das Menü ist ein <details> und öffnet trotzdem.
+  const alive = whenAlive(page, () => page.goto(`/t/${thinkleId}`, { waitUntil: "commit" }));
+  const menu = page.locator("#antworten article details.menu").first();
+  await menu.locator("summary").click();
+  await expect(menu).toHaveAttribute("open", "");
+  await expect(menu.getByRole("button", { name: "Melden" })).toBeVisible();
+
+  // Jetzt laufen die Skripte: Das Menü bleibt offen (früher klappte es in diesem Augenblick von selbst zu) …
+  release();
+  await alive;
+  await expect(menu).toHaveAttribute("open", "");
+  // … und seine Einträge reagieren.
+  await menu.getByRole("button", { name: "Melden" }).click();
+  const report = page.getByRole("dialog", { name: "Beitrag melden" });
+  await expect(report).toBeVisible();
+  await report.getByRole("button", { name: "Abbrechen" }).click();
+  await expect(report).toBeHidden();
+
+  await page.unroute(/\/_next\/static\/.*\.js/);
+  expectNoProblems(problems);
+});
+
 test("ein langes Gespräch: die Überschrift zählt alle Antworten, „Mehr laden“ holt weitere, die eigene steht sofort da", async ({ page, context }) => {
   test.slow();
   const problems = watchForProblems(page);
   // 120 Antworten: drei Seiten zu je 50, die letzte mit 20.
   const { rootId, replyIds } = insertConversation({ author: uniqueName("fragt"), replier: uniqueName("viele"), replies: 120 });
   await signInAs(context, uniqueName("spaet"));
-  await page.goto(`/t/${rootId}`);
+  await openPage(page, `/t/${rootId}`);
 
   const title = page.locator("#antworten-titel");
   const cards = page.locator("#antworten article");
@@ -311,16 +348,17 @@ test("ein langes Gespräch: die Überschrift zählt alle Antworten, „Mehr lade
   expect(againId).not.toBe("");
 
   // Neu geladen: wieder die erste Seite, die Zahl aller Antworten – und die eigene darunter.
-  await page.reload();
+  await reloadPage(page);
   await expect(title).toHaveText("Antworten 121");
   await expect(cards).toHaveCount(51);
   await expect(page.getByRole("region", { name: "Zuletzt von dir" })).toContainText(again);
-  // Dorthin führt auch der Anker, mit dem der Composer nach dem Teilen zurückkommt.
+  // Dorthin führt auch der Anker, mit dem der Composer nach dem Teilen zurückkommt
+  // (ein Sprung innerhalb derselben Seite: nichts lädt neu, darum ohne `openPage`).
   await page.goto(`/t/${rootId}#beitrag-${againId}`);
   await expect(page.locator(`#beitrag-${againId}`)).toBeInViewport();
 
   // Die Adresse hinter „Mehr laden“ (ohne Skript, in neuem Tab): die Antworten ab dort, mit Weg zum Anfang.
-  await page.goto(secondPage);
+  await openPage(page, secondPage);
   await expect(title).toHaveText("Antworten 121");
   await expect(page.locator("#antworten")).toContainText("Du bist weiter hinten im Gespräch.");
   await expect(cards.first()).toHaveAttribute("id", `beitrag-${replyIds[50]}`);
@@ -331,7 +369,7 @@ test("ein langes Gespräch: die Überschrift zählt alle Antworten, „Mehr lade
 
   // Gäste sehen dieselbe Zahl und dieselbe erste Seite, aber nichts „von dir“.
   await context.clearCookies();
-  await page.goto(`/t/${rootId}`);
+  await openPage(page, `/t/${rootId}`);
   await expect(title).toHaveText("Antworten 121");
   await expect(cards).toHaveCount(50);
   await expect(page.getByRole("region", { name: "Zuletzt von dir" })).toHaveCount(0);
@@ -342,7 +380,7 @@ test("Antwortleiste im Funkloch, nach einer neuen Version und ohne Sitzung: der 
   const problems = watchForProblems(page);
   const member = uniqueName("funkloch");
   await signInAs(context, member);
-  await page.goto(`/t/${thinkleId}`);
+  await openPage(page, `/t/${thinkleId}`);
   const field = page.getByRole("textbox", { name: /als Text schreiben/ });
   const send = page.getByRole("button", { name: "Antwort teilen" });
   const message = page.locator(".replybar__msg");
@@ -377,7 +415,7 @@ test("Antwortleiste im Funkloch, nach einer neuen Version und ohne Sitzung: der 
 
   // Wieder angemeldet (hier per Cookie) und zurück im Gespräch: der Text ist mitgereist und geht jetzt durch.
   await signInAs(context, member);
-  await page.goto(`/t/${thinkleId}#antworten-feld`);
+  await openPage(page, `/t/${thinkleId}#antworten-feld`);
   await expect(page.getByRole("textbox", { name: /als Text schreiben/ })).toHaveValue(text);
   await page.getByRole("button", { name: "Antwort teilen" }).click();
   await expect(page.locator("#antworten article").filter({ hasText: text })).toBeVisible();
@@ -389,7 +427,7 @@ test("KI-Agent: Rückfrage anfordern, Entwurf lesen, freigeben", async ({ page, 
   const problems = watchForProblems(page);
   const name = uniqueName("agent");
   await signInAs(context, name);
-  await page.goto(`/t/${thinkleId}`);
+  await openPage(page, `/t/${thinkleId}`);
 
   await page.getByRole("button", { name: "KI-Agent dazuholen" }).click();
   const panel = page.locator("#ki");
@@ -408,11 +446,11 @@ test("KI-Agent: Rückfrage anfordern, Entwurf lesen, freigeben", async ({ page, 
   expect(draftText.length).toBeGreaterThan(10);
 
   // ein wartender Entwurf ist nach dem Neuladen wieder da
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator("#ki").getByRole("button", { name: "Freigeben" })).toBeVisible();
 
   // die Mitteilung dazu führt zum Entwurf
-  await page.goto("/mitteilungen");
+  await openPage(page, "/mitteilungen");
   await page.getByRole("link", { name: /Ein KI-Beitrag wartet auf deine Freigabe\./ }).click();
   await expect(page).toHaveURL(new RegExp(`/t/${thinkleId}#ki$`));
 
@@ -429,7 +467,7 @@ test("KI-Agent: Rückfrage anfordern, Entwurf lesen, freigeben", async ({ page, 
   await expect(page.getByRole("button", { name: "KI-Agent dazuholen" })).toBeVisible();
 
   // nichts wartet mehr: die Mitteilung ist mit der Freigabe verschwunden
-  await page.goto("/mitteilungen");
+  await openPage(page, "/mitteilungen");
   await expect(page.getByRole("heading", { level: 1, name: "Mitteilungen" })).toBeVisible();
   await expect(page.getByText("wartet auf deine Freigabe")).toHaveCount(0);
   expectNoProblems(problems);

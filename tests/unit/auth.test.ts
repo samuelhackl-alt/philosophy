@@ -750,6 +750,36 @@ describe("E-Mail-Versand über einen Mailserver", () => {
     });
   });
 
+  it("die Actions antworten, auch wenn der Mailserver nie antwortet: „Passwort vergessen“ wie immer, die Registrierung endet angemeldet auf /willkommen", async () => {
+    makeUser("haengend", { passwordHash: quickHash("ein-langes-passwort") });
+    await withEnv(SMTP, async () => {
+      const actions = await import("@/app/_actions/auth");
+      smtp.deliver = () => new Promise(() => {});
+
+      fakeRequest({ client: "198.51.100.40" });
+      const known = actions.requestPasswordResetAction(initialFormState, form({ email: "haengend@example.org" }));
+      expect(await finishes(known)).toBe("fertig");
+      const unknown = actions.requestPasswordResetAction(initialFormState, form({ email: "niemand@example.org" }));
+      expect(await finishes(unknown)).toBe("fertig");
+      // Dieselbe Antwort für beide – und kein Link in der Oberfläche, sobald ein Mailserver eingerichtet ist.
+      expect(await known).toEqual({ ok: true, message: "Wenn es zu dieser Adresse ein Konto gibt, ist eine E-Mail mit einem Link unterwegs. Er gilt 60 Minuten.", devLink: undefined });
+      expect(await unknown).toEqual(await known);
+      expect(smtp.messages).toHaveLength(1);
+
+      const { written } = fakeRequest({ client: "198.51.100.41" });
+      const registration = actions.registerAction(
+        initialFormState,
+        form({ displayName: "Hanna Hängt", username: "hanna_haengt", email: "hanna@example.org", password: "ein-langes-passwort-für-hanna", consent: "on" }),
+      );
+      // `redirect()` meldet das Ziel als Fehler mit Kennung: die Action ist durch, das Konto angemeldet.
+      const outcome = await Promise.race([registration.then(() => "geantwortet", (error: { digest?: string }) => error.digest ?? String(error)), new Promise<string>((resolve) => setTimeout(() => resolve("hängt"), 2000))]);
+      expect(outcome).toMatch(/^NEXT_REDIRECT;\w+;\/willkommen;/);
+      expect(written.map((cookie) => cookie.name)).toEqual(["sid"]);
+      expect(sessionIds(userByName("hanna_haengt").id)).toHaveLength(1);
+      expect(smtp.messages).toHaveLength(2);
+    });
+  });
+
   it("sagt, was mit der Nachricht geschehen ist, und merkt sich einen gescheiterten Versand, bis wieder einer gelingt", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     await withEnv(SMTP, async () => {

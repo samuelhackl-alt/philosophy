@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { dataDir, seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
+import { dataDir, openPage, seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
 
 /**
  * Der Bereich der Moderation (/admin): Meldung mit Empfehlung der KI-Moderation, Veto bestätigen
@@ -32,7 +32,7 @@ function expectNoProblems(problems: string[]): void {
 
 /** Teilt auf /neu eine Text-Thinkle und liefert ihre Kennung. */
 async function shareText(page: Page, text: string): Promise<string> {
-  await page.goto("/neu");
+  await openPage(page, "/neu");
   await page.getByRole("textbox", { name: "Dein Gedanke" }).fill(text);
   await page.getByRole("button", { name: "Teilen" }).click();
   await page.waitForURL(/\/t\/[A-Za-z0-9_-]+$/);
@@ -41,14 +41,10 @@ async function shareText(page: Page, text: string): Promise<string> {
 
 /** Meldet die Thinkle auf ihrer Seite mit dem Grund `reason` (als angemeldetes Mitglied). */
 async function reportPost(page: Page, postId: string, reason: string): Promise<void> {
-  await page.goto(`/t/${postId}`);
-  const melden = page.getByRole("button", { name: "Melden" });
-  // Das Menü „Mehr“ reagiert erst, wenn die Seite im Browser bereit ist – darum mit Wiederholung öffnen.
-  await expect(async () => {
-    if (!(await melden.isVisible())) await page.locator(".topbar--sub summary").click();
-    await expect(melden).toBeVisible({ timeout: 2_000 });
-  }).toPass({ timeout: 30_000 });
-  await melden.click();
+  await openPage(page, `/t/${postId}`);
+  // `openPage` hat gewartet, bis die Seite lebt: das Menü „Mehr“ öffnet beim ersten Klick, „Melden“ reagiert.
+  await page.locator(".topbar--sub summary").click();
+  await page.getByRole("button", { name: "Melden" }).click();
   const report = page.getByRole("dialog", { name: "Beitrag melden" });
   await report.getByRole("radio", { name: reason }).check();
   await report.getByRole("button", { name: "Meldung absenden" }).click();
@@ -69,12 +65,12 @@ test.beforeAll(() => {
 
 test("ohne Moderationsrechte gibt es keinen Zugang", async ({ page, context }) => {
   // Gäste gehen zur Anmeldung
-  await page.goto("/admin");
+  await openPage(page, "/admin");
   await expect(page).toHaveURL(/\/anmelden\?weiter=%2Fadmin/);
 
   // Mitglieder ohne Rechte sehen dieselbe Seite wie bei einer falschen Adresse
   await signInAs(context, uniqueName("mitglied"));
-  const response = await page.goto("/admin");
+  const response = await openPage(page, "/admin");
   expect(response?.status()).toBe(404);
   // … auch im Titel des Fensters: nichts verrät, dass es hier eine Moderation gibt
   await expect(page).toHaveTitle(/^Nicht gefunden – /);
@@ -98,7 +94,7 @@ test("am schmalen Telefon steht der gewählte Bereich im Blick, jeder Bereich ha
     ["betrieb", "Betrieb"],
   ] as const;
   for (const [area, label] of areas) {
-    await page.goto(`/admin?bereich=${area}`);
+    await openPage(page, `/admin?bereich=${area}`);
     await expect(page).toHaveTitle(new RegExp(`^${label} – Moderation – `));
     const current = page.getByRole("navigation", { name: "Bereiche der Moderation" }).locator("[aria-current]");
     await expect(current).toHaveText(new RegExp(label));
@@ -127,7 +123,7 @@ test("Meldung mit KI-Empfehlung: Veto bestätigen, Beitrag ist weg, wieder einbl
   // die Moderation sieht die Meldung mit der Empfehlung
   await context.clearCookies();
   await signInAs(context, uniqueName("leitung"), { admin: true });
-  await page.goto("/admin");
+  await openPage(page, "/admin");
   await expect(page.getByRole("heading", { level: 1, name: "Moderation" })).toBeVisible();
   await expect(page.locator(".pagehead")).toContainText(/offene Meldung/);
   const entry = page.locator(".modreport").filter({ hasText: mark });
@@ -156,7 +152,7 @@ test("Meldung mit KI-Empfehlung: Veto bestätigen, Beitrag ist weg, wieder einbl
   // für Gäste ist der Beitrag weg
   const guestContext = await browser.newContext();
   const guest = await guestContext.newPage();
-  await guest.goto(`/t/${postId}`);
+  await openPage(guest, `/t/${postId}`);
   await expect(guest.getByText(mark)).toHaveCount(0);
 
   // unter „Beiträge“ steht er mit Grund, und lässt sich wieder einblenden
@@ -170,7 +166,7 @@ test("Meldung mit KI-Empfehlung: Veto bestätigen, Beitrag ist weg, wieder einbl
   await expect(page.getByText("Der Beitrag ist wieder für alle sichtbar.")).toBeVisible();
   await expect(page.locator(".modreport").filter({ hasText: mark })).toHaveCount(0);
 
-  await guest.goto(`/t/${postId}`);
+  await openPage(guest, `/t/${postId}`);
   await expect(guest.getByText(mark).first()).toBeVisible();
   await guestContext.close();
   expectNoProblems(problems);
@@ -188,7 +184,7 @@ test("eine Meldung verwerfen und eine KI-Prüfung von Hand anfordern", async ({ 
 
   await context.clearCookies();
   await signInAs(context, uniqueName("leitung"), { admin: true });
-  await page.goto("/admin");
+  await openPage(page, "/admin");
   const entry = page.locator(".modreport").filter({ hasText: mark });
   const recommendation = entry.getByRole("region", { name: "Empfehlung der KI-Moderation" });
   await expect(recommendation.getByText("Kein Veto")).toBeVisible({ timeout: 30_000 });
@@ -201,7 +197,7 @@ test("eine Meldung verwerfen und eine KI-Prüfung von Hand anfordern", async ({ 
   await entry.getByRole("button", { name: /Meldung verwerfen/ }).click();
   await confirmDialog(page, "Meldung verwerfen?", "Verwerfen");
   await expect(page.locator(".modreport").filter({ hasText: mark })).toHaveCount(0);
-  await page.goto("/admin?status=erledigt");
+  await openPage(page, "/admin?status=erledigt");
   await expect(page.locator(".modreport").filter({ hasText: mark })).toContainText("Verworfen");
   expectNoProblems(problems);
 });
@@ -215,11 +211,11 @@ test("ein Konto sperren und entsperren", async ({ page, context, browser }) => {
   const memberContext = await browser.newContext();
   await signInAs(memberContext, member);
   const memberPage = await memberContext.newPage();
-  await memberPage.goto("/einstellungen");
+  await openPage(memberPage, "/einstellungen");
   await expect(memberPage).toHaveURL(/\/einstellungen/);
 
   await signInAs(context, admin, { admin: true });
-  await page.goto("/admin?bereich=konten");
+  await openPage(page, "/admin?bereich=konten");
   await page.getByRole("searchbox", { name: "Konten durchsuchen" }).fill(member);
   await page.getByRole("button", { name: "Suchen" }).click();
   await expect(page).toHaveURL(new RegExp(`q=${member}`));
@@ -234,14 +230,14 @@ test("ein Konto sperren und entsperren", async ({ page, context, browser }) => {
   await expect(row.getByRole("button", { name: /Entsperren/ })).toBeVisible();
 
   // die Sitzung des Mitglieds ist beendet – und die Anmeldeseite sagt ihm, warum
-  await memberPage.goto("/einstellungen");
+  await openPage(memberPage, "/einstellungen");
   await expect(memberPage).toHaveURL(/\/anmelden/);
   const suspendedNotice = memberPage.getByText("Du wurdest abgemeldet, weil dein Konto gesperrt ist. Wenn du das für einen Irrtum hältst, wende dich an die Moderation.");
   await expect(suspendedNotice).toBeVisible();
   // ein Browser, der nie in diesem Konto angemeldet war, erfährt davon nichts
   const strangerContext = await browser.newContext();
   const strangerPage = await strangerContext.newPage();
-  await strangerPage.goto("/anmelden");
+  await openPage(strangerPage, "/anmelden");
   await expect(strangerPage.getByRole("heading", { level: 1, name: "Anmelden" })).toBeVisible();
   await expect(strangerPage.getByText("gesperrt")).toHaveCount(0);
   await strangerContext.close();
@@ -257,12 +253,12 @@ test("ein Konto sperren und entsperren", async ({ page, context, browser }) => {
   await confirmDialog(page, "Konto entsperren?", "Entsperren");
   await expect(page.locator(".modaccount").filter({ hasText: `@${member}` })).toHaveCount(0);
   // mit der Sperre geht auch der Hinweis
-  await memberPage.goto("/anmelden");
+  await openPage(memberPage, "/anmelden");
   await expect(memberPage.getByRole("heading", { level: 1, name: "Anmelden" })).toBeVisible();
   await expect(suspendedNotice).toHaveCount(0);
 
   // das eigene Konto lässt sich nie sperren
-  await page.goto(`/admin?bereich=konten&q=${admin}`);
+  await openPage(page, `/admin?bereich=konten&q=${admin}`);
   const own = page.locator(".modaccount").filter({ hasText: `@${admin}` });
   await expect(own).toContainText("Dein eigenes Konto kannst du hier nicht sperren.");
   await expect(own.getByRole("button", { name: /Sperren/ })).toHaveCount(0);
@@ -276,7 +272,7 @@ test("ein Thema anlegen, umbenennen und entfernen", async ({ page, context }) =>
   const name = `Probe ${uniqueName("t").slice(2)}`;
   const renamed = `${name} neu`;
   await signInAs(context, uniqueName("leitung"), { admin: true });
-  await page.goto("/admin?bereich=themen");
+  await openPage(page, "/admin?bereich=themen");
 
   await page.getByRole("button", { name: "Thema anlegen" }).click();
   const sheet = page.getByRole("dialog", { name: "Thema anlegen" });
@@ -328,7 +324,7 @@ test("Betrieb: Beispielinhalte entfernen und wieder einspielen", async ({ page, 
   test.setTimeout(180_000);
   const problems = watchForProblems(page);
   await signInAs(context, uniqueName("leitung"), { admin: true });
-  await page.goto("/admin?bereich=betrieb");
+  await openPage(page, "/admin?bereich=betrieb");
 
   await expect(page.getByRole("heading", { level: 2, name: "KI" })).toBeVisible();
   await expect(page.locator(".modops")).toContainText("Beispiel-Anbieter");
@@ -351,7 +347,7 @@ test("Betrieb: Beispielinhalte entfernen und wieder einspielen", async ({ page, 
   expect(countRows("select count(*) as n from posts p join users u on u.id = p.author_id where u.is_demo = 1 and p.kind = 'essay'")).toBeGreaterThan(0);
 
   // die Beispielinhalte sind wieder öffentlich zu sehen
-  await page.goto("/");
+  await openPage(page, "/");
   // (das Kennzeichen steht auch in der Seitenspalte, die am Telefon in der Blasenansicht nicht zu sehen ist)
   await expect(page.getByText("Beispielprofil").filter({ visible: true }).first()).toBeVisible();
   expectNoProblems(problems);

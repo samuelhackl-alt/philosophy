@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { CONNECTION_FAILED, accountMenu, makeActionsStale, signInAs, uniqueName, watchForProblems, withoutConnectionNoise } from "./support";
+import { CONNECTION_FAILED, accountMenu, makeActionsStale, openPage, signInAs, uniqueName, watchForProblems, withoutConnectionNoise } from "./support";
 
 /**
  * Eine Thinkle erstellen: als Text aus dem Blatt, als Audio und Video auf /neu, als Antwort –
@@ -16,17 +16,6 @@ function expectNoProblems(problems: string[]): void {
 /** Das Bedienelement, das den Composer öffnet: am iPhone das „+“ der Tab-Leiste, am Mac „Neue Thinkle“ links. */
 function createLink(page: Page) {
   return page.getByRole("navigation", { name: "Hauptnavigation" }).or(page.getByRole("banner")).getByRole("link", { name: "Neue Thinkle" }).first();
-}
-
-/**
- * Lädt eine Seite und wartet, bis ihre Skripte laufen. Davor ist „+“ ein gewöhnlicher Link auf /neu
- * (so bleibt er ohne JavaScript bedienbar); erst danach öffnet er das Blatt. Das Zeichen dafür ist
- * der erste Herzschlag (POST /api/pulse): Er geht hinaus, sobald die Seite im Browser lebt.
- */
-async function openPage(page: Page, path: string): Promise<void> {
-  const alive = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/pulse");
-  await page.goto(path);
-  await alive;
 }
 
 /** Wechselt über die Hauptnavigation zu den Themen – ohne Neuladen, also mit einem zweiten Eintrag im Verlauf. */
@@ -102,7 +91,7 @@ async function hookRecordingStart(page: Page): Promise<void> {
 
 /** Teilt auf /neu eine Text-Thinkle und liefert ihre Kennung. */
 async function shareText(page: Page, text: string): Promise<string> {
-  await page.goto("/neu");
+  await openPage(page, "/neu");
   await page.getByRole("textbox", { name: "Dein Gedanke" }).fill(text);
   await page.getByRole("button", { name: "Teilen" }).click();
   await page.waitForURL(/\/t\/[A-Za-z0-9_-]+$/);
@@ -132,7 +121,7 @@ function wavTone(seconds: number): Buffer {
 
 /** Teilt auf /neu eine Audio-Thinkle aus einer gewählten Datei und liefert ihre Kennung. */
 async function shareAudioFile(page: Page, caption: string, seconds: number): Promise<string> {
-  await page.goto("/neu");
+  await openPage(page, "/neu");
   // Erst wenn der Umschalter reagiert, ist die Seite bereit für die Dateiwahl.
   await page.getByRole("button", { name: "Audio", exact: true }).click();
   await expect(page.getByRole("button", { name: "Audio", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -175,14 +164,14 @@ test.describe("Thinkle erstellen", () => {
     // Ohne Neuladen, auf dem Reiter, auf dem man ist: die eigene Thinkle steht als Blase im Feld …
     await expect(field.getByRole("link", { name: new RegExp(mark) })).toBeVisible();
     // … und der Strom beginnt mit ihr (am iPhone liegt er hinter „Strom“).
-    await page.goto("/?ansicht=strom");
+    await openPage(page, "/?ansicht=strom");
     const stream = page.locator(".stream > article");
     await expect(stream.first()).toContainText(text);
     await expect(stream.filter({ hasText: mark })).toHaveCount(1);
     // Wer noch niemandem folgt, behält die Einladung, Themen und Köpfe zu wählen.
     await expect(page.getByRole("heading", { name: "Dein Denkraum ist noch still." })).toBeVisible();
 
-    await page.goto("/?tab=neu&ansicht=strom");
+    await openPage(page, "/?tab=neu&ansicht=strom");
     await expect(page.locator("article").filter({ hasText: text }).first()).toBeVisible();
     expectNoProblems(problems);
   });
@@ -218,7 +207,7 @@ test.describe("Thinkle erstellen", () => {
     await field.press("ControlOrMeta+Enter");
     await expect(sheet).toBeHidden();
     await expect(page.locator(".toast").filter({ hasText: "Geteilt" })).toBeVisible();
-    await page.goto("/?tab=neu&ansicht=strom");
+    await openPage(page, "/?tab=neu&ansicht=strom");
     await expect(page.locator("article").filter({ hasText: text })).toHaveCount(1);
     expectNoProblems(withoutConnectionNoise(problems));
   });
@@ -603,7 +592,7 @@ test.describe("Thinkle erstellen", () => {
     await signInAs(context, uniqueName("teilend"));
     const deleted = watchDeletedMedia(page);
     const caption = `Ein Ton aus dem Blatt ${uniqueName("b")}`;
-    await page.goto("/themen");
+    await openPage(page, "/themen");
     await openPage(page, "/?tab=neu&ansicht=strom");
     const onPage = await historyIndex(page);
 
@@ -637,7 +626,7 @@ test.describe("Thinkle erstellen", () => {
     await signInAs(context, uniqueName("verlassend"));
     const deleted = watchDeletedMedia(page);
 
-    await page.goto("/neu?art=audio");
+    await openPage(page, "/neu?art=audio");
     await page.getByRole("button", { name: "Aufnahme starten" }).click();
     await expect(page.getByText("Aufnahme läuft", { exact: true })).toBeVisible();
     await page.waitForTimeout(2000);
@@ -809,7 +798,7 @@ test.describe("Thinkle erstellen", () => {
     await signInAs(context, uniqueName("sprecherin"));
     const caption = `Warum Zweifel eine Tugend ist ${uniqueName("a")}`;
 
-    await page.goto("/neu?art=audio");
+    await openPage(page, "/neu?art=audio");
     await expect(page.getByRole("button", { name: "Audio", exact: true })).toHaveAttribute("aria-pressed", "true");
     await page.getByRole("button", { name: "Aufnahme starten" }).click();
     await expect(page.getByText("Aufnahme läuft", { exact: true })).toBeVisible();
@@ -831,7 +820,7 @@ test.describe("Thinkle erstellen", () => {
     await signInAs(context, uniqueName("filmerin"));
     const caption = `Ein Blick auf den Schreibtisch ${uniqueName("v")}`;
 
-    await page.goto("/neu?art=video");
+    await openPage(page, "/neu?art=video");
     await page.getByRole("button", { name: "Kamera einschalten" }).click();
     await page.getByRole("button", { name: "Aufnahme starten" }).click();
     await expect(page.getByText("Aufnahme läuft", { exact: true })).toBeVisible();
@@ -861,7 +850,7 @@ test.describe("Thinkle erstellen", () => {
     const caption = `Ohne Maus gefilmt ${uniqueName("k")}`;
 
     // Jeder Schritt ersetzt den gedrückten Knopf – der Fokus geht auf den, der an seine Stelle tritt.
-    await page.goto("/neu?art=video");
+    await openPage(page, "/neu?art=video");
     await page.getByRole("button", { name: "Kamera einschalten" }).focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("button", { name: "Aufnahme starten" })).toBeFocused();
@@ -905,7 +894,7 @@ test.describe("Thinkle erstellen", () => {
       if (request.method() === "POST" && request.url().includes("/api/media")) uploads.push(request.url());
     });
 
-    await page.goto("/neu");
+    await openPage(page, "/neu");
     // Erst wenn der Umschalter reagiert, ist die Seite bereit für die Dateiwahl.
     await page.getByRole("button", { name: "Audio", exact: true }).click();
     await expect(page.getByRole("button", { name: "Audio", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -976,7 +965,7 @@ test.describe("Thinkle erstellen", () => {
 
     await signInAs(context, uniqueName("antwortend"));
     const answer = `Eher der Anfang jeder Ausrede. ${uniqueName("r")}`;
-    await page.goto(`/neu?antwort=${parentId}`);
+    await openPage(page, `/neu?antwort=${parentId}`);
     await expect(page.getByText(`Antwort an ${author}`)).toBeVisible();
     await expect(page.locator(".re__quote")).toContainText("Ist Langeweile der Anfang");
     // Antworten übernehmen die Themen des Gesprächs: keine Themenwahl.
@@ -989,7 +978,7 @@ test.describe("Thinkle erstellen", () => {
     await expect(page.getByText(answer).first()).toBeVisible();
 
     // Eine Kennung, die es nicht gibt, wird übergangen: es bleibt eine eigene Thinkle.
-    await page.goto("/neu?antwort=gibtesnicht123");
+    await openPage(page, "/neu?antwort=gibtesnicht123");
     await expect(page.getByRole("textbox", { name: "Dein Gedanke" })).toBeVisible();
     await expect(page.getByText("nicht mehr verfügbar")).toBeVisible();
     expectNoProblems(problems);
@@ -998,7 +987,7 @@ test.describe("Thinkle erstellen", () => {
   test("Unsichtbare Zeichen sind kein Gedanke – ein Emoji schon", async ({ page, context }) => {
     const problems = watchForProblems(page);
     await signInAs(context, uniqueName("leer"));
-    await page.goto("/neu");
+    await openPage(page, "/neu");
     const field = page.getByRole("textbox", { name: "Dein Gedanke" });
     const share = page.getByRole("button", { name: "Teilen" });
 
@@ -1022,7 +1011,7 @@ test.describe("Thinkle erstellen", () => {
     const problems = watchForProblems(page);
     await signInAs(context, uniqueName("fuss"));
     await page.setViewportSize({ width: 320, height: 568 });
-    await page.goto("/neu");
+    await openPage(page, "/neu");
     await expect(page).toHaveTitle(/^Thinkle erstellen – /);
     const dock = page.locator(".composer--page .composer__dock");
     await expect(dock).toBeVisible();
@@ -1036,16 +1025,16 @@ test.describe("Thinkle erstellen", () => {
     const dockBox = await dock.boundingBox();
     expect(linkBox && dockBox && linkBox.y + linkBox.height <= dockBox.y).toBe(true);
 
-    await page.goto("/neu?art=audio");
+    await openPage(page, "/neu?art=audio");
     await expect(page).toHaveTitle(/^Thinkle als Audio erstellen – /);
-    await page.goto("/neu?art=video");
+    await openPage(page, "/neu?art=video");
     await expect(page).toHaveTitle(/^Thinkle als Video erstellen – /);
     expectNoProblems(problems);
   });
 
   test("Themenwahl: ein zweizeiliger Name bleibt in der gewählten Blase, der Haken sitzt am Rand", async ({ page, context }) => {
     await signInAs(context, uniqueName("blase"));
-    await page.goto("/neu?thema=technik-ki");
+    await openPage(page, "/neu?thema=technik-ki");
     const bubble = page.locator(".themapick .themabubble", { hasText: "Technik & KI" });
     await expect(bubble).toHaveAttribute("aria-pressed", "true");
     await expect(bubble.locator(".themabubble__check")).toBeVisible();
@@ -1077,7 +1066,7 @@ test.describe("Thinkle erstellen", () => {
 
   test("Gäste: „+“ führt zur Anmeldung und danach zurück zum Composer", async ({ page }) => {
     const problems = watchForProblems(page);
-    await page.goto("/");
+    await openPage(page, "/");
     await createLink(page).click();
     await page.waitForURL(/\/anmelden\?weiter=%2Fneu$/);
     await expect(page.getByRole("heading", { level: 1, name: "Anmelden" })).toBeVisible();

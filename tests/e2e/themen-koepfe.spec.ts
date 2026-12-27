@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 
 import { expect, test } from "@playwright/test";
 
-import { dataDir, insertFollows, seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
+import { dataDir, insertFollows, openPage, reloadPage, seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
 
 /**
  * Themen und Köpfe: einem Thema folgen und es zuerst finden, Beiträge nach Resonanz ordnen,
@@ -35,7 +35,7 @@ test.beforeAll(() => {
 
 test("Gäste sehen Themen und Köpfe und werden beim Folgen eingeladen", async ({ page }) => {
   const problems = watchForProblems(page);
-  await page.goto("/themen");
+  await openPage(page, "/themen");
   await expect(page.getByRole("heading", { level: 1, name: "Themen" })).toBeVisible();
   await expect(page.getByRole("list", { name: /Themen als Blasen/ }).getByRole("link").first()).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: "Alle Themen" })).toBeVisible();
@@ -46,18 +46,18 @@ test("Gäste sehen Themen und Köpfe und werden beim Folgen eingeladen", async (
   await page.keyboard.press("Escape");
   await expect(invite).toBeHidden();
 
-  await page.goto("/koepfe");
+  await openPage(page, "/koepfe");
   await expect(page.getByRole("heading", { level: 1, name: "Köpfe" })).toBeVisible();
   await expect(page.locator(".koepfe__list .kopf").first()).toBeVisible();
   await expect(page.getByRole("link", { name: "Konto erstellen" }).last()).toBeVisible();
   // erfundene Profile aus den Beispielinhalten sind auch in der Liste als solche gekennzeichnet
-  await page.goto("/koepfe?sort=folgende");
+  await openPage(page, "/koepfe?sort=folgende");
   const demoRow = page.locator(".koepfe__list .kopf").filter({ hasText: KOPF.name });
   await expect(demoRow).toContainText("Beispielprofil");
 
-  const missing = await page.goto("/koepfe/diesen_kopf_gibt_es_nicht");
+  const missing = await openPage(page, "/koepfe/diesen_kopf_gibt_es_nicht");
   expect(missing?.status()).toBe(404);
-  const unknownTopic = await page.goto("/themen/dieses-thema-gibt-es-nicht");
+  const unknownTopic = await openPage(page, "/themen/dieses-thema-gibt-es-nicht");
   expect(unknownTopic?.status()).toBe(404);
   expectNoProblems(problems);
 });
@@ -65,7 +65,7 @@ test("Gäste sehen Themen und Köpfe und werden beim Folgen eingeladen", async (
 test("einem Thema folgen und es auf /themen zuerst finden", async ({ page, context }) => {
   const problems = watchForProblems(page);
   await signInAs(context, uniqueName("themen"));
-  await page.goto("/themen");
+  await openPage(page, "/themen");
 
   // Das letzte Thema der Liste: steht ohne Folgen sicher nicht vorn.
   const row = page.locator(".themarow").last();
@@ -76,7 +76,7 @@ test("einem Thema folgen und es auf /themen zuerst finden", async ({ page, conte
   await expect(row.getByRole("button", { name: `Du folgst dem Thema ${name}. Nicht mehr folgen` })).toHaveAttribute("aria-pressed", "true");
   await expect(followers).toHaveText(String(before + 1));
 
-  await page.reload();
+  await reloadPage(page);
   await expect(page.getByRole("heading", { level: 2, name: "Deine Themen" })).toBeVisible();
   await expect(page.locator(".themarow").first().getByRole("heading")).toHaveText(name);
   await expect(page.getByRole("heading", { level: 2, name: "Weitere Themen" })).toBeVisible();
@@ -89,7 +89,7 @@ test("ein Thema nach Resonanz ordnen", async ({ page }) => {
     "select t.slug from topics t join post_topics pt on pt.topic_id = t.id join posts p on p.id = pt.post_id where p.status = 'published' and p.reply_to_id is null group by t.id order by count(*) desc limit 1",
   );
   expect(slug).not.toBe("");
-  await page.goto(`/themen/${slug}`);
+  await openPage(page, `/themen/${slug}`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(page.getByRole("link", { name: "Thinkle zu diesem Thema" })).toHaveAttribute("href", `/neu?thema=${slug}`);
 
@@ -121,7 +121,7 @@ test("einem Kopf auf dem Profil folgen: die Zahl der Folgenden geht mit", async 
   const problems = watchForProblems(page);
   const me = uniqueName("folgt");
   await signInAs(context, me);
-  await page.goto(`/koepfe/${KOPF.username}`);
+  await openPage(page, `/koepfe/${KOPF.username}`);
   await expect(page.getByRole("heading", { level: 1, name: KOPF.name })).toBeVisible();
   await expect(page.locator(".profil").getByText("Beispielprofil")).toBeVisible();
   await expect(page.locator(".profil").getByText(/^Dabei seit /)).toBeVisible();
@@ -137,11 +137,11 @@ test("einem Kopf auf dem Profil folgen: die Zahl der Folgenden geht mit", async 
   await expect(page).toHaveURL(new RegExp(`/koepfe/${KOPF.username}/folgende$`));
   await expect(page.getByRole("heading", { level: 1, name: "Folgende" })).toBeVisible();
   await expect(page.locator(`.kopf a[href="/koepfe/${me}"]`)).toBeVisible();
-  await page.goto(`/koepfe/${KOPF.username}/folgt`);
+  await openPage(page, `/koepfe/${KOPF.username}/folgt`);
   await expect(page.getByRole("heading", { level: 1, name: "Folgt" })).toBeVisible();
 
   // Das eigene Profil: „Profil bearbeiten“ statt „Folgen“, kein „Melden“.
-  await page.goto(`/koepfe/${me}`);
+  await openPage(page, `/koepfe/${me}`);
   await expect(page.getByRole("link", { name: "Profil bearbeiten" })).toHaveAttribute("href", "/einstellungen");
   await expect(page.locator(".profil").getByRole("button", { name: /folgen/i })).toHaveCount(0);
   expectNoProblems(problems);
@@ -156,7 +156,7 @@ test("lange Listen „Folgende“ und „Folgt“ gehen mit „Mehr laden“ wei
   const following = insertFollows(me, "folgt", 55);
   const names = () => page.locator(".koepfe__list .kopf > a").evaluateAll((links) => links.map((link) => (link.getAttribute("href") ?? "").replace("/koepfe/", "")));
 
-  await page.goto(`/koepfe/${me}`);
+  await openPage(page, `/koepfe/${me}`);
   await expect(page.locator('.profil [data-stat="folgende"] .num')).toHaveText("60");
   await page.locator('.profil a[data-stat="folgende"]').click();
   await expect(page.getByRole("heading", { level: 1, name: "Folgende" })).toBeVisible();
@@ -180,7 +180,7 @@ test("lange Listen „Folgende“ und „Folgt“ gehen mit „Mehr laden“ wei
   await expect(page.locator(".koepfe__list .kopf")).toHaveCount(50);
 
   // „Folgt“ genauso; jede Zeile sagt hier „Du folgst …“.
-  await page.goto(`/koepfe/${me}/folgt`);
+  await openPage(page, `/koepfe/${me}/folgt`);
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, follow");
   expect(await names()).toEqual(following.slice(0, 50));
   await expect(page.locator(".koepfe__list").getByRole("button", { name: /^Du folgst / })).toHaveCount(50);
@@ -189,7 +189,7 @@ test("lange Listen „Folgende“ und „Folgt“ gehen mit „Mehr laden“ wei
   expect(await names()).toEqual(following.slice(50));
 
   // Ein Cursor hinter dem Ende: ein Hinweis und der Weg zurück, kein Fehler.
-  await page.goto(`/koepfe/${me}/folgt?vor=1_aaaaaaaa`);
+  await openPage(page, `/koepfe/${me}/folgt?vor=1_aaaaaaaa`);
   await expect(page.getByRole("heading", { name: "Hier geht es nicht weiter." })).toBeVisible();
   await page.getByRole("link", { name: "Zum Anfang" }).click();
   await expect(page.locator(".koepfe__list .kopf")).toHaveCount(50);
@@ -198,7 +198,7 @@ test("lange Listen „Folgende“ und „Folgt“ gehen mit „Mehr laden“ wei
 
 test("die Reiter eines Profils zeigen Thinkles, Essays und Antworten", async ({ page }) => {
   const problems = watchForProblems(page);
-  await page.goto(`/koepfe/${KOPF.username}`);
+  await openPage(page, `/koepfe/${KOPF.username}`);
   const tabs = page.getByRole("navigation", { name: `Beiträge von ${KOPF.name}` });
   const posts = page.locator("article.post");
 
@@ -228,7 +228,7 @@ test("die Reiter eines Profils zeigen Thinkles, Essays und Antworten", async ({ 
 test("ein Profil melden", async ({ page, context }) => {
   const problems = watchForProblems(page);
   await signInAs(context, uniqueName("melder"));
-  await page.goto(`/koepfe/${KOPF.username}`);
+  await openPage(page, `/koepfe/${KOPF.username}`);
 
   const menu = page.locator("summary", { has: page.locator(".iconbtn") }).and(page.getByLabel(`Mehr zum Profil von ${KOPF.name}`));
   await menu.click();
@@ -254,7 +254,7 @@ test("„Mehr laden“ bei den Köpfen", async ({ page, context }) => {
   for (let index = have; index < 22; index += 1) await signInAs(context, uniqueName("kopf"));
   await context.clearCookies();
 
-  await page.goto("/koepfe?sort=neu");
+  await openPage(page, "/koepfe?sort=neu");
   const tabs = page.getByRole("navigation", { name: "Reihenfolge der Köpfe" });
   await expect(tabs.getByRole("link", { name: "Neu" })).toHaveAttribute("aria-current", "page");
   const rows = page.locator(".koepfe__list .kopf");
@@ -272,7 +272,7 @@ test("„Mehr laden“ bei den Köpfen", async ({ page, context }) => {
   await expect(robots).toHaveAttribute("content", "noindex, follow");
   // Die Adresse für Suchmaschinen prüfen wir am frisch geladenen Dokument – so, wie ein Suchroboter es bekommt.
   // (Nach einem Wechsel im Browser lässt React die Angabe der vorigen Seite manchmal zusätzlich im Kopf stehen.)
-  await page.reload();
+  await reloadPage(page);
   await expect(rows.nth(20)).toBeVisible();
   await expect(robots).toHaveAttribute("content", "noindex, follow");
   const canonical = page.locator('head link[rel="canonical"]');
@@ -280,7 +280,7 @@ test("„Mehr laden“ bei den Köpfen", async ({ page, context }) => {
   await expect(canonical).toHaveAttribute("href", /\/koepfe$/);
 
   // Weiter als Seite zehn (200 Köpfe) geht es nicht: eine größere Zahl zeigt dasselbe wie die zehnte.
-  await page.goto("/koepfe?sort=neu&seite=9999");
+  await openPage(page, "/koepfe?sort=neu&seite=9999");
   await expect(robots).toHaveAttribute("content", "noindex, follow");
   await expect.poll(() => rows.count()).toBeLessThanOrEqual(200);
   await expect(page.getByRole("link", { name: "Mehr laden" })).toHaveCount(0);
@@ -296,7 +296,7 @@ test("Strom: „Mehr laden“, einen Beitrag öffnen, zurück – die Liste ist 
   // Eine Seite fasst 20 Beiträge; die Beispielinhalte füllen mehr als zwei.
   expect(Number(readFromDb("select count(*) from posts where status = 'published' and is_reply = 0"))).toBeGreaterThan(40);
 
-  await page.goto("/?tab=neu&ansicht=strom");
+  await openPage(page, "/?tab=neu&ansicht=strom");
   const cards = page.locator(".stream > article");
   await expect(cards).toHaveCount(20);
   const more = page.getByRole("link", { name: "Mehr laden" });
@@ -324,7 +324,7 @@ test("Strom: „Mehr laden“, einen Beitrag öffnen, zurück – die Liste ist 
   await expect(page.locator(`#${targetId}`)).toBeInViewport();
 
   // Ein anderer Reiter beginnt mit seiner ersten Seite, nicht mit der gemerkten Liste.
-  await page.goto("/?tab=resonanz&ansicht=strom");
+  await openPage(page, "/?tab=resonanz&ansicht=strom");
   await expect(cards).toHaveCount(20);
   expectNoProblems(problems);
 });

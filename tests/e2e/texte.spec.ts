@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { guidelineRules, guidelines } from "../../src/lib/guidelines";
-import { signInAs, uniqueName, watchForProblems } from "./support";
+import { openPage, reloadPage, signInAs, uniqueName, watchForProblems } from "./support";
 
 /**
  * Die Textseiten: Über, KI-Agenten, Richtlinien, Impressum, Datenschutz.
@@ -21,7 +21,7 @@ const relevant = (problems: string[]) => problems.filter((problem) => !/_rsc=|40
 for (const entry of pages) {
   test(`${entry.path} antwortet mit genau einer Hauptüberschrift und ohne Fehler`, async ({ page }) => {
     const problems = watchForProblems(page);
-    const response = await page.goto(entry.path);
+    const response = await openPage(page, entry.path);
     expect(response?.status()).toBe(200);
 
     await expect(page.locator("h1")).toHaveCount(1);
@@ -43,7 +43,7 @@ for (const entry of pages) {
 }
 
 test("die Fußzeile führt zu allen fünf Textseiten", async ({ page }) => {
-  await page.goto("/ueber");
+  await openPage(page, "/ueber");
   for (const entry of pages) {
     const link = page.locator("footer.sitefoot").getByRole("link", { name: entry.footer, exact: true });
     await expect(link).toHaveAttribute("href", entry.path);
@@ -55,7 +55,7 @@ test("die Fußzeile führt zu allen fünf Textseiten", async ({ page }) => {
 });
 
 test("die Richtlinien nennen jeden Abschnitt und jede Regel", async ({ page }) => {
-  await page.goto("/richtlinien");
+  await openPage(page, "/richtlinien");
   for (const section of guidelines.sections) {
     await expect(page.getByRole("heading", { level: 2, name: section.title, exact: true })).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Inhalt der Richtlinien" }).getByRole("link", { name: section.title, exact: true })).toHaveAttribute(
@@ -71,7 +71,7 @@ test("die Richtlinien nennen jeden Abschnitt und jede Regel", async ({ page }) =
 });
 
 test("die Seite KI-Agenten sagt, dass die KI hier eingeschaltet ist", async ({ page }) => {
-  await page.goto("/ki");
+  await openPage(page, "/ki");
   const state = page.locator("[data-ki]");
   await expect(state).toHaveAttribute("data-ki", "an");
   await expect(state).toContainText("KI ist auf dieser Plattform eingeschaltet");
@@ -84,12 +84,12 @@ test("die Seite KI-Agenten sagt, dass die KI hier eingeschaltet ist", async ({ p
 test("den Hinweis auf die Vorlage sieht nur die Moderation", async ({ page, context }) => {
   const note = page.getByText("Nur für die Moderation sichtbar.");
   for (const path of ["/impressum", "/datenschutz"]) {
-    await page.goto(path);
+    await openPage(page, path);
     await expect(note).toHaveCount(0);
   }
   await signInAs(context, uniqueName("chefin"), { admin: true });
   for (const path of ["/impressum", "/datenschutz"]) {
-    await page.goto(path);
+    await openPage(page, path);
     await expect(note).toBeVisible();
   }
 });
@@ -115,14 +115,14 @@ test("Datenschutz, Anwesenheit: „online“ zählt Menschen, nicht Seitenaufruf
   const online = page.locator(".live").filter({ visible: true }).first();
   const count = async () => Number((await online.innerText()).replace(/\D+/g, ""));
 
-  await page.goto("/datenschutz");
+  await openPage(page, "/datenschutz");
   await expect(page.getByText("ist nach dem Neuladen ein anderer")).toBeVisible();
   await expect(online).toContainText(/\d+\sonline/);
   // Wer sonst noch da ist (Tests davor), fällt mit der Zeit heraus – mehr werden es durch Neuladen nie.
   const first = await count();
   expect(first).toBeGreaterThanOrEqual(1);
   for (let reload = 0; reload < 5; reload += 1) {
-    await page.reload();
+    await reloadPage(page);
     await expect(online).toContainText(/\d+\sonline/);
     expect(await count()).toBeLessThanOrEqual(first);
     expect(await count()).toBeGreaterThanOrEqual(1);

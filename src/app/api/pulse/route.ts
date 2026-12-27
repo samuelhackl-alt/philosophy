@@ -23,8 +23,16 @@ function refuse(status: number, error: string, extra: Record<string, string> = {
   return Response.json({ error }, { status, headers: { ...baseHeaders, ...extra } });
 }
 
-/** Liest den Körper der Anfrage und bricht ab, sobald er die Grenze überschreitet. */
-async function readSmallBody(request: Request): Promise<string | null> {
+/** Die Seite ging, bevor ihr Herzschlag ganz ankam. */
+const ABORTED = Symbol("aborted");
+
+/**
+ * Liest den Körper der Anfrage und bricht ab, sobald er die Grenze überschreitet (`null`).
+ * Reißt die Verbindung mittendrin ab – die Seite wird geschlossen, neu geladen oder verlassen, während ihr
+ * Herzschlag unterwegs ist –, kommt `ABORTED` zurück statt eines Fehlers: Das ist Alltag und gehört nicht
+ * als „Error: aborted“ ins Protokoll des Servers.
+ */
+async function readSmallBody(request: Request): Promise<string | null | typeof ABORTED> {
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return null;
   if (!request.body) return "";
@@ -32,7 +40,13 @@ async function readSmallBody(request: Request): Promise<string | null> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    let step: Awaited<ReturnType<typeof reader.read>>;
+    try {
+      step = await reader.read();
+    } catch {
+      return ABORTED;
+    }
+    const { done, value } = step;
     if (done) break;
     size += value.byteLength;
     if (size > MAX_BODY_BYTES) {
@@ -60,6 +74,8 @@ export async function POST(request: Request): Promise<Response> {
   if (!perClient.ok) return refuse(429, "Zu viele Anfragen. Bitte später erneut.", { "Retry-After": String(perClient.retryAfterSeconds) });
 
   const raw = await readSmallBody(request);
+  // Niemand wartet mehr auf diese Antwort; ein halber Herzschlag zählt nicht.
+  if (raw === ABORTED) return refuse(400, "Die Anfrage wurde abgebrochen.");
   if (raw === null) return refuse(413, "Die Anfrage ist zu groß.");
 
   let json: unknown = {};

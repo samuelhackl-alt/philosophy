@@ -36,6 +36,7 @@ npm run dev         # Entwicklungsserver (http://localhost:3000)
 npm test            # Unit-Tests
 npm run typecheck   # Typprüfung
 npm run lint        # Stilprüfung
+npm run test:e2e:paket # Browser-Tests gegen das fertige Paket (baut, startet, testet, stoppt; weitere Angaben hinter „--“ gehen an Playwright)
 npm run db:generate # neue Migration nach einer Änderung an src/db/schema.ts
 npm run seed        # Beispielinhalte einspielen (npm run seed:remove entfernt sie wieder)
 npm run backup      # Sicherung von Datenbank und Aufnahmen nach ./backups (scripts/backup.mjs: einfaches node, läuft auch im Docker-Paket)
@@ -257,9 +258,23 @@ Content-Security-Policy im Betrieb einen `eval`-Versuch).
 **Tests.** Je Bereich eine Datei in `tests/unit` und `tests/e2e`; gemeinsame Hilfen der
 Browser-Tests in `tests/e2e/support.ts` (`signInAs`, `seedDemoContent`, `uniqueName`,
 `watchForProblems`, `makeActionsStale`, `slowActions`, `accountMenu` – der sichtbare Auslöser des Kontomenüs;
-`insertConversation`, `insertFollows` – lange Gespräche und Listen direkt in der Datenbank, über `tests/e2e/fixtures.ts`). `npm run test:e2e` startet selbst einen Server mit leerer Datenbank. Gegen ein fertiges Paket:
+`insertConversation`, `insertFollows` – lange Gespräche und Listen direkt in der Datenbank, über `tests/e2e/fixtures.ts`).
+Eine Seite laden oder neu laden heißt im Test `openPage(page, pfad)` bzw. `reloadPage(page)` (für Eigenes `whenAlive(page, () => …)`):
+Sie warten auf den ersten Herzschlag der neuen Seite – erst dann reagieren Menüeinträge, Blätter, Dialoge und Schalter. Nie
+feste Wartezeiten, nie Klicks wiederholen. `page.goto` direkt nur ohne JavaScript, für einen Sprung zu einem `#anker` derselben
+Seite und wo der Test gerade die Zeit vor den Skripten prüft. Vor dem Neuladen nach einem Schalter, der im Hintergrund speichert:
+`actionAnswered(page)`. Server Actions und Route Handler ohne Browser: `tests/unit/actions.test.ts` und `tests/unit/routen.test.ts`
+mit den Hilfen in `tests/helpers/` (`next-request.ts`: `asGuest()`, `asMember(id)`, `form()`, `browserRequest()` anstelle von
+`next/headers`, `next/navigation`, `next/cache`; `database.ts`: `databaseSnapshot()`, `rowsMentioning()`; `env.ts`: `withEnv()`) –
+eine neue Action bekommt dort ihre Zeile für Gast, fremdes Konto und unsinnige Eingabe.
+`npm run test:e2e` startet selbst einen Entwicklungsserver mit leerer Datenbank. Gegen das fertige Paket: `npm run test:e2e:paket`
+(`scripts/e2e-paket.mjs`: baut nach `.next-paket`, legt das Paket wie das Dockerfile zusammen, startet es auf einem freien Port mit
+leerer Datenbank, lässt Playwright laufen und stoppt den Server wieder; `npm run dev` darf dabei weiterlaufen; eine Datei oder
+ein Profil: `npm run test:e2e:paket -- tests/e2e/konto.spec.ts --project iphone`). Von Hand gegen einen Server, der schon läuft:
 `E2E_BASE_URL=… E2E_DATA_DIR=… E2E_SERVER_LOG=<Ausgabe des Servers> npx playwright test --trace off`
 (der Server braucht dafür `SESSION_COOKIE_INSECURE=1 MAIL_LOG_LINKS=1`; `mailLink()` liest Links aus E-Mails dann aus dem Protokoll).
+In der Ausgabe eines Laufs sind die Zeilen „Failed to find Server Action“ gewollt (Tests zur veralteten Seite); „Error: aborted“
+darf dort nicht stehen – ein Route Handler, der einen Körper liest, endet still, wenn die Verbindung abreißt (wie `/api/pulse`).
 Was im Browser geschieht, gilt erst als geprüft, wenn der Test auch gegen das fertige Paket grün ist: Beim Entwickeln
 führt React Effekte doppelt aus und lädt Teile anders nach – ein Fehler am Composer-Blatt blieb so unsichtbar.
 

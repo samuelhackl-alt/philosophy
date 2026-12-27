@@ -50,8 +50,9 @@ export function resetAllRateLimits() {
   buckets.clear();
 }
 
-/** „in 3 Minuten“ / „in 40 Sekunden“ für Fehlermeldungen. */
+/** „in 3 Minuten“ / „in 40 Sekunden“ / „in einer Sekunde“ für Fehlermeldungen. */
 export function retryText(seconds: number): string {
+  if (seconds <= 1) return "in einer Sekunde";
   if (seconds < 90) return `in ${seconds} Sekunden`;
   return `in ${Math.ceil(seconds / 60)} Minuten`;
 }

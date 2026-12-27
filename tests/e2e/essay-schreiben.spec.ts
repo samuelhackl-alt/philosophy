@@ -1,6 +1,6 @@
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 
-import { signInAs, uniqueName, watchForProblems } from "./support";
+import { openPage, reloadPage, signInAs, uniqueName, watchForProblems } from "./support";
 
 /**
  * Der Essay-Editor und die Übersicht „Entwürfe“: beginnen, schreiben, von selbst speichern,
@@ -44,7 +44,7 @@ async function appendText(page: Page, text: string): Promise<void> {
 }
 
 async function startEssay(page: Page): Promise<string> {
-  await page.goto("/schreiben");
+  await openPage(page, "/schreiben");
   await expect(page.getByRole("heading", { level: 1, name: "Essay schreiben" })).toBeVisible();
   await page.getByRole("button", { name: "Neuen Essay beginnen" }).click();
   await page.waitForURL(/\/schreiben\/[\w-]+$/);
@@ -69,7 +69,7 @@ test.describe("Essay schreiben", () => {
     await signInAs(context, uniqueName("essay"));
 
     // Die Übersicht ist anfangs leer und lädt zum Schreiben ein.
-    await page.goto("/entwuerfe");
+    await openPage(page, "/entwuerfe");
     await expect(page.getByRole("heading", { level: 1, name: "Entwürfe" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Noch kein Entwurf" })).toBeVisible();
 
@@ -93,7 +93,7 @@ test.describe("Essay schreiben", () => {
     expect(await page.evaluate(() => document.querySelectorAll("style").length)).toBe(stylesBefore);
 
     // Neu laden: alles ist noch da.
-    await page.reload();
+    await reloadPage(page);
     await expect(page.getByLabel("Titel", { exact: true })).toHaveValue(title);
     await expect(page.getByLabel("Untertitel (optional)")).toHaveValue("Warum ein Gedanke Zeit braucht");
     await expect(editorText(page)).toContainText(SENTENCE.trim());
@@ -137,7 +137,7 @@ test.describe("Essay schreiben", () => {
     await page.waitForURL(new RegExp(`/essay/vom-langsamen-denken-${stamp}$`));
 
     // In der Übersicht steht der Essay als veröffentlicht.
-    await page.goto("/entwuerfe");
+    await openPage(page, "/entwuerfe");
     const row = page.getByRole("listitem").filter({ hasText: title });
     await expect(row.getByText("Veröffentlicht", { exact: true })).toBeVisible();
     await expect(row.getByRole("link", { name: /ansehen$/ })).toHaveAttribute("href", `/essay/vom-langsamen-denken-${stamp}`);
@@ -151,7 +151,7 @@ test.describe("Essay schreiben", () => {
     await expect(page.getByText("Deine Änderungen hier sind noch nicht öffentlich.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Änderungen veröffentlichen" }).first()).toBeVisible();
     await expect(state).toContainText("Gespeichert");
-    await page.goto("/entwuerfe");
+    await openPage(page, "/entwuerfe");
     await expect(row.getByText("Mit Änderungen, die noch nicht öffentlich sind.")).toBeVisible();
 
     // Änderungen verwerfen: zurück zum öffentlichen Text.
@@ -200,7 +200,7 @@ test.describe("Essay schreiben", () => {
     await expect(page.locator(".edstate")).toContainText("Gespeichert");
 
     const other = await context.newPage();
-    await other.goto(editorUrl);
+    await openPage(other, editorUrl);
     await expect(other.getByLabel("Titel", { exact: true })).toHaveValue("Zwei Fenster");
 
     // Im ersten Fenster weiterschreiben …
@@ -226,14 +226,14 @@ test.describe("Essay schreiben", () => {
     await expect(again).toBeVisible();
     await again.getByRole("button", { name: "Diese Fassung behalten" }).click();
     await expect(page.locator(".edstate")).toContainText("Gespeichert");
-    await other.reload();
+    await reloadPage(other);
     await expect(editorText(other)).toHaveText("Geschrieben im ersten Fenster. Im ersten weitergeschrieben.");
     await other.close();
 
     // Ein fremder Entwurf sieht aus wie einer, den es nicht gibt.
     await context.clearCookies();
     await signInAs(context, uniqueName("fremd"));
-    const response = await page.goto(editorUrl);
+    const response = await openPage(page, editorUrl);
     expect(response?.status()).toBe(404);
 
     expect(relevant(problems)).toEqual([]);
@@ -285,7 +285,7 @@ test.describe("Essay schreiben", () => {
 
     // Alles Getippte liegt auf dem Server.
     await page.unroute(/\/schreiben\/[\w-]+$/);
-    await page.goto(editorUrl);
+    await openPage(page, editorUrl);
     await expect(page.getByLabel("Titel", { exact: true })).toHaveValue("Im Tunnel");
     await expect(editorText(page)).toHaveText("Geschrieben vor dem Tunnel. Geschrieben im Tunnel. Und danach.");
     await expect(state).toContainText("Gespeichert");
@@ -295,9 +295,9 @@ test.describe("Essay schreiben", () => {
   });
 
   test("Entwürfe: ohne Titel, löschen mit Rückfrage; Gäste werden zur Anmeldung geführt", async ({ page, context }) => {
-    await page.goto("/entwuerfe");
+    await openPage(page, "/entwuerfe");
     await expect(page).toHaveURL(/\/anmelden\?weiter=%2Fentwuerfe|\/anmelden\?weiter=\/entwuerfe/);
-    await page.goto("/schreiben");
+    await openPage(page, "/schreiben");
     await expect(page).toHaveURL(/\/anmelden/);
 
     await signInAs(context, uniqueName("liste"));
