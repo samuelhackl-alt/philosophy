@@ -1,6 +1,8 @@
-import { expect, test, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 
-import { CONNECTION_FAILED, accountMenu, makeActionsStale, openPage, signInAs, uniqueName, watchForProblems, withoutConnectionNoise } from "./support";
+import { expect, test, type Page, type Request } from "@playwright/test";
+
+import { CONNECTION_FAILED, accountMenu, dataDir, insertConversation, makeActionsStale, openPage, reloadPage, signInAs, uniqueName, watchForProblems, withoutConnectionNoise } from "./support";
 
 /**
  * Eine Thinkle erstellen: als Text aus dem Blatt, als Audio und Video auf /neu, als Antwort –
@@ -37,6 +39,35 @@ function watchDeletedMedia(page: Page): string[] {
     if (request.method() === "DELETE" && request.url().includes("/api/media/")) deleted.push(new URL(request.url()).pathname);
   });
   return deleted;
+}
+
+/** Sammelt, was der Server auf das Löschen von Aufnahmen antwortet. */
+function watchDeleteAnswers(page: Page): Array<{ path: string; status: number }> {
+  const answers: Array<{ path: string; status: number }> = [];
+  page.on("response", (response) => {
+    if (response.request().method() === "DELETE" && response.url().includes("/api/media/")) answers.push({ path: new URL(response.url()).pathname, status: response.status() });
+  });
+  return answers;
+}
+
+/** Die Aufnahmen eines Kontos, die zu keinem Beitrag gehören – aus der Datenbank des getesteten Servers (nur lesend). */
+function unsharedRecordings(username: string): string[] {
+  const script = `
+    const Database = require("better-sqlite3");
+    const db = new Database(process.argv[1] + "/thinkle.db", { readonly: true });
+    const rows = db.prepare("select m.id from media m join users u on u.id = m.owner_id where u.username = ? and not exists (select 1 from posts p where p.media_id = m.id) order by m.id").all(process.argv[2]);
+    process.stdout.write(JSON.stringify(rows.map((row) => row.id)));
+  `;
+  return JSON.parse(execFileSync("node", ["-e", script, dataDir, username], { encoding: "utf8" })) as string[];
+}
+
+/** Nimmt auf /neu?art=audio zwei Sekunden auf und wartet, bis die Aufnahme bereitliegt. */
+async function recordOnPage(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Aufnahme starten" }).click();
+  await expect(page.getByText("Aufnahme läuft", { exact: true })).toBeVisible();
+  await page.waitForTimeout(2000);
+  await page.getByRole("button", { name: "Aufnahme stoppen" }).click();
+  await expect(page.getByText("Bereit zum Teilen")).toBeVisible({ timeout: 60_000 });
 }
 
 /**
@@ -87,6 +118,53 @@ async function hookRecordingStart(page: Page): Promise<void> {
       queueMicrotask(() => (window as unknown as { atRecordingStart?: () => void }).atRecordingStart?.());
     };
   });
+}
+
+/** Die Anfrage von „Teilen“: die Server Action mit dem Formular des Composers (Feld `kind`). */
+function isShareRequest(request: Request): boolean {
+  return request.method() === "POST" && Boolean(request.headers()["next-action"]) && /name="(?:_?\d+_)?kind"/.test(request.postData() ?? "");
+}
+
+/**
+ * Hält die Anfrage von „Teilen“ an, bevor sie den Server erreicht – wie eine sehr langsame Verbindung.
+ * `held()` wartet, bis sie unterwegs ist; `release()` lässt sie durch; `sent()` zählt, wie oft geteilt wurde.
+ */
+async function holdShare(page: Page): Promise<{ held(): Promise<void>; release(): void; sent(): number }> {
+  let sent = 0;
+  let arrived = () => {};
+  let open = () => {};
+  const onTheWay = new Promise<void>((resolve) => (arrived = resolve));
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  await page.route("**/*", async (route) => {
+    if (!isShareRequest(route.request())) return route.fallback();
+    sent += 1;
+    arrived();
+    await gate;
+    return route.fallback();
+  });
+  return { held: () => onTheWay, release: () => open(), sent: () => sent };
+}
+
+/** Die nächste Anfrage von „Teilen“ kommt beim Server an – ihre Antwort aber nicht mehr zurück. */
+async function loseNextShareAnswer(page: Page): Promise<void> {
+  let lost = false;
+  await page.route("**/*", async (route) => {
+    if (lost || !isShareRequest(route.request())) return route.fallback();
+    lost = true;
+    await route.fetch();
+    return route.abort("failed");
+  });
+}
+
+/** Hält das Hochladen einer Aufnahme an (POST /api/media), bis `release()` es durchlässt. */
+async function holdUpload(page: Page): Promise<{ release(): void }> {
+  let open = () => {};
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  await page.route("**/api/media?*", async (route) => {
+    if (route.request().method() === "POST") await gate;
+    return route.fallback();
+  });
+  return { release: () => open() };
 }
 
 /** Teilt auf /neu eine Text-Thinkle und liefert ihre Kennung. */
@@ -621,6 +699,114 @@ test.describe("Thinkle erstellen", () => {
     expectNoProblems(problems);
   });
 
+  test("Blatt: Solange „Teilen“ unterwegs ist, schließt nichts und nichts fragt – X, Escape und „Zurück“ warten auf die Antwort", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("geduldig"));
+    const text = `Ein Gedanke auf langsamer Leitung ${uniqueName("l")}`;
+    await openPage(page, "/themen");
+    await openPage(page, "/?tab=neu&ansicht=strom");
+    const onPage = await historyIndex(page);
+
+    await createLink(page).click();
+    const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
+    const question = page.getByRole("dialog", { name: "Verwerfen?" });
+    await sheet.getByRole("textbox", { name: "Dein Gedanke" }).fill(text);
+    const share = await holdShare(page);
+    await sheet.getByRole("button", { name: "Teilen" }).click();
+    await share.held();
+
+    // Früher kam hier „Verwerfen?“ – und wer verwarf, hatte trotzdem veröffentlicht.
+    await sheet.getByRole("button", { name: "Schließen" }).click();
+    await expect(sheet).toBeVisible();
+    await expect(question).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeVisible();
+    await expect(question).toBeHidden();
+    // „Zurück“: das Blatt kehrt auf seinen Eintrag zurück und bleibt, wie es ist.
+    await page.goBack();
+    await expect.poll(() => historyIndex(page)).toBe(onPage + 1);
+    await expect(sheet).toBeVisible();
+    await expect(question).toBeHidden();
+    await expect(page).toHaveURL(/\/\?tab=neu&ansicht=strom$/);
+
+    // Die Antwort kommt: Was man sieht, ist ihr Ergebnis – genau ein Beitrag.
+    share.release();
+    await expect(sheet).toBeHidden();
+    await expect(page.locator(".toast").filter({ hasText: "Geteilt" })).toBeVisible();
+    await expect(page.locator("article").filter({ hasText: text })).toHaveCount(1);
+    await expect.poll(() => historyIndex(page)).toBe(onPage);
+    expect(share.sent()).toBe(1);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/themen$/);
+    expectNoProblems(problems);
+  });
+
+  test("Blatt: Geht die Antwort auf „Teilen“ verloren, legt der zweite Versuch keinen zweiten Beitrag an", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("zweimal"));
+    const text = `Ein Gedanke, dessen Antwort unterwegs verloren geht ${uniqueName("v")}`;
+    await openPage(page, "/");
+    await createLink(page).click();
+    const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
+    const field = sheet.getByRole("textbox", { name: "Dein Gedanke" });
+    await field.fill(text);
+
+    // Der Server legt den Beitrag an; der Browser erfährt es nicht und zeigt die Meldung fürs Funkloch.
+    await loseNextShareAnswer(page);
+    await sheet.getByRole("button", { name: "Teilen" }).click();
+    await expect(sheet.getByRole("alert")).toHaveText(CONNECTION_FAILED);
+    await expect(field).toHaveValue(text);
+
+    // Noch einmal: dieselbe Antwort wie beim ersten Mal – das Blatt geht zu, „Geteilt“.
+    await sheet.getByRole("button", { name: "Teilen" }).click();
+    await expect(sheet).toBeHidden();
+    await expect(page.locator(".toast").filter({ hasText: "Geteilt" })).toBeVisible();
+    await openPage(page, "/?tab=neu&ansicht=strom");
+    await expect(page.locator("article").filter({ hasText: text })).toHaveCount(1);
+    expectNoProblems(withoutConnectionNoise(problems));
+  });
+
+  test("Blatt: „Teilen“ wartet auf das Hochladen – wer inzwischen schließt und verwirft, teilt nichts", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("wartend"));
+    const deleted = watchDeletedMedia(page);
+    let shares = 0;
+    page.on("request", (request) => {
+      if (isShareRequest(request)) shares += 1;
+    });
+    const caption = `Ein Ton, der nie geteilt wird ${uniqueName("w")}`;
+    await openPage(page, "/");
+    await createLink(page).click();
+    const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
+    const question = page.getByRole("dialog", { name: "Verwerfen?" });
+    await sheet.getByRole("button", { name: "Audio", exact: true }).click();
+    await expect(sheet.getByRole("button", { name: "Audio", exact: true })).toHaveAttribute("aria-pressed", "true");
+
+    // Die Datei ist gewählt, das Hochladen hängt: „Teilen“ merkt sich den Wunsch und wartet.
+    const upload = await holdUpload(page);
+    await sheet.locator(".mrec--audio input[type=file]").setInputFiles({ name: "ton.wav", mimeType: "audio/wav", buffer: wavTone(2) });
+    await sheet.getByRole("textbox", { name: "Worum geht es?" }).fill(caption);
+    await sheet.getByRole("button", { name: "Teilen" }).click();
+    await expect(sheet.getByText("Die Aufnahme wird noch hochgeladen.", { exact: false })).toBeVisible();
+
+    // Schließen fragt nach. Wird die Aufnahme fertig, während die Frage offen ist, teilt der Composer nicht von selbst.
+    await sheet.getByRole("button", { name: "Schließen" }).click();
+    await expect(question).toBeVisible();
+    upload.release();
+    await expect(sheet.getByText("Bereit zum Teilen")).toBeVisible({ timeout: 60_000 });
+    await expect(question).toBeVisible();
+
+    // Verwerfen heißt verwerfen: die Aufnahme wird gelöscht, veröffentlicht ist nichts.
+    await question.getByRole("button", { name: "Verwerfen" }).click();
+    await expect(sheet).toBeHidden();
+    await expect.poll(() => deleted.length).toBe(1);
+    expect(shares).toBe(0);
+    await openPage(page, "/?tab=neu&ansicht=strom");
+    await expect(page.locator("article").filter({ hasText: caption })).toHaveCount(0);
+    expect(shares).toBe(0);
+    expectNoProblems(problems);
+  });
+
   test("Auf /neu: ein Link fragt nach, bevor eine ungeteilte Aufnahme verloren geht", async ({ page, context }) => {
     const problems = watchForProblems(page);
     await signInAs(context, uniqueName("verlassend"));
@@ -653,6 +839,240 @@ test.describe("Thinkle erstellen", () => {
     await expect.poll(() => deleted.length).toBe(1);
     expect(deleted[0]).toMatch(/^\/api\/media\/[a-z0-9]+$/);
     expectNoProblems(problems);
+  });
+
+  test("Auf /neu: Solange „Teilen“ unterwegs ist, führt kein Link weg – danach steht dort die neue Thinkle", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("wartet"));
+    const text = `Ein Gedanke von der Seite, langsam geteilt ${uniqueName("s")}`;
+    await openPage(page, "/themen");
+    await openPage(page, "/neu");
+    const field = page.getByRole("textbox", { name: "Dein Gedanke" });
+    await field.fill(text);
+    const share = await holdShare(page);
+    await page.getByRole("button", { name: "Teilen" }).click();
+    await share.held();
+
+    // Ohne Aufnahme fragt die Seite sonst nicht – der Link hätte sie verlassen, der Beitrag wäre ohne Hinweis entstanden.
+    await page.locator("a.backlink").first().click();
+    await expect(page).toHaveURL(/\/neu$/);
+    await expect(field).toHaveValue(text);
+    await expect(page.getByRole("dialog", { name: "Verwerfen?" })).toBeHidden();
+
+    share.release();
+    await page.waitForURL(/\/t\/[A-Za-z0-9_-]+$/);
+    await expect(page.getByText(text).first()).toBeVisible();
+    expect(share.sent()).toBe(1);
+    // „Zurück“ führt dorthin, wo man vorher war – nicht in einen leeren Composer.
+    await page.goBack();
+    await expect(page).toHaveURL(/\/themen$/);
+    expectNoProblems(problems);
+  });
+
+  test("Auf /neu: „Zurück“ mit einer Aufnahme fragt nach – auch wer ohne Neuladen dorthin kam (Gast tippt „+“ und meldet sich an)", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    // Eigene Geräte-Kennung: die Grenze für neue Konten (je Gerät) koppelt diesen Test nicht an andere.
+    const part = () => 1 + Math.floor(Math.random() * 250);
+    await context.setExtraHTTPHeaders({ "x-forwarded-for": `10.${part()}.${part()}.${part()}` });
+    const deleted = watchDeletedMedia(page);
+    const username = uniqueName("rueckweg");
+    const password = "ein-ruhiger-gedanke-17";
+    await openPage(page, "/registrieren");
+    await page.getByLabel("Anzeigename").fill("Nora Rückweg");
+    await page.getByLabel("Benutzername").fill(username);
+    await page.getByLabel("E-Mail-Adresse").fill(`${username}@example.org`);
+    await page.getByLabel("Passwort", { exact: true }).fill(password);
+    await page.getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Konto erstellen" }).click();
+    await page.waitForURL(/\/willkommen$/);
+    await context.clearCookies();
+
+    // Als Gast: „+“, anmelden – und ohne Neuladen auf /neu.
+    await openPage(page, "/");
+    await page.evaluate(() => {
+      (window as unknown as { sameVisit?: boolean }).sameVisit = true;
+    });
+    await createLink(page).click();
+    await page.waitForURL(/\/anmelden\?weiter=%2Fneu$/);
+    await page.getByLabel("E-Mail-Adresse oder Benutzername").fill(username);
+    await page.getByLabel("Passwort", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Anmelden" }).click();
+    await page.waitForURL(/\/neu$/);
+    expect(await page.evaluate(() => (window as unknown as { sameVisit?: boolean }).sameVisit)).toBe(true);
+    const onPage = await historyIndex(page);
+
+    await page.getByRole("button", { name: "Audio", exact: true }).click();
+    await page.getByRole("button", { name: "Aufnahme starten" }).click();
+    await expect(page.getByText("Aufnahme läuft", { exact: true })).toBeVisible();
+    await page.waitForTimeout(1500);
+    await page.getByRole("button", { name: "Aufnahme stoppen" }).click();
+    await expect(page.getByText("Bereit zum Teilen")).toBeVisible({ timeout: 60_000 });
+
+    // „Zurück“ (am iPhone: vom Rand wischen): die Frage wie im Blatt. Früher war die Aufnahme danach still gelöscht.
+    const question = page.getByRole("dialog", { name: "Verwerfen?" });
+    await page.goBack();
+    await expect(question).toBeVisible();
+    await expect(question).toContainText("Wenn du die Seite jetzt verlässt, wird sie gelöscht.");
+    await expect(page.getByText("Bereit zum Teilen")).toBeVisible();
+    await expect(page).toHaveURL(/\/neu$/);
+    await question.getByRole("button", { name: "Zurück zur Aufnahme" }).click();
+    await expect(question).toBeHidden();
+    await expect(page.getByText("Bereit zum Teilen")).toBeVisible();
+    await expect(page.locator(".mrec__listen")).toBeVisible();
+    expect(deleted).toEqual([]);
+
+    // Noch einmal, diesmal verwerfen: die Aufnahme wird gelöscht, und es geht wirklich zurück.
+    await page.goBack();
+    await expect(question).toBeVisible();
+    await question.getByRole("button", { name: "Verwerfen" }).click();
+    await expect(question).toBeHidden();
+    await expect.poll(() => deleted.length).toBe(1);
+    expect(deleted[0]).toMatch(/^\/api\/media\/[a-z0-9]+$/);
+    await expect.poll(() => historyIndex(page)).toBe(onPage - 1);
+    await expect(page.getByText("Bereit zum Teilen")).toBeHidden();
+    expectNoProblems(problems);
+  });
+
+  test("Auf /neu: „Abmelden“ mit einer Aufnahme fragt nach – verworfen wird sie, solange die Sitzung noch gilt", async ({ page, context, isMobile }) => {
+    const problems = watchForProblems(page);
+    const name = uniqueName("abmeldend");
+    await signInAs(context, name);
+    const answers = watchDeleteAnswers(page);
+
+    await openPage(page, "/neu?art=audio");
+    if (isMobile) {
+      // Am Telefon hat /neu keine Navigation (chrome="sub"): kein Kontomenü, also auch kein „Abmelden“,
+      // das die Seite mit einer Aufnahme verlassen könnte. Kommt es dort einmal dazu, gilt der Rest auch hier.
+      await expect(accountMenu(page)).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Abmelden" })).toBeHidden();
+      return;
+    }
+    await recordOnPage(page);
+    const [recording] = unsharedRecordings(name);
+    expect(recording).toBeTruthy();
+
+    // „Abmelden“ verlässt die Seite wie ein Link: erst die Frage. Früher ging es ohne Frage hinaus, und
+    // das Löschen kam erst nach dem Abmelden an – ohne Sitzung abgelehnt, die Aufnahme blieb liegen.
+    const question = page.getByRole("dialog", { name: "Verwerfen?" });
+    await accountMenu(page).click();
+    await page.getByRole("button", { name: "Abmelden" }).click();
+    await expect(question).toBeVisible();
+    await expect(question).toContainText("Wenn du die Seite jetzt verlässt, wird sie gelöscht.");
+    await question.getByRole("button", { name: "Zurück zur Aufnahme" }).click();
+    await expect(question).toBeHidden();
+    await expect(page.getByText("Bereit zum Teilen")).toBeVisible();
+    await expect(accountMenu(page)).toBeVisible();
+    expect(answers).toEqual([]);
+    expect(unsharedRecordings(name)).toEqual([recording]);
+
+    // Verwerfen: erst nimmt der Server die Aufnahme weg (204, nicht 401), dann endet die Sitzung.
+    await accountMenu(page).click();
+    await page.getByRole("button", { name: "Abmelden" }).click();
+    await question.getByRole("button", { name: "Verwerfen" }).click();
+    await expect(page.getByRole("link", { name: "Anmelden" }).first()).toBeVisible();
+    expect(answers).toEqual([{ path: `/api/media/${recording}`, status: 204 }]);
+    expect(unsharedRecordings(name)).toEqual([]);
+    expectNoProblems(problems);
+  });
+
+  test("Auf /neu: wer die Seite ohne Link verlässt, lässt keine Aufnahme zurück", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    const name = uniqueName("suchend");
+    await signInAs(context, name);
+    const answers = watchDeleteAnswers(page);
+
+    await openPage(page, "/neu?art=audio");
+    await recordOnPage(page);
+    const [recording] = unsharedRecordings(name);
+    expect(recording).toBeTruthy();
+
+    // Über die Schnellsuche weg: kein Klick auf einen Link, niemand fragt – der Rekorder, der dabei
+    // abgebaut wird, nimmt seine nie geteilte Aufnahme selbst vom Server.
+    const onPage = await historyIndex(page);
+    const palette = page.getByRole("dialog", { name: "Schnellsuche" });
+    await page.keyboard.press("Control+k");
+    await expect(palette).toBeVisible();
+    await palette.getByRole("combobox").fill("stille");
+    await page.keyboard.press("Enter");
+    await page.waitForURL((url) => url.pathname !== "/neu");
+    await expect.poll(() => answers).toEqual([{ path: `/api/media/${recording}`, status: 204 }]);
+    expect(unsharedRecordings(name)).toEqual([]);
+    // Der Verlaufseintrag, den /neu für die Aufnahme hielt, zieht niemanden zurück: Man ist einen Schritt weiter.
+    expect(await historyIndex(page)).toBe(onPage + 1);
+    expect(new URL(page.url()).pathname).not.toBe("/neu");
+    expectNoProblems(problems);
+  });
+
+  test("Blatt: Verwerfen, während die Antwort des Hochladens unterwegs ist – die Aufnahme wird gelöscht, sobald der Server ihre Kennung nennt", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    const name = uniqueName("ungeduldig");
+    await signInAs(context, name);
+    const answers = watchDeleteAnswers(page);
+    // Eine träge Leitung: Die Aufnahme kommt ganz beim Server an, seine Antwort braucht aber Sekunden zurück.
+    // (Über das Netz des Browsers selbst – eine abgefangene Anfrage gälte ihm nie als „gesendet“.)
+    const network = await context.newCDPSession(page);
+    await network.send("Network.enable");
+    const latency = (ms: number) => network.send("Network.emulateNetworkConditions", { offline: false, latency: ms, downloadThroughput: -1, uploadThroughput: -1 });
+
+    await openPage(page, "/themen");
+    const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
+    await createLink(page).click();
+    await sheet.getByRole("button", { name: "Audio", exact: true }).click();
+    await sheet.getByRole("button", { name: "Aufnahme starten" }).click();
+    await expect(sheet.getByText("Aufnahme läuft", { exact: true })).toBeVisible();
+    await page.waitForTimeout(1500);
+    await latency(8000);
+    await sheet.getByRole("button", { name: "Aufnahme stoppen" }).click();
+    // Der Server hat die Aufnahme angelegt – der Browser weiß davon noch nichts.
+    await expect.poll(() => unsharedRecordings(name).length).toBe(1);
+    const [recording] = unsharedRecordings(name);
+
+    // Schließen und verwerfen: Die Kennung der Aufnahme steht erst in der Antwort, die noch unterwegs ist.
+    await sheet.getByRole("button", { name: "Schließen" }).first().click();
+    await page.getByRole("dialog", { name: "Verwerfen?" }).getByRole("button", { name: "Verwerfen" }).click();
+    await expect(sheet).toBeHidden();
+    expect(answers).toEqual([]);
+    await latency(0);
+
+    // Die Antwort kommt: jetzt geht das Löschen hinaus. Früher brach der Browser die Anfrage ab, erfuhr die
+    // Kennung nie – und die Aufnahme blieb bis zur Hausarbeit liegen.
+    await expect.poll(() => answers, { timeout: 30_000 }).toEqual([{ path: `/api/media/${recording}`, status: 204 }]);
+    expect(unsharedRecordings(name)).toEqual([]);
+    expectNoProblems(problems);
+  });
+
+  test("Blatt: Verwerfen im Funkloch – das Löschen wird nachgeholt, sobald das Netz zurück ist", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    const name = uniqueName("funkloch");
+    await signInAs(context, name);
+    const answers = watchDeleteAnswers(page);
+    const deleted = watchDeletedMedia(page);
+
+    await openPage(page, "/themen");
+    const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
+    await createLink(page).click();
+    await sheet.getByRole("button", { name: "Audio", exact: true }).click();
+    await sheet.getByRole("button", { name: "Aufnahme starten" }).click();
+    await expect(sheet.getByText("Aufnahme läuft", { exact: true })).toBeVisible();
+    await page.waitForTimeout(1500);
+    await sheet.getByRole("button", { name: "Aufnahme stoppen" }).click();
+    await expect(sheet.getByText("Bereit zum Teilen")).toBeVisible({ timeout: 60_000 });
+    const [recording] = unsharedRecordings(name);
+    expect(recording).toBeTruthy();
+
+    // Ohne Netz verwerfen: Das Löschen geht hinaus und kommt nicht an.
+    await context.setOffline(true);
+    await sheet.getByRole("button", { name: "Schließen" }).first().click();
+    await page.getByRole("dialog", { name: "Verwerfen?" }).getByRole("button", { name: "Verwerfen" }).click();
+    await expect(sheet).toBeHidden();
+    await expect.poll(() => deleted).toEqual([`/api/media/${recording}`]);
+    expect(unsharedRecordings(name)).toEqual([recording]);
+
+    // Das Netz ist zurück: Die Seite holt das Löschen nach. Früher blieb die Aufnahme bis zur Hausarbeit liegen.
+    await context.setOffline(false);
+    await expect.poll(() => answers).toEqual([{ path: `/api/media/${recording}`, status: 204 }]);
+    expect(unsharedRecordings(name)).toEqual([]);
+    expectNoProblems(withoutConnectionNoise(problems));
   });
 
   test("Angefangenes gehört dem Konto: nach Abmelden und Anmelden als jemand anderes ist das Feld leer", async ({ page, context }) => {
@@ -696,6 +1116,58 @@ test.describe("Thinkle erstellen", () => {
     await createLink(page).click();
     await expect(sheet).toBeVisible();
     await expect(field).toHaveValue("");
+    expectNoProblems(problems);
+  });
+
+  test("Anderes Konto im selben Browser: „Teilen“ veröffentlicht nicht unter dem anderen Namen – Blatt und Antwortleiste sagen, was zu tun ist", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    const first = uniqueName("erste");
+    const second = uniqueName("zweite");
+    const { rootId } = insertConversation({ author: uniqueName("fragt"), replier: uniqueName("sagt"), replies: 1 });
+    const refused = "Du bist in diesem Browser inzwischen mit einem anderen Konto angemeldet. Lade die Seite neu, bevor du teilst.";
+    // Was das zweite Konto geteilt hat, steht auf seinem Profil.
+    const sharedBySecond = async (text: string) => {
+      const profile = await context.newPage();
+      await openPage(profile, `/koepfe/${second}`);
+      const count = await profile.getByText(text).count();
+      await profile.close();
+      return count;
+    };
+
+    // Das Blatt: gezeichnet für das erste Konto …
+    await signInAs(context, first);
+    await openPage(page, "/themen");
+    const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
+    const field = sheet.getByRole("textbox", { name: "Dein Gedanke" });
+    await createLink(page).click();
+    const thought = `Unter meinem Namen gedacht ${uniqueName("k")}`;
+    await field.fill(thought);
+    // … inzwischen meldet sich in einem anderen Tab jemand anderes an: derselbe Browser, eine andere Sitzung.
+    await signInAs(context, second);
+    await sheet.getByRole("button", { name: "Teilen" }).click();
+    await expect(sheet.getByText(refused).first()).toBeVisible();
+    await expect(sheet).toBeVisible();
+    await expect(field).toHaveValue(thought);
+    expect(await sharedBySecond(thought)).toBe(0);
+
+    // Die Antwortleiste: dasselbe.
+    await signInAs(context, first);
+    await openPage(page, `/t/${rootId}`);
+    const reply = page.getByRole("textbox", { name: /als Text schreiben/ });
+    const answer = `Unter meinem Namen geantwortet ${uniqueName("k")}`;
+    await reply.fill(answer);
+    await signInAs(context, second);
+    await page.getByRole("button", { name: "Antwort teilen" }).click();
+    await expect(page.locator("#antworten-feld").getByRole("alert")).toHaveText(refused);
+    await expect(reply).toHaveValue(answer);
+    await expect(page.locator("#antworten article").filter({ hasText: answer })).toHaveCount(0);
+    expect(await sharedBySecond(answer)).toBe(0);
+
+    // Nach dem Neuladen zeigt die Seite, wer angemeldet ist – jetzt geht es, unter dem richtigen Namen.
+    await reloadPage(page);
+    await reply.fill(answer);
+    await page.getByRole("button", { name: "Antwort teilen" }).click();
+    await expect(page.locator("#antworten article").filter({ hasText: answer })).toBeVisible();
     expectNoProblems(problems);
   });
 
@@ -770,6 +1242,14 @@ test.describe("Thinkle erstellen", () => {
       await expect(share).not.toHaveAttribute("aria-disabled", "true");
       await share.click();
       await expect(bare.getByText("Schreib zuerst einen Gedanken.")).toBeVisible();
+      // Zu lang (ohne Skript zählt niemand mit): die Meldung nennt die Grenze – und der Text steht noch im
+      // Feld, damit man ihn kürzen kann. Früher war das Feld danach leer.
+      const tooLong = `${"Ein Satz zu viel. ".repeat(40)}${uniqueName("o")}`;
+      expect(tooLong.length).toBeGreaterThan(600);
+      await bare.getByRole("textbox", { name: "Dein Gedanke" }).fill(tooLong);
+      await bare.getByRole("button", { name: "Teilen" }).click();
+      await expect(bare.getByText("Eine Thinkle hat höchstens 600 Zeichen. Für mehr gibt es Essays.")).toBeVisible();
+      await expect(bare.getByRole("textbox", { name: "Dein Gedanke" })).toHaveValue(tooLong);
       const thought = `Ohne Skript geteilt ${uniqueName("o")}`;
       await bare.getByRole("textbox", { name: "Dein Gedanke" }).fill(thought);
       await bare.getByRole("button", { name: "Teilen" }).click();
@@ -781,6 +1261,12 @@ test.describe("Thinkle erstellen", () => {
       const otherWays = bare.locator(".replybar__alt");
       await expect(otherWays).toBeVisible();
       if (isMobile) await expect(send).toBeHidden();
+      // Auch hier: eine zu lange Antwort bleibt nach der Meldung im Feld stehen.
+      await bare.locator(".replybar__input").fill(tooLong);
+      await send.click();
+      await expect(bare.getByText("Eine Thinkle hat höchstens 600 Zeichen. Für mehr gibt es Essays.")).toBeVisible();
+      await expect(bare.locator(".replybar__input")).toHaveValue(tooLong);
+      await expect(send).toBeVisible();
       const answer = `Antwort ohne Skript ${uniqueName("o")}`;
       await bare.locator(".replybar__input").fill(answer);
       await expect(send).toBeVisible();

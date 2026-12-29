@@ -13,7 +13,7 @@ import { blobTypeFor, pickRecordingFormat } from "@/lib/media/recording-format";
 import { readDurationSeconds } from "@/lib/media/duration";
 import { DURATION_TOLERANCE_MS, exceedsMaxDuration, holdsRecording, isCapturing, isMediaId, isMediaKind, maxBytes, maxBytesText, maxDurationText, maxSeconds, tooLongMessage } from "@/lib/media/rules";
 import { SEEK_SLOP_PX, swipeIntent } from "@/lib/media/seek-gesture";
-import { discardRecording, keepRecording, releaseRecording, UploadError } from "@/lib/media/upload";
+import { discardRecording, keepRecording, releaseRecording, UploadError, uploadRecording, whenDiscarded } from "@/lib/media/upload";
 import { mediaStatusUrl, mediaUrl, posterUrl, uploadUrl } from "@/lib/media/urls";
 import { buildNormalizeArgs, durationCapSeconds, ffmpegAvailable, ffmpegKnown, MediaRejectedError, planNormalization, type ProbeResult } from "@/server/media/ffmpeg";
 import { originalKey, partKey, playableKey, posterKey } from "@/server/media/keys";
@@ -616,6 +616,167 @@ describe("Aufnahmen verwerfen", () => {
     releaseRecording("abgelehnt1aufnahme");
     discardRecording("abgelehnt1aufnahme");
     expect(calls).toEqual([{ url: "/api/media/abgelehnt1aufnahme", method: "DELETE", keepalive: true }]);
+  });
+});
+
+describe("Hochladen abbrechen (verwerfen, während die Aufnahme unterwegs ist)", () => {
+  /** Die Anfrage des Browsers – der Test bestimmt, wann die Bytes draußen sind und wann der Server antwortet. */
+  class FakeXhr {
+    static last: FakeXhr | null = null;
+    upload: { onprogress: ((event: { lengthComputable: boolean; loaded: number; total: number }) => void) | null; onload: (() => void) | null } = { onprogress: null, onload: null };
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    onabort: (() => void) | null = null;
+    responseType = "";
+    responseText = "";
+    status = 0;
+    aborted = false;
+    constructor() {
+      FakeXhr.last = this;
+    }
+    open(): void {}
+    setRequestHeader(): void {}
+    send(): void {}
+    abort(): void {
+      this.aborted = true;
+      this.onabort?.();
+    }
+    /** Alle Bytes sind hinaus. */
+    sent(): void {
+      this.upload.onload?.();
+    }
+    /** Der Server antwortet. */
+    answer(status: number, body: unknown): void {
+      this.status = status;
+      this.responseText = JSON.stringify(body);
+      this.onload?.();
+    }
+  }
+  const deletes: string[] = [];
+  function start() {
+    vi.stubGlobal("XMLHttpRequest", FakeXhr);
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") deletes.push(url);
+      return Promise.resolve({ body: null });
+    });
+    const controller = new AbortController();
+    const outcome = uploadRecording(new Blob(["eine Aufnahme"]), { kind: "audio", signal: controller.signal }).then(
+      (uploaded) => `angenommen:${uploaded.id}`,
+      (error: unknown) => (error instanceof UploadError ? error.code : "anderer Fehler"),
+    );
+    return { controller, outcome, xhr: FakeXhr.last! };
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    deletes.length = 0;
+  });
+
+  it("solange noch gesendet wird: die Anfrage bricht ab, beim Server liegt nichts", async () => {
+    const { controller, outcome, xhr } = start();
+    controller.abort();
+    expect(xhr.aborted).toBe(true);
+    expect(await outcome).toBe("aborted");
+    expect(deletes).toEqual([]);
+  });
+
+  it("nachdem alles gesendet ist: die Antwort wird abgewartet und die Aufnahme dann gelöscht – ihre Kennung kennt der Browser erst mit der Antwort", async () => {
+    const { controller, outcome, xhr } = start();
+    xhr.sent();
+    controller.abort();
+    // Für den Rekorder ist das Hochladen sofort abgebrochen – die Anfrage selbst läuft weiter.
+    expect(await outcome).toBe("aborted");
+    expect(xhr.aborted).toBe(false);
+    expect(deletes).toEqual([]);
+    xhr.answer(201, { id: "unterwegsverworfen1", kind: "audio", status: "uploaded" });
+    expect(deletes).toEqual(["/api/media/unterwegsverworfen1"]);
+    await whenDiscarded();
+  });
+
+  it("nachdem alles gesendet ist, lehnt der Server ab oder die Verbindung reißt: nichts zu löschen, kein Fehler", async () => {
+    const refused = start();
+    refused.xhr.sent();
+    refused.controller.abort();
+    refused.xhr.answer(415, { error: "Dieses Format geht nicht.", code: "unsupported-type" });
+    expect(await refused.outcome).toBe("aborted");
+    const lost = start();
+    lost.xhr.sent();
+    lost.controller.abort();
+    lost.xhr.onerror?.();
+    expect(await lost.outcome).toBe("aborted");
+    expect(deletes).toEqual([]);
+  });
+
+  it("ohne Abbruch bleibt alles wie zuvor: die Antwort des Servers ist das Ergebnis", async () => {
+    const { outcome, xhr } = start();
+    xhr.sent();
+    xhr.answer(201, { id: "angenommen1aufnahme", kind: "audio", status: "uploaded" });
+    expect(await outcome).toBe("angenommen:angenommen1aufnahme");
+    expect(deletes).toEqual([]);
+  });
+});
+
+describe("Erst weiter, wenn das Löschen beantwortet ist (Abmelden mit einer Aufnahme)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("whenDiscarded wartet auf jede Löschanfrage, die unterwegs ist – auch auf eine, die scheitert", async () => {
+    const answers: Array<() => void> = [];
+    vi.stubGlobal("fetch", () => new Promise((resolve, reject) => answers.push(answers.length === 0 ? () => resolve({ body: null }) : () => reject(new TypeError("Failed to fetch")))));
+    let done = false;
+    discardRecording("wartet1aufnahme");
+    discardRecording("wartet2aufnahme");
+    void whenDiscarded().then(() => {
+      done = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(done).toBe(false);
+    answers[0]!();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(done).toBe(false);
+    answers[1]!();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(done).toBe(true);
+    // Nichts unterwegs: sofort.
+    await whenDiscarded();
+  });
+});
+
+describe("Verwerfen im Funkloch", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("scheitert das Löschen am Netz, wird es nachgeholt, sobald der Browser wieder online ist – einmal je Aufnahme", async () => {
+    const calls: string[] = [];
+    let offline = true;
+    vi.stubGlobal("fetch", (url: string) => {
+      // Nur die Aufnahmen dieses Tests: Was frühere Tests dieser Datei nicht loswurden, wartet im selben Modul mit.
+      if (url.includes("funkloch")) calls.push(url);
+      return offline ? Promise.reject(new TypeError("Failed to fetch")) : Promise.resolve({ body: null });
+    });
+    const listeners: Array<() => void> = [];
+    vi.stubGlobal("window", { addEventListener: (type: string, listener: () => void) => void (type === "online" && listeners.push(listener)) });
+
+    discardRecording("funkloch1aufnahme");
+    discardRecording("funkloch2aufnahme");
+    await whenDiscarded();
+    expect(calls).toEqual(["/api/media/funkloch1aufnahme", "/api/media/funkloch2aufnahme"]);
+    // Ein Zuhörer für beide – und solange das Netz fehlt, geht nichts weiter hinaus.
+    expect(listeners).toHaveLength(1);
+
+    // Das Netz ist zurück, aber die Anfrage scheitert noch einmal: Es bleibt beim Warten.
+    listeners.shift()!();
+    await whenDiscarded();
+    expect(calls).toHaveLength(4);
+    expect(listeners).toHaveLength(1);
+
+    // Eine davon wird inzwischen doch geteilt: sie bleibt stehen.
+    keepRecording("funkloch2aufnahme");
+    offline = false;
+    listeners.shift()!();
+    await whenDiscarded();
+    expect(calls.slice(4)).toEqual(["/api/media/funkloch1aufnahme"]);
+    expect(listeners).toEqual([]);
+    // Erledigt ist erledigt.
+    discardRecording("funkloch1aufnahme");
+    expect(calls).toHaveLength(5);
   });
 });
 

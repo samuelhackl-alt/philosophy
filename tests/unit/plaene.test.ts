@@ -207,6 +207,28 @@ describe("Pläne der heißen Abfragen", () => {
     expect(plans.flatMap((plan) => plan.steps).join("\n")).toContain("posts_media_idx (media_id=?)");
   });
 
+  it("Teilen: die Suche nach derselben Anfrage von eben beginnt bei den Beiträgen dieses Kontos", () => {
+    // Text, Antwort und Aufnahme: je einmal neu und einmal wiederholt (das Zweite legt nichts an).
+    const again = makeMedia(tariq.id);
+    const plans = plansOf(() => {
+      const text = must(createThinkle({ authorId: tariq.id, kind: "text", body: "Noch ein Gedanke über die Zeit." })).id;
+      expect(must(createThinkle({ authorId: tariq.id, kind: "text", body: "Noch ein Gedanke über die Zeit." })).id).toBe(text);
+      const reply = must(createThinkle({ authorId: tariq.id, kind: "text", body: "Eine zweite Antwort.", replyToId: firstPost })).id;
+      expect(must(createThinkle({ authorId: tariq.id, kind: "text", body: "Eine zweite Antwort.", replyToId: firstPost })).id).toBe(reply);
+      const spoken = must(createThinkle({ authorId: tariq.id, kind: "audio", body: "Über die Eile.", mediaId: again })).id;
+      expect(must(createThinkle({ authorId: tariq.id, kind: "audio", body: "Über die Eile.", mediaId: again })).id).toBe(spoken);
+    });
+    expect(problemsIn(plans)).toEqual([]);
+    // Die Suche erkennt man am Vergleich des Textes. Sie darf nie bei allen Antworten auf einen Beitrag
+    // oder bei allen veröffentlichten Beiträgen anfangen: immer bei diesem Konto und der letzten Minute.
+    const lookups = plans.filter((plan) => /"posts"\."body" = \?/.test(plan.sql));
+    expect(lookups).toHaveLength(6);
+    for (const plan of lookups) {
+      expect(plan.steps, plan.sql).toHaveLength(1);
+      expect(plan.steps[0], plan.sql).toMatch(/^SEARCH posts USING INDEX posts_author(_top)?_idx \(author_id=\? AND status=\? AND published_at>\?\)$/);
+    }
+  });
+
   it("Mitteilungen: Liste und Zahl der ungelesenen", () => {
     expect(problemsIn(plansOf(() => expect(listNotifications(helene.id).length).toBeGreaterThan(0)))).toEqual([]);
     expect(problemsIn(plansOf(() => expect(unreadNotificationCount(helene.id)).toBeGreaterThan(0)))).toEqual([]);

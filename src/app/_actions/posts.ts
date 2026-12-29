@@ -6,6 +6,7 @@ import { z } from "zod";
 import { limits } from "@/config/site";
 import { type ActionResult, loginRequired, thinkleLoginRequired, type ThinkleFormState } from "@/lib/action-result";
 import { formText } from "@/lib/form-state";
+import { cleanText } from "@/lib/text";
 import { getViewer } from "@/server/auth/viewer";
 import { createThinkle, deletePost, setBookmark, setResonance } from "@/server/posts/mutations";
 import { RATE, rateLimit, retryText } from "@/server/rate-limit";
@@ -23,13 +24,33 @@ const thinkleSchema = z.object({
 
 const INVALID = { ok: false as const, error: "Das hat nicht geklappt. Bitte lade die Seite neu und versuch es noch einmal." };
 
+/** So viel vom abgeschickten Text geht nach einem Fehlschlag zurück ins Feld (die Grenze des Formulars). */
+const KEPT_BODY_MAX = 10_000;
+
 /**
  * Teilt eine Thinkle (auch als Antwort). Formularfelder: `kind` (text | audio | video), `body`,
- * `mediaId` (bei Audio und Video), `replyToId` (bei Antworten), `topic` (mehrfach, Themen-IDs).
+ * `mediaId` (bei Audio und Video), `replyToId` (bei Antworten), `topic` (mehrfach, Themen-IDs) und
+ * `viewerId` – das Konto, für das das Formular gezeichnet wurde.
+ *
+ * Jede Ablehnung trägt den abgeschickten Text in `values` (gereinigt und begrenzt): Ohne Skript zeichnet
+ * der Server das Formular damit neu, und wer zu viel geschrieben hat, kann kürzen statt neu zu tippen.
+ * Dieselbe Anfrage ein zweites Mal (die erste Antwort ging verloren) bekommt dieselbe Antwort wie beim
+ * ersten Mal – siehe `createThinkle`.
  */
 export async function createThinkleAction(_previous: ThinkleFormState, formData: FormData): Promise<ThinkleFormState> {
   const viewer = await getViewer();
   if (!viewer) return thinkleLoginRequired(formText(formData, "replyToId") !== "");
+
+  const values = { body: cleanText(formText(formData, "body").slice(0, KEPT_BODY_MAX)) };
+  const refuse = (message: string): ThinkleFormState => ({ ok: false, message, values });
+
+  // Das Formular wurde für ein anderes Konto gezeichnet: Im selben Browser hat sich inzwischen (in einem
+  // anderen Tab) jemand anderes angemeldet. Der Beitrag erschiene sonst unter einem anderen Namen, als das
+  // Formular zeigt.
+  const drawnFor = formText(formData, "viewerId");
+  if (drawnFor !== "" && drawnFor !== viewer.id) {
+    return refuse("Du bist in diesem Browser inzwischen mit einem anderen Konto angemeldet. Lade die Seite neu, bevor du teilst.");
+  }
 
   const parsed = thinkleSchema.safeParse({
     kind: formText(formData, "kind") || "text",
@@ -40,16 +61,16 @@ export async function createThinkleAction(_previous: ThinkleFormState, formData:
   });
   if (!parsed.success) {
     const tooManyTopics = parsed.error.issues.some((issue) => issue.path[0] === "topicIds");
-    return { ok: false, message: tooManyTopics ? `Wähle höchstens ${limits.topicsPerPost} Themen.` : INVALID.error };
+    return refuse(tooManyTopics ? `Wähle höchstens ${limits.topicsPerPost} Themen.` : INVALID.error);
   }
 
   const limit = rateLimit(`post:${viewer.id}`, RATE.postPerUser.limit, RATE.postPerUser.windowMs);
   if (!limit.ok) {
-    return { ok: false, message: `Du teilst gerade sehr viel auf einmal. Versuch es ${retryText(limit.retryAfterSeconds)} noch einmal.` };
+    return refuse(`Du teilst gerade sehr viel auf einmal. Versuch es ${retryText(limit.retryAfterSeconds)} noch einmal.`);
   }
 
   const result = createThinkle({ authorId: viewer.id, ...parsed.data });
-  if (!result.ok) return { ok: false, message: result.error };
+  if (!result.ok) return refuse(result.error);
 
   revalidatePath("/", "layout");
   return { ok: true, postId: result.id, href: `/t/${result.id}` };

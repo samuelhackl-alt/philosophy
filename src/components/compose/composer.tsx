@@ -44,6 +44,11 @@ export type ComposerHandle = {
   content(): "none" | "text" | "recording";
   /** Läuft in diesem Augenblick eine Aufnahme? Stimmt sofort – `onRecordingChange` meldet es erst einen Durchlauf später. */
   capturing(): boolean;
+  /**
+   * Ist „Teilen“ gerade unterwegs zum Server? Dann geht außen nichts zu und nichts fragt: Was die Person
+   * danach sieht, ist das Ergebnis der Anfrage. Stimmt sofort, vom Absenden bis zur Antwort.
+   */
+  sharing(): boolean;
   /** Leert alles und setzt die Rekorder zurück – eine schon hochgeladene Aufnahme wird damit entfernt. */
   discard(): void;
 };
@@ -53,6 +58,12 @@ export type SharedThinkle = { postId: string; href: string; isReply: boolean };
 export type ComposerProps = {
   /** "sheet": im Blatt, feste Höhe · "page": auf der Seite /neu */
   variant: "sheet" | "page";
+  /**
+   * Das Konto, für das der Composer gezeichnet wurde. Es reist im Formular mit: Hat sich im selben Browser
+   * inzwischen jemand anderes angemeldet (zweiter Tab), lehnt der Server das Teilen ab, statt unter dem
+   * anderen Namen zu veröffentlichen.
+   */
+  viewerId: string;
   /** gewählte Form; umgeschaltet wird außen mit <ModeSwitch> */
   mode: ComposeMode;
   /** alle Themen der Plattform */
@@ -68,6 +79,17 @@ export type ComposerProps = {
   handle?: RefObject<ComposerHandle | null>;
   /** true, solange eine Aufnahme läuft: dann lässt sich die Form nicht wechseln */
   onRecordingChange?: (recording: boolean) => void;
+  /**
+   * true, solange es etwas gibt, das ein „Zurück“ des Browsers nicht still mitnehmen darf: eine ungeteilte
+   * Aufnahme (läuft, lädt oder liegt bereit) oder ein „Teilen“, das unterwegs ist. Die Seite /neu hält so
+   * lange ihren eigenen Verlaufseintrag.
+   */
+  onGuardChange?: (guard: boolean) => void;
+  /**
+   * Außen ist eine Rückfrage offen („Verwerfen?“): Solange teilt der Composer nicht von selbst, worauf
+   * „Teilen“ noch wartet (eine Aufnahme, die gerade fertig wird) – erst entscheidet die Person.
+   */
+  holdShare?: boolean;
   onShared: (shared: SharedThinkle) => void;
   /** Beim Erscheinen gleich ins Textfeld (Blatt) */
   autoFocus?: boolean;
@@ -110,14 +132,16 @@ function useHydrated(): boolean {
  * Teilen nicht beim Server an (kurz ohne Netz, neue Version), bleibt alles stehen – Text, Aufnahme,
  * Themen – und eine Meldung sagt, was zu tun ist (`useFormAction`).
  */
-export function Composer({ variant, mode, topics, suggestion, replyTo, replyMissing = false, presetTopicId = null, handle, onRecordingChange, onShared, autoFocus = false }: ComposerProps) {
+export function Composer({ variant, viewerId, mode, topics, suggestion, replyTo, replyMissing = false, presetTopicId = null, handle, onRecordingChange, onGuardChange, holdShare = false, onShared, autoFocus = false }: ComposerProps) {
   const drafts = useDrafts();
   const key = draftKey(replyTo?.id ?? null);
   const { state, pending, form, submit, formRef } = useFormAction(createThinkleAction, initialThinkleFormState);
 
   // Angefangenes aus diesem Besuch wieder aufnehmen (nur Text; Aufnahmen überdauern das Schließen nicht).
+  // Ohne Skript kommt die Seite nach einer Ablehnung neu vom Server: dann steht der abgeschickte Text
+  // in der Antwort (`values`) und damit wieder im Feld.
   const [draft] = useState(() => drafts.read(key));
-  const [text, setText] = useState(draft?.text ?? "");
+  const [text, setText] = useState(draft?.text ?? (mode === "text" ? state.values?.body : undefined) ?? "");
   const [caption, setCaption] = useState(draft?.caption ?? "");
   const [choice, setChoice] = useState<TopicChoice>(() => {
     if (!draft?.topics) return initialTopicChoice(suggestion, presetTopicId);
@@ -139,6 +163,8 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
   const videoRecorder = useRef<RecorderHandle>(null);
   /** Kennung der Aufnahme, die gerade geteilt wird (siehe onSubmit) */
   const sharing = useRef<string | null>(null);
+  /** true vom Absenden bis zur Antwort (oder Meldung) – sofort, `pending` weiß es erst einen Durchlauf später */
+  const sending = useRef(false);
   const messageId = useId();
   const topicsId = useId();
   const shortcutKey = useShortcutKey();
@@ -148,6 +174,7 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
   const done = state.ok && Boolean(state.postId);
   const current = mode === "audio" ? audio : mode === "video" ? video : EMPTY;
   const recordingNow = audio.status === "recording" || video.status === "recording";
+  const guard = !done && (pending || audio.status !== "idle" || video.status !== "idle");
   const thought = countThought(text);
   const captionCount = countCaption(caption);
 
@@ -166,6 +193,13 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
     };
   }, [recordingNow, onRecordingChange]);
 
+  useEffect(() => {
+    onGuardChange?.(guard);
+    return () => {
+      if (guard) onGuardChange?.(false);
+    };
+  }, [guard, onGuardChange]);
+
   useImperativeHandle(
     handle,
     () => ({
@@ -179,6 +213,7 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
         return text.trim() !== "" || caption.trim() !== "" ? "text" : "none";
       },
       capturing: () => Boolean(audioRecorder.current?.capturing() || videoRecorder.current?.capturing()),
+      sharing: () => sending.current || pending,
       discard: () => {
         audioRecorder.current?.reset();
         videoRecorder.current?.reset();
@@ -191,7 +226,7 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
         drafts.clear(key);
       },
     }),
-    [done, audio.status, video.status, text, caption, suggestion, presetTopicId, drafts, key],
+    [done, pending, audio.status, video.status, text, caption, suggestion, presetTopicId, drafts, key],
   );
 
   // Auf /neu kommt das Feld vom Server: Wer bei langsamer Verbindung schon tippt, bevor die Skripte
@@ -295,6 +330,7 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
         keepRecording(current.mediaId);
         sharing.current = current.mediaId;
       }
+      sending.current = true;
       submit(event);
       return;
     }
@@ -310,18 +346,21 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
     if (check.focus === "caption") captionRef.current?.focus();
   }
 
-  // Der Server hat das Teilen abgelehnt oder gar nicht erreicht: die Aufnahme ist weiter ungeteilt und
-  // lässt sich wieder verwerfen.
+  // Die Antwort ist da (oder die Meldung, dass keine kam): „Teilen“ ist nicht mehr unterwegs. Hat der
+  // Server das Teilen abgelehnt oder gar nicht erreicht, ist die Aufnahme weiter ungeteilt und lässt
+  // sich wieder verwerfen.
   useEffect(() => {
+    sending.current = false;
     if (state.ok || !sharing.current) return;
     releaseRecording(sharing.current);
     sharing.current = null;
   }, [state]);
 
-  // Die Aufnahme ist da: jetzt teilen, worauf „Teilen“ gewartet hat.
+  // Die Aufnahme ist da: jetzt teilen, worauf „Teilen“ gewartet hat – außer, außen ist gerade die
+  // Rückfrage offen: Wer dort „Verwerfen“ wählt, soll nicht inzwischen veröffentlicht haben.
   useEffect(() => {
-    if (waiting && current.status === "ready" && !pending) formRef.current?.requestSubmit();
-  }, [waiting, current.status, pending, formRef]);
+    if (waiting && current.status === "ready" && !pending && !holdShare) formRef.current?.requestSubmit();
+  }, [waiting, current.status, pending, holdShare, formRef]);
 
   function onShortcut(event: KeyboardEvent<HTMLTextAreaElement>) {
     // Cmd/Strg + Eingabe teilt; die Eingabetaste allein macht im Gedanken eine neue Zeile.
@@ -374,6 +413,7 @@ export function Composer({ variant, mode, topics, suggestion, replyTo, replyMiss
   return (
     <form {...form} className={cx("composer", `composer--${variant}`)} onSubmit={onSubmit} aria-label={isReply ? replyTo.label : "Thinkle erstellen"} noValidate>
       <input type="hidden" name="kind" value={mode} />
+      <input type="hidden" name="viewerId" value={viewerId} />
       {isReply ? <input type="hidden" name="replyToId" value={replyTo.id} /> : null}
       {mode !== "text" && current.mediaId ? <input type="hidden" name="mediaId" value={current.mediaId} /> : null}
 

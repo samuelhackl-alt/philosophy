@@ -24,8 +24,8 @@ import { COMPOSE_MODES, COMPOSE_PATH, type ComposeMode, type ComposeQuery, compo
 import { ModeSwitch } from "./mode-switch";
 import { createSheetHistory, type HistoryPort } from "./sheet-history";
 
-/** Der Verlauf des Browsers, wie ihn das Blatt braucht. Ohne Adresse bleibt der neue Eintrag auf derselben Seite. */
-const browserHistory: HistoryPort = {
+/** Der Verlauf des Browsers, wie ihn das Blatt braucht (und die Seite /neu). Ohne Adresse bleibt der neue Eintrag auf derselben Seite. */
+export const browserHistory: HistoryPort = {
   length: () => window.history.length,
   state: () => window.history.state as unknown,
   href: () => window.location.href,
@@ -244,6 +244,10 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
   }, []);
 
   const requestClose = useCallback(() => {
+    // „Teilen“ ist unterwegs: Das Blatt bleibt, wie es ist, und fragt nichts. Es schließt gleich von
+    // selbst (geteilt) oder zeigt die Meldung des Servers. Früher kam hier „Verwerfen?“ – und wer
+    // verwarf, hatte trotzdem veröffentlicht.
+    if (handle.current?.sharing()) return;
     const content = handle.current?.content() ?? "none";
     if (content === "none") close();
     else setQuestion(content);
@@ -264,12 +268,17 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
 
   // „Zurück“ im Browser trifft den Eintrag des Blatts: dieselbe Entscheidung wie bei X und Escape.
   // Ohne Inhalt oder nur mit Text geht das Blatt zu (Text bleibt gemerkt); mit einer Aufnahme
-  // bleibt es offen, kehrt auf seinen Eintrag zurück und fragt „Verwerfen?“.
+  // bleibt es offen, kehrt auf seinen Eintrag zurück und fragt „Verwerfen?“. Ist „Teilen“ gerade
+  // unterwegs, kehrt es ebenfalls zurück – ohne Frage.
   useEffect(() => {
     if (!signedIn) return;
     const onPopState = () => {
       const pop = sheetHistory.popped();
       if (pop === "own" || pop === "other") return;
+      if (pop === "left" && handle.current?.sharing()) {
+        sheetHistory.restore();
+        return;
+      }
       if (pop === "left" && handle.current?.content() === "recording") {
         sheetHistory.restore();
         setQuestion("recording");
@@ -325,6 +334,7 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
         <ComposerView
           key={opening.id}
           variant="sheet"
+          viewerId={viewerId ?? ""}
           mode={mode}
           topics={topics}
           suggestion={suggestion}
@@ -333,6 +343,7 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
           presetTopicId={replyTo || !query.topicSlug ? null : (topics.find((topic) => topic.slug === query.topicSlug)?.id ?? null)}
           handle={handle}
           onRecordingChange={setRecording}
+          holdShare={question !== null}
           onShared={onShared}
           autoFocus
         />

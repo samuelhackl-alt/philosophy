@@ -8,12 +8,14 @@ import { useSubmitAction } from "@/lib/use-form-action";
 /**
  * „Abmelden“ im Konto-Menü. Ein echtes Formular (geht auch ohne Skript); kommt das Abmelden nicht
  * beim Server an, sagt es eine kurze Meldung, statt die Seite durch die Fehlerseite zu ersetzen.
+ * `data-leaves-page`: Dieses Formular verlässt die Seite und beendet die Sitzung – der Composer auf
+ * /neu fragt vorher nach, wenn er eine ungeteilte Aufnahme hält (compose-screen.tsx).
  */
 export function LogoutForm() {
   const toast = useToast();
   const { pending, form } = useSubmitAction(logoutAction, (message) => toast(message, { tone: "error" }));
   return (
-    <form {...form}>
+    <form {...form} data-leaves-page="">
       <MenuButton type="submit" icon="abmelden" aria-busy={pending || undefined}>
         Abmelden
       </MenuButton>

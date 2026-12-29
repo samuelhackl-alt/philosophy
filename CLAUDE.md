@@ -180,7 +180,10 @@ Browser ohne Skript landen auf der Seite `/neu` bzw. bei der Anmeldung. `@/compo
 `composeHref({ mode, replyToId, topicSlug })`, `useComposer()`, `data-compose-art="audio"` an einem
 Teil des Links legt die Form fest. Das offene Blatt hat einen eigenen Eintrag im Verlauf des Browsers
 (`sheet-history.ts`): „Zurück“ schließt es wie X und Escape und fragt bei einer Aufnahme „Verwerfen?“
-(`DiscardQuestion`); auf `/neu` fragt dieselbe Rückfrage vor jedem Klick auf einen eigenen Link.
+(`DiscardQuestion`); auf `/neu` fragt dieselbe Rückfrage vor jedem Klick auf einen eigenen Link, vor „Zurück“
+(die Seite hält dafür denselben Verlaufseintrag, solange sie eine Aufnahme hat oder „Teilen“ unterwegs ist) und vor
+einem Formular, das die Seite verlässt (`data-leaves-page`, heute „Abmelden“). Solange „Teilen“ unterwegs ist
+(`ComposerHandle.sharing()`), schließt nichts und nichts fragt: Was man danach sieht, ist das Ergebnis der Anfrage.
 Der Code des Composers wird nachgeladen und nach 2,5 s vorgewärmt (`loadedComposer` in `compose-provider.tsx`);
 ist er da, zeichnet ihn das Blatt im selben Zug wie der Tipp, der es öffnet – nur ein Fokus innerhalb der
 Berührung holt in Safari am iPhone auch die Tastatur.
@@ -210,7 +213,8 @@ steht einmal in `AppProviders`; `useCommandPalette()` öffnet sie; Cmd/Strg+K un
 **Medien (`@/components/media/*`).** `AudioRecorder`, `VideoRecorder` (melden über `onChange` einen
 `RecorderState`; teilen erst bei `status === "ready"`, dann `mediaId` mitgeben – und vorher
 `keepRecording(mediaId)` aus `@/lib/media/upload` rufen: ein Rekorder, der abgebaut wird, löscht seine
-nie geteilte Aufnahme auf dem Server; `discardRecording` lässt nur stehen, was so vorgemerkt ist), `AudioPlayer`,
+nie geteilte Aufnahme auf dem Server; `discardRecording` lässt nur stehen, was so vorgemerkt ist, und holt ein Löschen,
+das im Funkloch scheiterte, bei „online“ nach; was erst nach dem Löschen geschehen darf, wartet auf `whenDiscarded()`), `AudioPlayer`,
 `VideoPlayer` (`media`, Pflicht-Prop `description`; ohne JavaScript bleibt in `<noscript>` der Player des Browsers).
 Tauscht ein Schritt das gedrückte Bedienelement aus, geht der Fokus auf seinen Nachfolger (`useStepFocus` in den
 Rekordern, im Videoplayer auf das Video) – nie auf die Seite. Ein Finger spult auf der Wellenform nur waagrecht.
@@ -218,14 +222,16 @@ Ob ein Rekorder gerade etwas hält, das beim Schließen verloren ginge, sagt sei
 `holdsRecording()` in `@/lib/media/rules`); ob er in diesem Augenblick aufnimmt – dann wechselt die Form nicht –:
 `capturing()` (`isCapturing()`). `onChange` meldet beides erst einen Durchlauf später.
 
-**Server Actions (`src/app/_actions/*`).** `auth`, `posts` (createThinkle, setResonance,
+**Server Actions (`src/app/_actions/*`).** `auth`, `posts` (createThinkle – jedes Formular dazu trägt das versteckte Feld
+`viewerId`: wurde es für ein anderes Konto gezeichnet, lehnt die Action ab; jede Ablehnung gibt den Text in `values.body` zurück –, setResonance,
 setBookmark, deletePost; als Formular: resonanceFormAction, bookmarkFormAction), `social` (setFollow, setTopicFollow;
 als Formular: followFormAction, topicFollowFormAction), `settings`, `notifications`,
 `essays`, `reports` (reportAction), `agents` (KI-Agenten anfordern, abfragen, freigeben, neu
 erzeugen, verwerfen), `compose` (Themenvorschläge, Antwortziel), `stream` (Mehr laden), `theme`, `view` (setDenkraumView: das Cookie
 „ansicht“ – wie das Farbschema setzt es der Server, auch für Gäste; ein Cookie aus einem Skript verwirft Safari nach sieben Tagen).
 
-**Server (`src/server/*`).** `posts/queries` und `posts/mutations`, `essays`, `topics`, `people`,
+**Server (`src/server/*`).** `posts/queries` und `posts/mutations` (`createThinkle` beantwortet dieselbe Anfrage vom selben
+Konto binnen 60 Sekunden mit dem Beitrag, den es schon gibt – ein zweiter Versuch nach verlorener Antwort legt nichts doppelt an), `essays`, `topics`, `people`,
 `shared-memory` (`remember(key, compute)`: hält für 45 s, was für alle gleich ist und über den ganzen Bestand
 rechnet – Zahlen der Themen, Rangfolgen der Köpfe, Essay der Woche; nur Kennungen und Zahlen, nie etwas, das von
 der schauenden Person abhängt; `forgetShared()` nach allem, was Sichtbares ändert; unter vitest aus),

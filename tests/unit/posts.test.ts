@@ -1041,3 +1041,78 @@ describe("Kurzes Gedächtnis des Servers", () => {
     rawStatus("posts", older, "published");
   });
 });
+
+describe("Dieselbe Anfrage noch einmal (die Antwort ging verloren, ein zweiter Versuch)", () => {
+  const rowsBy = (authorId: string) => db.select({ id: schema.posts.id }).from(schema.posts).where(eq(schema.posts.authorId, authorId)).all().length;
+
+  it("gibt den Beitrag zurück, den es schon gibt – Text, Antwort und Aufnahme", () => {
+    const paula = makeUser("paula");
+    const quentin = makeUser("quentin");
+
+    const first = must(createThinkle({ authorId: paula.id, kind: "text", body: "Zweimal gesagt ist nicht doppelt gedacht.", topicIds: [topicId("zeit")] }));
+    const again = createThinkle({ authorId: paula.id, kind: "text", body: "Zweimal gesagt ist nicht doppelt gedacht.", topicIds: [topicId("zeit")] });
+    expect(again).toEqual({ ok: true, id: first.id });
+    // Verglichen wird der gereinigte Text: Leerraum am Rand und fremde Zeilenenden machen keinen neuen Beitrag.
+    expect(createThinkle({ authorId: paula.id, kind: "text", body: "  Zweimal gesagt ist nicht doppelt gedacht.\r\n" })).toEqual({ ok: true, id: first.id });
+    expect(rowsBy(paula.id)).toBe(1);
+    expect(listStream({ tab: "neu", viewer: null }).posts.filter((post) => post.author.username === "paula")).toHaveLength(1);
+
+    // Eine Antwort: ein Beitrag, eine Mitteilung.
+    const reply = must(createThinkle({ authorId: quentin.id, kind: "text", body: "Dem stimme ich zu.", replyToId: first.id }));
+    expect(createThinkle({ authorId: quentin.id, kind: "text", body: "Dem stimme ich zu.", replyToId: first.id })).toEqual({ ok: true, id: reply.id });
+    expect(getPost(first.id, null)?.replyCount).toBe(1);
+    expect(listNotifications(paula.id).filter((entry) => entry.type === "reply")).toHaveLength(1);
+
+    // Eine Aufnahme: derselbe Satz dazu ist dieselbe Anfrage – ein anderer Satz bleibt ein Fehler.
+    const recording = makeMedia(paula.id);
+    const spoken = must(createThinkle({ authorId: paula.id, kind: "audio", body: "Über das Wiederholen.", mediaId: recording }));
+    expect(createThinkle({ authorId: paula.id, kind: "audio", body: "Über das Wiederholen.", mediaId: recording })).toEqual({ ok: true, id: spoken.id });
+    expect(createThinkle({ authorId: paula.id, kind: "audio", body: "Etwas anderes.", mediaId: recording })).toEqual({ ok: false, error: "Diese Aufnahme wurde schon geteilt." });
+    expect(rowsBy(paula.id)).toBe(2);
+  });
+
+  it("legt einen neuen Beitrag an, sobald sich etwas unterscheidet", async () => {
+    const rosa = makeUser("rosa");
+    const sami = makeUser("sami");
+    const body = "Derselbe Satz, jedes Mal.";
+    const first = must(createThinkle({ authorId: rosa.id, kind: "text", body }));
+    const other = must(createThinkle({ authorId: rosa.id, kind: "text", body: "Ein anderer Gedanke." }));
+
+    // anderes Konto · anderer Text · als Antwort · als Antwort auf etwas anderes · mit Aufnahme · als KI-Beitrag
+    const ids = [
+      must(createThinkle({ authorId: sami.id, kind: "text", body })).id,
+      must(createThinkle({ authorId: rosa.id, kind: "text", body: `${body} Fast.` })).id,
+      must(createThinkle({ authorId: rosa.id, kind: "text", body, replyToId: first.id })).id,
+      must(createThinkle({ authorId: rosa.id, kind: "text", body, replyToId: other.id })).id,
+      must(createThinkle({ authorId: rosa.id, kind: "audio", body, mediaId: makeMedia(rosa.id) })).id,
+      must(createThinkle({ authorId: rosa.id, kind: "audio", body, mediaId: makeMedia(rosa.id) })).id,
+      must(createThinkle({ authorId: rosa.id, kind: "text", body, replyToId: first.id, agentRole: "rueckfrage" })).id,
+    ];
+    expect(new Set([first.id, other.id, ...ids]).size).toBe(9);
+
+    // Nicht mehr öffentlich (ausgeblendet) oder gelöscht: kein Ersatz für einen neuen Beitrag.
+    must(hidePost(first.id, "Probe"));
+    const afterHiding = must(createThinkle({ authorId: rosa.id, kind: "text", body }));
+    expect(afterHiding.id).not.toBe(first.id);
+    must(await deletePost(afterHiding.id, rosa));
+    expect(must(createThinkle({ authorId: rosa.id, kind: "text", body })).id).not.toBe(afterHiding.id);
+  });
+
+  it("gilt eine Minute lang – danach ist derselbe Text ein neuer Beitrag", () => {
+    const tilda = makeUser("tilda");
+    const body = "Was ich gestern sagte, sage ich heute wieder.";
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-03-01T10:00:00Z"));
+      const first = must(createThinkle({ authorId: tilda.id, kind: "text", body }));
+      vi.setSystemTime(new Date("2026-03-01T10:00:59Z"));
+      expect(must(createThinkle({ authorId: tilda.id, kind: "text", body })).id).toBe(first.id);
+      vi.setSystemTime(new Date("2026-03-01T10:01:01Z"));
+      const later = must(createThinkle({ authorId: tilda.id, kind: "text", body }));
+      expect(later.id).not.toBe(first.id);
+      expect(rowsBy(tilda.id)).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

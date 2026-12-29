@@ -58,6 +58,7 @@ export default async function NewThinklePage({ searchParams }: NewThinkleProps) 
         // Eine andere Absicht in der Adresse beginnt neu; Geschriebenes bleibt über den Besuch gemerkt.
         // Ein anderes Konto beginnt immer neu: Angefangenes gehört dem, der es geschrieben hat.
         key={`${viewer.id}:${query.mode}:${replyTo?.id ?? ""}:${presetTopicId ?? ""}`}
+        viewerId={viewer.id}
         initialMode={query.mode}
         topics={topics}
         ownTopicIds={suggestTopicIds(viewer.id, "", 6)}

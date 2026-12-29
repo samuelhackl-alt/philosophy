@@ -17,6 +17,11 @@ export type ThinkleFormState = {
   href?: string;
   /** Die Sitzung fehlt (abgelaufen, abgemeldet): die Oberfläche bietet den Weg zur Anmeldung an. */
   needsLogin?: boolean;
+  /**
+   * nach einem Fehlschlag: der abgeschickte Text. Ohne Skript zeichnet der Server das Formular damit neu –
+   * sonst wäre das Feld nach der Meldung leer. (Mit Skript steht der Text ohnehin noch im Feld.)
+   */
+  values?: { body?: string };
 };
 
 export const initialThinkleFormState: ThinkleFormState = { ok: false };

@@ -360,6 +360,16 @@ describe("Mit dem Konto eines anderen: was Anna gehört, ändert Bert nicht", ()
     ["revokeSessionAction: fremde Sitzung", () => revokeSessionAction(annaOtherSession), { ok: true }],
     ["markNotificationsReadAction: fremde Mitteilung", () => markNotificationsReadAction([annaNotification]), { ok: true }],
     ["removeAvatarAction: nur das eigene Bild", () => removeAvatarAction(), { ok: true }],
+    [
+      "createThinkleAction: das Formular wurde für Anna gezeichnet (zweiter Tab, inzwischen ein anderes Konto)",
+      () => createThinkleAction(initialThinkleFormState, form({ kind: "text", body: "  Unter einem anderen Namen, als das Formular zeigt.\r\n", viewerId: anna.id })),
+      { ok: false, message: "Du bist in diesem Browser inzwischen mit einem anderen Konto angemeldet. Lade die Seite neu, bevor du teilst.", values: { body: "Unter einem anderen Namen, als das Formular zeigt." } },
+    ],
+    [
+      "createThinkleAction: … auch als Antwort – niemand wird benachrichtigt",
+      () => createThinkleAction(initialThinkleFormState, form({ kind: "text", body: "Eine Antwort unter falschem Namen.", replyToId: annaPost, viewerId: anna.id })),
+      { ok: false, message: "Du bist in diesem Browser inzwischen mit einem anderen Konto angemeldet. Lade die Seite neu, bevor du teilst.", values: { body: "Eine Antwort unter falschem Namen." } },
+    ],
     ["createThinkleAction: fremde Aufnahme", () => createThinkleAction(initialThinkleFormState, form({ kind: "audio", body: "Mit Annas Aufnahme.", mediaId: annaMedia })), REFUSED],
     ["createThinkleAction: Antwort auf Ausgeblendetes", () => createThinkleAction(initialThinkleFormState, form({ kind: "text", body: "Antwort ins Leere.", replyToId: annaHidden })), REFUSED],
     ["createThinkleAction: Antwort auf einen Entwurf", () => createThinkleAction(initialThinkleFormState, form({ kind: "text", body: "Antwort auf Unveröffentlichtes.", replyToId: annaDraft })), REFUSED],
@@ -420,11 +430,11 @@ describe("Unsinnige Eingaben: abgelehnt, bevor etwas geschieht", () => {
   const not = <T,>(value: unknown) => value as T;
 
   const cases: Array<[name: string, run: () => Promise<unknown>, expected: unknown]> = [
-    ["createThinkleAction: unbekannte Form", () => createThinkleAction(initialThinkleFormState, form({ kind: "bild", body: "Ein Text." })), { ok: false, message: INVALID }],
-    ["createThinkleAction: riesiger Text", () => createThinkleAction(initialThinkleFormState, form({ kind: "text", body: "a".repeat(10_001) })), { ok: false, message: INVALID }],
+    ["createThinkleAction: unbekannte Form", () => createThinkleAction(initialThinkleFormState, form({ kind: "bild", body: "Ein Text." })), { ok: false, message: INVALID, values: { body: "Ein Text." } }],
+    ["createThinkleAction: riesiger Text", () => createThinkleAction(initialThinkleFormState, form({ kind: "text", body: "a".repeat(10_001) })), { ok: false, message: INVALID, values: { body: "a".repeat(10_000) } }],
     ["createThinkleAction: leerer Text", () => createThinkleAction(initialThinkleFormState, form({ kind: "text", body: "  \u200b " })), expect.objectContaining({ ok: false })],
-    ["createThinkleAction: zu viele Themen", () => createThinkleAction(initialThinkleFormState, form({ kind: "text", body: "Ein Text.", topic: Array.from({ length: limits.topicsPerPost + 1 }, (_, index) => `thema${index}`) })), { ok: false, message: `Wähle höchstens ${limits.topicsPerPost} Themen.` }],
-    ["createThinkleAction: überlange Kennung der Antwort", () => createThinkleAction(initialThinkleFormState, form({ kind: "text", body: "Ein Text.", replyToId: tooLong })), { ok: false, message: INVALID }],
+    ["createThinkleAction: zu viele Themen", () => createThinkleAction(initialThinkleFormState, form({ kind: "text", body: "Ein Text.", topic: Array.from({ length: limits.topicsPerPost + 1 }, (_, index) => `thema${index}`) })), { ok: false, message: `Wähle höchstens ${limits.topicsPerPost} Themen.`, values: { body: "Ein Text." } }],
+    ["createThinkleAction: überlange Kennung der Antwort", () => createThinkleAction(initialThinkleFormState, form({ kind: "text", body: "Ein Text.", replyToId: tooLong })), { ok: false, message: INVALID, values: { body: "Ein Text." } }],
     ["createThinkleAction: Audio ohne Aufnahme", () => createThinkleAction(initialThinkleFormState, form({ kind: "audio", body: "Beschreibung ohne Aufnahme." })), expect.objectContaining({ ok: false })],
     ["setResonanceAction: leere Kennung", () => setResonanceAction("", true), invalid],
     ["setResonanceAction: überlange Kennung", () => setResonanceAction(tooLong, true), invalid],
@@ -814,6 +824,25 @@ describe("Gegenprobe: wem es gehört, dem gelingen dieselben Aufrufe", () => {
     expect(await discardAgentDraftAction(annaAgentDraft)).toMatchObject({ ok: false });
   });
 
+  it("Teilen: mit dem eigenen Konto im Formular geht es durch – und dieselbe Anfrage ein zweites Mal bekommt dieselbe Antwort, ohne zweiten Beitrag", async () => {
+    const { revalidated } = asMember(bert.id);
+    const share = () => createThinkleAction(initialThinkleFormState, form({ kind: "text", body: "Ein Gedanke, dessen Antwort unterwegs verloren ging.", viewerId: bert.id }));
+    const first = await share();
+    expect(first).toEqual({ ok: true, postId: expect.any(String), href: expect.stringMatching(/^\/t\/[a-z0-9]+$/) });
+    // Die Antwort kam nie an, der Browser schickt dasselbe noch einmal.
+    expect(await share()).toEqual(first);
+    expect(revalidated).toEqual(["/", "/"]);
+    expect(db.select({ id: schema.posts.id }).from(schema.posts).where(eq(schema.posts.body, "Ein Gedanke, dessen Antwort unterwegs verloren ging.")).all()).toEqual([{ id: first.postId }]);
+    // Eine Antwort: einmal im Gespräch, eine Mitteilung an Anna.
+    const before = db.select().from(schema.notifications).where(eq(schema.notifications.userId, anna.id)).all().length;
+    const reply = () => createThinkleAction(initialThinkleFormState, form({ kind: "text", body: "Eine Antwort, zweimal abgeschickt.", replyToId: annaPost, viewerId: bert.id }));
+    const answered = await reply();
+    expect(answered).toMatchObject({ ok: true });
+    expect(await reply()).toEqual(answered);
+    expect(getThread(annaPost, null)!.replies.filter((entry) => entry.body === "Eine Antwort, zweimal abgeschickt.")).toHaveLength(1);
+    expect(db.select().from(schema.notifications).where(eq(schema.notifications.userId, anna.id)).all()).toHaveLength(before + 1);
+  });
+
   it("Bert gibt Resonanz, sammelt, folgt, meldet – und löscht nur seine eigene Antwort", async () => {
     const own = thinkle(bert, "Eine Antwort, die Bert gleich wieder löscht.", annaPost);
     asMember(bert.id);
@@ -888,7 +917,7 @@ describe("Grenzen je Action: der Versuch nach dem letzten erlaubten wird abgeleh
     const share = (index: number) => createThinkleAction(initialThinkleFormState, form({ kind: "text", body: `Gedanke Nummer ${index} in kurzer Zeit.` }));
     expect(RATE.postPerUser).toEqual({ limit: 30, windowMs: 10 * MINUTE });
     for (let index = 1; index <= 30; index += 1) expect(await share(index)).toMatchObject({ ok: true });
-    expect(await share(31)).toEqual({ ok: false, message: "Du teilst gerade sehr viel auf einmal. Versuch es in 10 Minuten noch einmal." });
+    expect(await share(31)).toEqual({ ok: false, message: "Du teilst gerade sehr viel auf einmal. Versuch es in 10 Minuten noch einmal.", values: { body: "Gedanke Nummer 31 in kurzer Zeit." } });
     // Derselbe Zähler: neuer Essay, Veröffentlichen, Freigabe eines KI-Entwurfs.
     expect(await startEssayAction(initialFormState, form({}))).toMatchObject({ ok: false, message: expect.stringContaining("viele neue Entwürfe") });
     expect(await publishEssayAction(annaDraft)).toMatchObject({ ok: false, code: "rate" });

@@ -95,7 +95,10 @@ export type UploadProgress = { loaded: number; total: number; /** 0–1 */ ratio
 export type UploadOptions = {
   kind: MediaKind;
   onProgress?: (progress: UploadProgress) => void;
-  /** abbrechen: das Versprechen endet mit `UploadError("aborted")` */
+  /**
+   * abbrechen: das Versprechen endet mit `UploadError("aborted")`. Sind schon alle Bytes gesendet, läuft
+   * die Anfrage selbst weiter – nur um die Aufnahme, sobald der Server ihre Kennung nennt, dort zu löschen.
+   */
   signal?: AbortSignal;
   /** bricht einen Versuch ab, wenn so lange kein Byte hinausging (Standard 30 s) */
   stallTimeoutMs?: number;
@@ -124,6 +127,10 @@ export function uploadRecording(blob: Blob, options: UploadOptions): Promise<Med
     let stallTimer: ReturnType<typeof setTimeout> | null = null;
     let settled = false;
     let stalled = false;
+    /** alle Bytes sind hinaus: was jetzt noch kommt, ist die Antwort des Servers */
+    let sent = false;
+    /** abgebrochen, nachdem alles gesendet war: die Antwort wird nur noch abgewartet, um zu löschen */
+    let abandoned = false;
 
     const cleanup = () => {
       if (stallTimer) clearTimeout(stallTimer);
@@ -142,7 +149,18 @@ export function uploadRecording(blob: Blob, options: UploadOptions): Promise<Med
         xhr.abort();
       }, stallTimeoutMs);
     };
-    const onAbort = () => xhr.abort();
+    // Abbrechen (verwerfen, neu aufnehmen, Rekorder abgebaut). Ist die Aufnahme schon ganz hinaus, legt
+    // der Server sie an – ein Abbruch ließe sie dort liegen, ohne dass der Browser ihre Kennung je
+    // erfährt. Darum gilt das Hochladen für den Aufrufer sofort als abgebrochen, die Anfrage aber läuft
+    // zu Ende: Mit der Antwort kommt die Kennung, und damit geht das Löschen hinaus.
+    const onAbort = () => {
+      if (!sent) {
+        xhr.abort();
+        return;
+      }
+      abandoned = true;
+      settle(() => reject(new UploadError("aborted", MESSAGES.aborted)));
+    };
 
     xhr.open("POST", uploadUrl(kind));
     xhr.responseType = "text";
@@ -156,12 +174,17 @@ export function uploadRecording(blob: Blob, options: UploadOptions): Promise<Med
     };
     // Nach dem letzten Byte rechnet nur noch der Server: dafür gilt die Frist nicht.
     xhr.upload.onload = () => {
+      sent = true;
       if (stallTimer) clearTimeout(stallTimer);
       onProgress?.({ loaded: blob.size, total: blob.size, ratio: 1 });
     };
 
     xhr.onload = () => {
       const body = parseJson(xhr.responseText);
+      if (abandoned) {
+        if (xhr.status >= 200 && xhr.status < 300 && isMediaStatusResponse(body)) discardRecording(body.id);
+        return;
+      }
       if (xhr.status >= 200 && xhr.status < 300 && isMediaStatusResponse(body)) {
         settle(() => resolve(body));
       } else if (xhr.status >= 200 && xhr.status < 300) {
@@ -260,6 +283,27 @@ export async function waitUntilProcessed(mediaId: string, options: WaitOptions =
 // Löschen schon hinausging. Beides gilt, solange die Seite im Browser geöffnet ist.
 const keptRecordings = new Set<string>();
 const discardedRecordings = new Set<string>();
+/** Löschanfragen, auf die der Server noch nicht geantwortet hat */
+const discarding = new Set<Promise<void>>();
+/** Löschen, das den Server nicht erreicht hat (Funkloch): wird nachgeholt, sobald der Browser wieder online ist */
+const missedDiscards = new Set<string>();
+let waitingForNetwork = false;
+
+function retryMissedDiscards(): void {
+  waitingForNetwork = false;
+  const again = [...missedDiscards];
+  missedDiscards.clear();
+  for (const mediaId of again) discardRecording(mediaId);
+}
+
+/** Das Löschen kam nicht an: beim nächsten „wieder online“ noch einmal. Scheitert es dann wieder, wartet es weiter. */
+function discardLater(mediaId: string): void {
+  discardedRecordings.delete(mediaId);
+  missedDiscards.add(mediaId);
+  if (waitingForNetwork || typeof window === "undefined") return;
+  waitingForNetwork = true;
+  window.addEventListener("online", retryMissedDiscards, { once: true });
+}
 
 /**
  * Diese Aufnahme wird jetzt geteilt: von hier an rührt `discardRecording` sie nicht mehr an –
@@ -276,15 +320,28 @@ export function releaseRecording(mediaId: string): void {
 
 /**
  * Verwirft eine hochgeladene, nie geteilte Aufnahme – auch beim Verlassen der Seite (`keepalive`).
- * Eine geteilte Aufnahme (`keepRecording`) bleibt immer stehen. Fehler sind hier ohne Belang – der
- * Server räumt ohnehin auf.
+ * Eine geteilte Aufnahme (`keepRecording`) bleibt immer stehen. Erreicht das Löschen den Server nicht
+ * (Funkloch), wird es nachgeholt, sobald der Browser wieder online ist – solange die Seite offen ist.
+ * Was dann noch bleibt, räumt der Server nach einem Tag selbst weg.
  */
 export function discardRecording(mediaId: string): void {
   if (keptRecordings.has(mediaId) || discardedRecordings.has(mediaId)) return;
   discardedRecordings.add(mediaId);
   try {
-    void fetch(mediaStatusUrl(mediaId), { method: "DELETE", credentials: "same-origin", keepalive: true }).then(discardBody, () => {});
+    const request: Promise<void> = fetch(mediaStatusUrl(mediaId), { method: "DELETE", credentials: "same-origin", keepalive: true })
+      .then(discardBody, () => discardLater(mediaId))
+      .finally(() => discarding.delete(request));
+    discarding.add(request);
   } catch {
     /* fetch nicht verfügbar */
   }
+}
+
+/**
+ * Erfüllt, sobald der Server jedes Löschen beantwortet hat, das gerade unterwegs ist (oder es gescheitert
+ * ist). Für das, was erst danach geschehen darf: Wer sich abmeldet, bevor das Löschen angekommen ist,
+ * ließe die Aufnahme liegen – ohne Sitzung nimmt der Server sie nicht mehr an.
+ */
+export function whenDiscarded(): Promise<void> {
+  return Promise.allSettled([...discarding]).then(() => {});
 }

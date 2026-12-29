@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, count, eq, inArray, or } from "drizzle-orm";
+import { and, count, eq, gte, inArray, isNull, or } from "drizzle-orm";
 
 import { type AgentRole, limits } from "@/config/site";
 import { db, schema } from "@/db";
@@ -22,6 +22,13 @@ const fail = (error: string): { ok: false; error: string } => ({ ok: false, erro
 /** So viel Text wird höchstens angesehen (dieselbe Grenze wie im Formular). */
 const THINKLE_RAW_MAX = 10_000;
 
+/**
+ * So lange gilt eine zweite, gleiche Anfrage als Wiederholung der ersten: Die Antwort auf „Teilen“
+ * ging unterwegs verloren, oder das Blatt wurde geschlossen, während sie noch unterwegs war – der
+ * zweite Versuch soll keinen zweiten Beitrag anlegen.
+ */
+export const REPEAT_WINDOW_MS = 60_000;
+
 export type CreateThinkleInput = {
   authorId: string;
   kind: "text" | "audio" | "video";
@@ -40,6 +47,11 @@ export type CreateThinkleInput = {
 /**
  * Legt eine Thinkle an – auch als Antwort. Prüft alles, was gelten muss, damit jede aufrufende
  * Stelle (Formular, KI-Freigabe, Beispielinhalte) dieselben Regeln bekommt.
+ *
+ * Dieselbe Anfrage noch einmal – gleiches Konto, gleiche Form, gleiches Antwortziel, gleicher Text
+ * nach dem Reinigen, gleiche Aufnahme (oder keine), veröffentlicht in der letzten Minute – legt
+ * nichts Zweites an: Die Antwort nennt den Beitrag, den es schon gibt, genau wie beim ersten Mal.
+ * Wer denselben Text absichtlich zweimal teilen will, wartet eine Minute.
  */
 export function createThinkle(input: CreateThinkleInput): Result<{ id: string }> {
   const isText = input.kind === "text";
@@ -68,7 +80,31 @@ export function createThinkle(input: CreateThinkleInput): Result<{ id: string }>
   const now = Date.now();
   const id = newId();
 
-  const outcome = db.transaction((tx): Result<{ parentAuthorId: string | null }> => {
+  const outcome = db.transaction((tx): Result<{ id: string; repeated: boolean }> => {
+    // Zuerst: Gibt es genau diesen Beitrag schon? Die Suche beginnt bei den Beiträgen dieses Kontos aus
+    // der letzten Minute (posts_author_idx) – höchstens eine Handvoll Zeilen. Ein Beitrag mit eigenem
+    // Zeitpunkt (Beispielinhalte) ist nie eine Wiederholung.
+    if (input.publishedAt === undefined) {
+      const twin = tx
+        .select({ id: posts.id })
+        .from(posts)
+        .where(
+          and(
+            eq(posts.authorId, input.authorId),
+            eq(posts.status, "published"),
+            gte(posts.publishedAt, now - REPEAT_WINDOW_MS),
+            eq(posts.kind, input.kind),
+            eq(posts.body, body),
+            input.replyToId ? eq(posts.replyToId, input.replyToId) : isNull(posts.replyToId),
+            input.mediaId ? eq(posts.mediaId, input.mediaId) : isNull(posts.mediaId),
+            input.agentRole ? eq(posts.agentRole, input.agentRole) : isNull(posts.agentRole),
+          ),
+        )
+        .limit(1)
+        .get();
+      if (twin) return { ok: true, id: twin.id, repeated: true };
+    }
+
     if (input.mediaId) {
       const recording = tx.select().from(media).where(eq(media.id, input.mediaId)).get();
       if (!recording || recording.ownerId !== input.authorId) return fail("Die Aufnahme wurde nicht gefunden. Nimm sie bitte noch einmal auf.");
@@ -132,12 +168,13 @@ export function createThinkle(input: CreateThinkleInput): Result<{ id: string }>
     });
 
     if (parentAuthorId) notify({ userId: parentAuthorId, type: "reply", actorId: input.authorId, postId: id }, tx);
-    return { ok: true, parentAuthorId };
+    return { ok: true, id, repeated: false };
   });
 
   if (!outcome.ok) return outcome;
-  indexPost(id);
-  return { ok: true, id };
+  // Der Beitrag von vorhin steht schon im Suchindex.
+  if (!outcome.repeated) indexPost(id);
+  return { ok: true, id: outcome.id };
 }
 
 /* ─────────────────────────────── Löschen und Ausblenden ─────────────────────────────── */

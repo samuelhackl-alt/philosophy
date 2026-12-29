@@ -90,7 +90,9 @@ export function ReplyBar({ postId, toName, viewer, toEssay = false }: ReplyBarPr
   const pathname = usePathname();
   const { state, pending, form, submit } = useFormAction(createThinkleAction, initialThinkleFormState);
   const { state: essayState, pending: essayPending, form: essayForm } = useFormAction(startEssayAction, initialFormState);
-  const [text, setText] = useState("");
+  // Ohne Skript kommt die Seite nach einer Ablehnung neu vom Server: der abgeschickte Text steht dann in
+  // der Antwort (`values`) und damit wieder im Feld.
+  const [text, setText] = useState(state.values?.body ?? "");
   const [announcement, setAnnouncement] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -228,6 +230,8 @@ export function ReplyBar({ postId, toName, viewer, toEssay = false }: ReplyBarPr
       <form {...form} id={formId} className="replybar__form" onSubmit={onSubmit} aria-label={`Auf ${target ?? toName} antworten`}>
         <input type="hidden" name="kind" value="text" />
         <input type="hidden" name="replyToId" value={postId} />
+        {/* Das Konto, für das die Leiste gezeichnet wurde: Der Server teilt nicht unter einem anderen (zweiter Tab, anderes Konto). */}
+        <input type="hidden" name="viewerId" value={viewer.id} />
         <Avatar name={viewer.displayName} userId={viewer.id} avatarVersion={viewer.avatarVersion} size={32} />
         <textarea
           ref={fieldRef}
