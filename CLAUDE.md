@@ -112,9 +112,12 @@ Leerzeichen ( – ), geschütztes Leerzeichen in „9 Min.“; Zahlen und Daten 
 **Sicherheit.** Uploads werden gestreamt, in der Größe begrenzt, am Dateianfang auf ihren Typ
 geprüft und nur unter selbst erzeugten Namen gespeichert. Essay-HTML entsteht ausschließlich aus
 unserem eigenen Renderer über einem geprüften Dokument. Keine Hinweise darauf, ob ein Konto
-existiert (Anmeldung, Passwort zurücksetzen). Weiterleitungen nur auf eigene Pfade (`safeNextPath`).
+existiert (Anmeldung, Passwort zurücksetzen) – auch nicht über Zähler oder Antwortzeit: „Zu viele Versuche“ entsteht bei der
+Anmeldung nur aus Zählern der eingetippten Kennung, die Zähler des Kontos wirken still (`signIn`); was nur für ein vorhandenes
+Konto zu tun ist, geschieht im Betrieb nach der Antwort (`after()` aus `next/server`). Weiterleitungen nur auf eigene Pfade (`safeNextPath`).
 Links in E-Mails entstehen nur aus `mailOrigin()` (im Betrieb allein `APP_ORIGIN`), nie aus `appOrigin()`.
-Moderationsrechte: `users.role` ist die Quelle; `syncAllRoles()` gleicht sie beim Start mit `ADMIN_EMAILS` ab.
+Moderationsrechte: `users.role` ist die Quelle; `syncAllRoles()` gleicht sie beim Start mit `ADMIN_EMAILS` ab
+(scheitert das im Betrieb auch nach drei Versuchen, endet der Prozess – Docker startet ihn neu).
 
 ## Bausteine (vorhanden – benutzen, nicht neu bauen)
 
@@ -248,7 +251,8 @@ schreibt die Länge in `X-Media-Length`, woraus `media/content-length` beim Abse
 Next.js entfernt den Kopf sonst; höchstens `MAX_UNSHARED_MEDIA` nie geteilte Aufnahmen je Konto; `ffmpegAvailable()`),
 `maintenance` (`runMaintenance()`: stündliche Hausarbeit – nie geteilte Aufnahmen, abgelaufene Sitzungen und Links,
 alte Anwesenheit, Zeilen im KI-Verbrauchsbuch nach 24 Stunden; was nach einer Frist verschwinden soll, kommt dort als weiterer Schritt dazu), `feeds` (Feed und Sitemap; die Sitemap nennt je Art die neuesten 2.000 und lässt Beispielprofile samt ihren Beiträgen aus), `demo`, `mail` (`sendMail()` wartet nicht
-auf den Mailserver; `mailCanBeSent()` entscheidet, was die Oberfläche über E-Mails sagt), `startup`
+auf den Mailserver; `mailCanBeSent()` entscheidet, was die Oberfläche über E-Mails sagt; eine SMTP_URL, die sich nicht lesen
+lässt (`parseSmtpUrl`), gilt als nicht eingerichtet; Fehlermeldungen des Mailservers werden ohne E-Mail-Adressen gemerkt), `startup`
 (`configurationWarnings()`: was an der Einrichtung fehlt, auch ein fehlendes ffmpeg – steht beim Start im Protokoll und oben
 unter /admin; Arbeiten beim Start des Servers: `register()` in `src/instrumentation.ts`). Richtlinien als Daten:
 `@/lib/guidelines`. Essay-Dokument und Renderer: `@/lib/essay`.

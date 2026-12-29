@@ -122,7 +122,7 @@ export async function authenticate(identifier: string, password: string): Promis
 
 export type SignInResult =
   | AuthResult
-  /** `client-limit`: dieses Gerät muss warten; `account-limit`: für das Konto gab es insgesamt zu viele Fehlversuche. */
+  /** `client-limit`: dieses Gerät muss warten; `account-limit`: für diese Kennung gab es insgesamt zu viele Fehlversuche. */
   | { ok: false; reason: "client-limit" | "account-limit"; retryAfterSeconds: number };
 
 /**
@@ -136,36 +136,64 @@ export type SignInResult =
  *      davon betroffen ist, kommt über „Passwort vergessen“ wieder hinein.
  *  (c) Versuche je Gerät über alle Konten.
  *
- * Benutzername und E-Mail-Adresse desselben Kontos zählen zusammen (Schlüssel ist das Konto).
- * Kennungen ohne Konto werden genauso gezählt, unter dem eingegebenen Text – sonst verriete die
- * Meldung „zu viele Versuche“, welche Konten es gibt. Gezählt wird vor der Prüfung und nach einer
- * gelungenen Anmeldung zurückgenommen: so zählen am Ende nur Fehlversuche, und viele gleichzeitige
- * Anfragen kommen trotzdem nicht an der Grenze vorbei.
+ * (a) und (b) werden zweimal gezählt – und nur eine der beiden Zählungen darf man sehen:
+ *
+ *  - Unter dem EINGETIPPTEN Text, gleich ob es dazu ein Konto gibt. Nur aus diesen Zählern (und
+ *    aus (c)) entsteht die Meldung „Zu viele Versuche“. Sie hängt damit allein an dem, was die
+ *    anfragende Person selbst eingegeben hat.
+ *  - Unter dem KONTO: Benutzername und E-Mail-Adresse zählen dort zusammen, damit niemand über
+ *    beide Schreibweisen doppelt so oft raten kann. Diese Zähler wirken still: Sind sie voll, wird
+ *    das Passwort nicht geprüft, der Server rechnet so lange wie bei einer Prüfung und antwortet
+ *    wie bei einem falschen Passwort. Eine sichtbare Meldung verriete sonst, welche
+ *    E-Mail-Adresse zu einem öffentlichen Benutzernamen gehört (acht Fehlversuche über den Namen,
+ *    dann antwortete nur die zugehörige Adresse mit „Zu viele Versuche“).
+ *
+ * Gezählt wird vor der Prüfung und nach einer gelungenen Anmeldung zurückgenommen: so zählen am
+ * Ende nur Fehlversuche, und viele gleichzeitige Anfragen kommen trotzdem nicht an der Grenze vorbei.
  */
 export async function signIn(identifier: string, password: string, client: string): Promise<SignInResult> {
   const perClient = rateLimit(`login:geraet:${client}`, RATE.loginPerClient.limit, RATE.loginPerClient.windowMs);
   if (!perClient.ok) return { ok: false, reason: "client-limit", retryAfterSeconds: perClient.retryAfterSeconds };
 
-  const user = findByIdentifier(identifier);
-  const subject = user ? `id:${user.id}` : `text:${normalizeIdentifier(identifier)}`;
-  const pairKey = `login:konto-geraet:${JSON.stringify([subject, client])}`;
-  const accountKey = `login:konto:${subject}`;
-
-  const perPair = rateLimit(pairKey, RATE.loginPerAccountAndClient.limit, RATE.loginPerAccountAndClient.windowMs);
-  if (!perPair.ok) return { ok: false, reason: "client-limit", retryAfterSeconds: perPair.retryAfterSeconds };
-  const perAccount = rateLimit(accountKey, RATE.loginPerAccount.limit, RATE.loginPerAccount.windowMs);
-  if (!perAccount.ok) {
+  // Sichtbar: die Zähler der eingetippten Kennung – für jede Eingabe gleich geführt, mit oder ohne Konto.
+  const typed = loginCounters(`text:${normalizeIdentifier(identifier)}`, client);
+  const typedPair = rateLimit(typed.pair, RATE.loginPerAccountAndClient.limit, RATE.loginPerAccountAndClient.windowMs);
+  if (!typedPair.ok) return { ok: false, reason: "client-limit", retryAfterSeconds: typedPair.retryAfterSeconds };
+  const typedAccount = rateLimit(typed.account, RATE.loginPerAccount.limit, RATE.loginPerAccount.windowMs);
+  if (!typedAccount.ok) {
     // Dieser Versuch wurde nicht geprüft: er soll dem Gerät nicht als Fehlversuch angerechnet werden.
-    refundRateLimit(pairKey);
-    return { ok: false, reason: "account-limit", retryAfterSeconds: perAccount.retryAfterSeconds };
+    refundRateLimit(typed.pair);
+    return { ok: false, reason: "account-limit", retryAfterSeconds: typedAccount.retryAfterSeconds };
+  }
+
+  // Still: die Zähler des Kontos, zu dem die Kennung gehört.
+  const user = findByIdentifier(identifier);
+  const own = user ? loginCounters(`id:${user.id}`, client) : null;
+  if (own) {
+    const ownPair = rateLimit(own.pair, RATE.loginPerAccountAndClient.limit, RATE.loginPerAccountAndClient.windowMs);
+    const ownAccount = ownPair.ok ? rateLimit(own.account, RATE.loginPerAccount.limit, RATE.loginPerAccount.windowMs) : ownPair;
+    if (!ownAccount.ok) {
+      // Die Obergrenze des Kontos soll dem Gerät nicht als eigener Fehlversuch für dieses Konto zählen.
+      if (ownPair.ok) refundRateLimit(own.pair);
+      await verifyAgainstNothing(password);
+      return { ok: false, reason: "invalid" };
+    }
   }
 
   const result = await authenticate(identifier, password);
-  if (result.ok) {
-    clearRateLimit(pairKey);
-    refundRateLimit(accountKey);
+  if (result.ok && user && own) {
+    // Für dieses Gerät beginnt das Konto wieder bei null – unter beiden Schreibweisen.
+    clearRateLimit(own.pair);
+    clearRateLimit(loginCounters(`text:${user.username}`, client).pair);
+    clearRateLimit(loginCounters(`text:${user.email}`, client).pair);
+    refundRateLimit(own.account);
+    refundRateLimit(typed.account);
   }
   return result;
+}
+
+function loginCounters(subject: string, client: string): { pair: string; account: string } {
+  return { pair: `login:konto-geraet:${JSON.stringify([subject, client])}`, account: `login:konto:${subject}` };
 }
 
 /**
@@ -200,6 +228,10 @@ export function syncRole(userId: string, keepSessionId?: string): void {
  * - Konten mit eingetragener, bestätigter Adresse bekommen die Rechte (und melden sich neu an).
  * - Außerhalb des Betriebs wird nur hochgestuft: ein mit `scripts/dev-session.ts --admin`
  *   angelegtes Konto der Moderation übersteht so den Neustart des Entwicklungsservers.
+ *
+ * Die Transaktion beginnt sofort schreibend (`immediate`): Schreibt gerade ein anderer Prozess,
+ * wartet SQLite dann die eingestellte Frist ab (`busy_timeout`). Eine Transaktion, die lesend
+ * beginnt und erst danach schreiben will, scheitert an derselben Sperre ohne zu warten.
  */
 export function syncAllRoles(options: { demote: boolean } = { demote: isProduction }): { promoted: number; demoted: number } {
   const listed = env.ADMIN_EMAILS;
@@ -221,7 +253,7 @@ export function syncAllRoles(options: { demote: boolean } = { demote: isProducti
       else demoted += 1;
     }
     return { promoted, demoted };
-  });
+  }, { behavior: "immediate" });
 }
 
 /* ─────────────────────────────── E-Mail bestätigen ─────────────────────────────── */

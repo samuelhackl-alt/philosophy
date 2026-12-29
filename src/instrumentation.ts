@@ -30,10 +30,15 @@ export async function register(): Promise<void> {
   // Betreiber gerade entzogen hat. Die Ursache steht dann in dieser einen Zeile.
   try {
     const { syncAllRoles } = await import("@/server/auth/accounts");
-    const { promoted, demoted } = syncAllRoles();
+    const { promoted, demoted } = await withRetries(() => syncAllRoles());
     if (promoted + demoted > 0) console.info(JSON.stringify({ level: "info", msg: "roles.synced", promoted, demoted }));
   } catch (error) {
     console.error(JSON.stringify({ level: "error", msg: "roles.sync_failed", message: error instanceof Error ? error.message : String(error) }));
+    // Im Betrieb endet der Prozess. Bliebe er nach dem Fehler am Leben, beantwortete er jede Anfrage
+    // mit einem Fehler, bis jemand von Hand neu startet; ein beendeter Prozess wird von selbst neu
+    // gestartet (compose.yaml: `restart: unless-stopped`) und versucht es dann noch einmal.
+    const { stopAfterFailedStart } = await import("@/server/startup");
+    stopAfterFailedStart();
     throw error;
   }
 
@@ -42,4 +47,23 @@ export async function register(): Promise<void> {
   // Zeilen im Verbrauchsbuch der KI nach 24 Stunden).
   const { startMaintenance } = await import("@/server/maintenance");
   startMaintenance();
+}
+
+const START_ATTEMPTS = 3;
+const START_PAUSE_MS = 1000;
+
+/**
+ * Versucht eine Arbeit beim Start bis zu dreimal, mit einer Sekunde Pause: Hält ein anderer Prozess
+ * die Datenbank länger gesperrt, als ein einzelner Versuch wartet (fünf Sekunden), ist das meist
+ * beim nächsten vorbei.
+ */
+async function withRetries<T>(work: () => T): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return work();
+    } catch (error) {
+      if (attempt >= START_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, START_PAUSE_MS));
+    }
+  }
 }

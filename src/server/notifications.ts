@@ -51,7 +51,9 @@ export function notify(input: NotifyInput, tx: DbOrTx = db): void {
  * - „Ein KI-Beitrag wartet auf deine Freigabe.“ folgt dem Entwurf: Die Mitteilung gilt nur, solange
  *   zu diesem Beitrag wirklich ein fertiger Entwurf auf die Entscheidung wartet (nicht mehr nach
  *   Freigeben oder Verwerfen, nicht während neu erzeugt wird, nicht ohne eingerichtete KI) – und
- *   je Beitrag nur die neueste.
+ *   je Beitrag nur die neueste. Für sie gilt die Ausnahme „oder der eigene“ nicht: Freigeben lässt
+ *   sich ein Entwurf nur zu einem öffentlich sichtbaren Beitrag. Ist der eigene Beitrag
+ *   ausgeblendet, ruht die Mitteilung, bis er wieder zu sehen ist.
  */
 function currentNotifications(userId: string): SQL | undefined {
   const waitingDraft = aiEnabled()
@@ -59,6 +61,10 @@ function currentNotifications(userId: string): SQL | undefined {
         EXISTS (
           SELECT 1 FROM agent_drafts d
            WHERE d.requested_by = ${userId} AND d.post_id = ${notifications.postId} AND d.status = 'ready'
+        )
+        AND EXISTS (
+          SELECT 1 FROM posts target JOIN users target_author ON target_author.id = target.author_id
+           WHERE target.id = ${notifications.postId} AND target.status = 'published' AND target_author.status = 'active'
         )
         AND NOT EXISTS (
           SELECT 1 FROM notifications newer

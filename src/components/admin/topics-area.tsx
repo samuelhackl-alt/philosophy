@@ -16,8 +16,10 @@ export type AdminTopic = {
   description: string;
   hue: number;
   position: number;
-  /** alle Beiträge, die das Thema tragen (auch Antworten und Ausgeblendetes) */
+  /** Beiträge, wie sie die Themenseite zählt: öffentlich sichtbar, ohne Antworten */
   postCount: number;
+  /** alles, was das Thema trägt – auch Antworten, Entwürfe und Ausgeblendetes; nur bei null lässt es sich entfernen */
+  assignedCount: number;
   followerCount: number;
   /** veröffentlichte Beiträge der letzten 14 Tage */
   recentCount: number;
@@ -40,7 +42,9 @@ export function TopicsArea({ topics, nameMax, descriptionMax }: TopicsAreaProps)
 
       <ul className="modlist modlist--rows">
         {topics.map((topic) => {
-          const removable = !topic.isCurated && topic.postCount === 0;
+          const removable = !topic.isCurated && topic.assignedCount === 0;
+          // Trägt das Thema mehr, als seine Seite zeigt, steht das dabei – es erklärt, warum es sich nicht entfernen lässt.
+          const more = topic.assignedCount > topic.postCount;
           return (
             <li className="modtopic" key={topic.id} style={vars({ "--h": topic.hue })}>
               <div className="modtopic__main">
@@ -51,7 +55,8 @@ export function TopicsArea({ topics, nameMax, descriptionMax }: TopicsAreaProps)
                 </h3>
                 {topic.description ? <p className="modtopic__desc">{topic.description}</p> : <p className="modtopic__desc modtopic__desc--none">Noch ohne Beschreibung.</p>}
                 <p className="modtopic__meta num">
-                  {plural(topic.postCount, "Beitrag", "Beiträge")} · {formatNumber(topic.recentCount)} in 14 Tagen · {plural(topic.followerCount, "Folgende", "Folgende")} · Position {formatNumber(topic.position)} · Farbton {topic.hue}
+                  {plural(topic.postCount, "Beitrag", "Beiträge")}
+                  {more ? ` (mit Antworten, Entwürfen und Ausgeblendetem: ${formatNumber(topic.assignedCount)})` : ""} · {formatNumber(topic.recentCount)} in 14 Tagen · {plural(topic.followerCount, "Folgende", "Folgende")} · Position {formatNumber(topic.position)} · Farbton {topic.hue}
                 </p>
               </div>
               <div className="modtopic__actions">

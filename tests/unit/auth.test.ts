@@ -3,7 +3,7 @@ import { randomBytes, scryptSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { ResponseCookies } from "next/dist/compiled/@edge-runtime/cookies";
 import { NextRequest } from "next/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { loginAction, requestPasswordResetAction, resendVerificationAction, verifyEmailAction } from "@/app/_actions/auth";
 import { db, schema } from "@/db";
@@ -27,7 +27,7 @@ import { hashPassword, needsRehash, verifyPassword } from "@/server/auth/passwor
 import { SESSION_TTL_MS, hashSecret, listSessions } from "@/server/auth/session";
 import { consumeAuthToken, createAuthToken, peekAuthToken } from "@/server/auth/tokens";
 import { firstLinkIn, lastMailFor, mailCanBeSent, sendMail } from "@/server/mail";
-import { RATE, rateLimit, refundRateLimit, resetAllRateLimits } from "@/server/rate-limit";
+import { RATE, clearRateLimit, rateLimit, refundRateLimit, resetAllRateLimits } from "@/server/rate-limit";
 import { appOrigin, mailOrigin, safeNextPath } from "@/server/request";
 
 import { config as proxyConfig, proxy } from "@/proxy";
@@ -45,6 +45,19 @@ type CookieJar = {
 };
 const request = vi.hoisted(() => ({ cookies: undefined as unknown, headers: new Headers() }));
 vi.mock("next/headers", () => ({ cookies: async () => request.cookies, headers: async () => request.headers }));
+
+/**
+ * `after()` von Next.js: Arbeit, die erst läuft, wenn die Antwort hinaus ist. Im Test bleibt sie
+ * liegen, bis `runAfterResponse()` sie ausführt – so lässt sich prüfen, was vor der Antwort geschieht.
+ */
+const afterResponse = vi.hoisted(() => ({ work: [] as Array<() => unknown> }));
+vi.mock("next/server", async (original) => ({
+  ...(await original<typeof import("next/server")>()),
+  after: (work: () => unknown) => void afterResponse.work.push(work),
+}));
+async function runAfterResponse(): Promise<void> {
+  for (const work of afterResponse.work.splice(0)) await work();
+}
 
 /** Ein Mailserver zum Schein: hält fest, wie er eingerichtet wurde, und antwortet, wie der Test es will. */
 const smtp = vi.hoisted(() => ({ options: undefined as unknown, messages: [] as unknown[], deliver: (): Promise<unknown> => Promise.resolve({}) }));
@@ -428,6 +441,7 @@ beforeEach(() => {
   smtp.options = undefined;
   smtp.messages.length = 0;
   smtp.deliver = () => Promise.resolve({});
+  afterResponse.work.length = 0;
 });
 
 afterEach(() => {
@@ -461,6 +475,11 @@ describe("Grenzen für Anmeldeversuche", () => {
   const invalid = { ok: false, reason: "invalid" };
   let doraId: string;
 
+  /** Nimmt die Grenze „20 Versuche je Gerät über alle Konten“ aus dem Spiel, wenn ein Test mehr Versuche braucht. */
+  function resetDeviceCounter(client: string) {
+    clearRateLimit(`login:geraet:${client}`);
+  }
+
   beforeEach(() => {
     // Jedes Mal ein frischer, schneller Hash: nach einer gelungenen Anmeldung hasht der Server neu.
     const existing = db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.username, "dora")).get();
@@ -480,12 +499,81 @@ describe("Grenzen für Anmeldeversuche", () => {
     expect(await signIn("dora", password, A)).toMatchObject({ ok: false, reason: "client-limit" });
   });
 
-  it("Benutzername und E-Mail-Adresse zählen zusammen", async () => {
+  it("Benutzername und E-Mail-Adresse zählen zusammen – still: nach acht Fehlversuchen über beide wird nicht mehr geprüft", async () => {
     const spellings = ["dora", "dora@example.org", "@Dora", "DORA@Example.org", "dora", "dora@example.org", "dora", "dora@example.org"];
     expect(spellings).toHaveLength(RATE.loginPerAccountAndClient.limit);
     for (const identifier of spellings) expect(await signIn(identifier, "ganz-sicher-falsch", A)).toEqual(invalid);
-    expect(await signIn("dora@example.org", password, A)).toMatchObject({ ok: false, reason: "client-limit" });
-    expect(await signIn("dora", password, A)).toMatchObject({ ok: false, reason: "client-limit" });
+    // Jede Schreibweise für sich hat erst vier Versuche: Es gibt keine Meldung „Zu viele Versuche“ (sie verriete,
+    // dass Name und Adresse zusammengehören). Das Konto ist für dieses Gerät trotzdem zu – auch mit dem richtigen Passwort.
+    expect(await signIn("dora@example.org", password, A)).toEqual(invalid);
+    expect(await signIn("dora", password, A)).toEqual(invalid);
+    expect(listSessions(doraId)).toEqual([]);
+    // Von einem anderen Gerät kommt Dora hinein.
+    expect(await signIn("dora@example.org", password, B)).toEqual({ ok: true, userId: doraId });
+  });
+
+  it("die Sperre verrät nicht, welche E-Mail-Adresse zu einem Benutzernamen gehört (je Gerät)", async () => {
+    // Die Uhr steht: so stimmen auch die genannten Wartezeiten überein.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    makeUser("emil_login", { passwordHash: quickHash(password) });
+    for (let attempt = 0; attempt < RATE.loginPerAccountAndClient.limit; attempt += 1) {
+      expect(await signIn("dora", "ganz-sicher-falsch", A)).toEqual(invalid);
+    }
+    // Der Name selbst ist für dieses Gerät sichtbar gesperrt – das weiß, wer ihn achtmal eingetippt hat.
+    expect(await signIn("dora", "ganz-sicher-falsch", A)).toMatchObject({ ok: false, reason: "client-limit" });
+    // Jetzt rät dasselbe Gerät Adressen: die von Dora, die eines anderen Kontos, eine ohne Konto.
+    // Die Antworten sind Versuch für Versuch dieselben – acht „stimmt nicht“, dann die Sperre für das Eingetippte.
+    const answers = async (identifier: string) => {
+      const seen = [];
+      for (let attempt = 0; attempt <= RATE.loginPerAccountAndClient.limit; attempt += 1) {
+        resetDeviceCounter(A);
+        seen.push(await signIn(identifier, "irgendwas-geratenes", A));
+      }
+      return seen;
+    };
+    const own = await answers("dora@example.org");
+    const other = await answers("emil_login@example.org");
+    const none = await answers("niemand@example.org");
+    expect(own).toEqual(other);
+    expect(own).toEqual(none);
+    expect(own.slice(0, RATE.loginPerAccountAndClient.limit)).toEqual(Array(RATE.loginPerAccountAndClient.limit).fill(invalid));
+    expect(own.at(-1)).toMatchObject({ ok: false, reason: "client-limit" });
+    // 16 dieser Versuche rechnen einen Hash in voller Stärke (kein Konto bzw. still abgewiesen): das braucht seine Zeit.
+  }, 30_000);
+
+  it("die Obergrenze des Kontos verrät es auch nicht (über alle Geräte)", async () => {
+    makeUser("emil_obergrenze", { passwordHash: quickHash(password) });
+    for (let attempt = 0; attempt < RATE.loginPerAccount.limit; attempt += 1) {
+      expect(await signIn("dora", "ganz-sicher-falsch", `10.0.4.${attempt}`)).toEqual(invalid);
+    }
+    // Wer den Namen eintippt, sieht die Obergrenze (für eine Kennung ohne Konto sähe er sie genauso).
+    expect(await signIn("dora", "ganz-sicher-falsch", "10.0.5.1")).toMatchObject({ ok: false, reason: "account-limit" });
+    // Über die Adresse ist das Konto ebenfalls zu – aber still, mit derselben Antwort wie für jede andere Adresse.
+    const own = await signIn("dora@example.org", password, "10.0.5.2");
+    const other = await signIn("emil_obergrenze@example.org", "irgendwas-geratenes", "10.0.5.2");
+    const none = await signIn("niemand@example.org", "irgendwas-geratenes", "10.0.5.2");
+    expect(own).toEqual(invalid);
+    expect(other).toEqual(own);
+    expect(none).toEqual(own);
+    expect(listSessions(doraId)).toEqual([]);
+  });
+
+  it("auch die still abgewiesene Anmeldung rechnet so lange wie eine Prüfung", async () => {
+    for (let attempt = 0; attempt < RATE.loginPerAccountAndClient.limit; attempt += 1) await signIn("dora", "ganz-sicher-falsch", A);
+    const once = async (identifier: string) => {
+      const start = performance.now();
+      expect(await signIn(identifier, "irgendwas-geratenes", A)).toEqual(invalid);
+      return performance.now() - start;
+    };
+    // Der schnellste von drei Versuchen: so stört es nicht, wenn nebenher andere Tests rechnen.
+    const timed = async (identifier: string) => Math.min(await once(identifier), await once(identifier), await once(identifier));
+    await once("warmlaufen@example.org"); // der Hash zum Schein entsteht beim ersten Mal
+    const none = await timed("niemand@example.org");
+    const own = await timed("dora@example.org");
+    // Ohne die Rechnung zum Schein wäre die stille Abweisung in unter einer Millisekunde fertig.
+    expect(own).toBeGreaterThan(none / 3);
+    expect(own).toBeLessThan(none * 3 + 50);
   });
 
   it("eine gelungene Anmeldung löscht den Zähler nur für dieses Gerät", async () => {
@@ -508,7 +596,7 @@ describe("Grenzen für Anmeldeversuche", () => {
 
   it("über alle Geräte: nach 40 Fehlversuchen in einer Stunde ist für das Konto Schluss – mit dem Weg über „Passwort vergessen“", async () => {
     for (let attempt = 0; attempt < RATE.loginPerAccount.limit; attempt += 1) {
-      expect(await signIn(attempt % 2 ? "dora" : "dora@example.org", "ganz-sicher-falsch", `10.0.0.${attempt}`)).toEqual(invalid);
+      expect(await signIn("dora", "ganz-sicher-falsch", `10.0.0.${attempt}`)).toEqual(invalid);
     }
     const blocked = await signIn("dora", password, "10.0.1.1");
     expect(blocked).toMatchObject({ ok: false, reason: "account-limit" });
@@ -520,6 +608,35 @@ describe("Grenzen für Anmeldeversuche", () => {
     expect(state.message).toContain("Zu viele Versuche");
     expect(state.message).toContain("„Passwort vergessen“");
     expect(state.values).toEqual({ identifier: "dora" });
+  });
+
+  it("über alle Geräte, abwechselnd mit Name und Adresse: nach 40 Fehlversuchen wird still nicht mehr geprüft, eine Stunde lang", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    vi.setSystemTime(new Date("2026-12-29T10:00:00Z"));
+    for (let attempt = 0; attempt < RATE.loginPerAccount.limit; attempt += 1) {
+      expect(await signIn(attempt % 2 ? "dora" : "dora@example.org", "ganz-sicher-falsch", `10.0.6.${attempt}`)).toEqual(invalid);
+    }
+    // Jede Schreibweise hat erst 20 Versuche: keine sichtbare Obergrenze, aber das richtige Passwort hilft nicht mehr.
+    for (let attempt = 0; attempt < 3; attempt += 1) expect(await signIn("dora", password, "10.0.7.1")).toEqual(invalid);
+    expect(await signIn("dora@example.org", password, "10.0.7.2")).toEqual(invalid);
+    // Nach der Stunde ist das Konto wieder frei.
+    vi.setSystemTime(new Date("2026-12-29T11:00:01Z"));
+    expect(await signIn("dora", password, "10.0.7.1")).toEqual({ ok: true, userId: doraId });
+  });
+
+  it("eine gelungene Anmeldung löscht für dieses Gerät die Zähler beider Schreibweisen", async () => {
+    for (let attempt = 0; attempt < RATE.loginPerAccountAndClient.limit - 1; attempt += 1) {
+      expect(await signIn("dora@example.org", "ganz-sicher-falsch", A)).toEqual(invalid);
+    }
+    expect(await signIn("dora", password, A)).toMatchObject({ ok: true });
+    db.update(schema.users).set({ passwordHash: quickHash(password) }).where(eq(schema.users.id, doraId)).run();
+    // Die Adresse beginnt wieder bei null: acht Fehlversuche werden geprüft, erst der neunte ist gesperrt.
+    for (let attempt = 0; attempt < RATE.loginPerAccountAndClient.limit; attempt += 1) {
+      resetDeviceCounter(A);
+      expect(await signIn("dora@example.org", "ganz-sicher-falsch", A)).toEqual(invalid);
+    }
+    expect(await signIn("dora@example.org", password, A)).toMatchObject({ ok: false, reason: "client-limit" });
   });
 
   it("gelungene Anmeldungen zählen nicht mit: nur Fehlversuche füllen den Zähler des Kontos", async () => {
@@ -802,6 +919,97 @@ describe("E-Mail-Versand über einen Mailserver", () => {
     });
   });
 
+  it("lehnt der Mailserver einen Empfänger ab, steht dessen Adresse weder im Protokoll noch in der gemerkten Meldung", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    await withEnv(SMTP, async () => {
+      const mail = await import("@/server/mail");
+      // So antworten Postfix und andere Mailserver, wenn es das Postfach nicht gibt.
+      smtp.deliver = () => Promise.reject(new Error("Can't send mail - all recipients were rejected: 550 5.1.1 <geheime.adresse@privat.example>: Recipient address rejected: User unknown"));
+      expect(await mail.sendMail({ to: "geheime.adresse@privat.example", subject: "Betreff", text: "Text" })).toBe("queued");
+      await settle();
+      const expected = "Can't send mail - all recipients were rejected: 550 5.1.1 <Adresse>: Recipient address rejected: User unknown";
+      expect(mail.lastMailFailure()).toMatchObject({ message: expected });
+      expect(jsonLines(errors)).toEqual([{ level: "error", msg: "mail.failed", message: expected }]);
+
+      // Auch ohne spitze Klammern und mehrfach in einer Meldung.
+      smtp.deliver = () => Promise.reject(new Error("450 jana@example.org: deferred, copy to post+thinkle@mail.example failed"));
+      await mail.sendMail({ to: "jana@example.org", subject: "Betreff", text: "Text" });
+      await settle();
+      expect(mail.lastMailFailure()!.message).toBe("450 <Adresse> deferred, copy to <Adresse> failed");
+      expect(JSON.stringify([errors.mock.calls, mail.lastMailFailure()])).not.toMatch(/privat\.example|jana|post\+thinkle/);
+    });
+  });
+
+  it("verlangt im Betrieb über Anschluss 587 eine verschlüsselte Verbindung – sonst bleibt alles, wie der Betreiber es eingetragen hat", async () => {
+    const options = async (env: Record<string, string>) =>
+      withEnv({ MAIL_FROM: SMTP.MAIL_FROM, ...env }, async () => {
+        smtp.options = undefined;
+        const mail = await import("@/server/mail");
+        expect(await mail.sendMail({ to: "wer@example.org", subject: "Betreff", text: "Text" })).toBe("queued");
+        return smtp.options as { url: string; requireTLS?: boolean };
+      });
+    const production = { NODE_ENV: "production", APP_ORIGIN: "https://thinkle.example" };
+    expect(await options({ ...production, SMTP_URL: "smtp://benutzer:pass%23wort@smtp.example.org:587" })).toMatchObject({
+      url: "smtp://benutzer:pass%23wort@smtp.example.org:587",
+      requireTLS: true,
+    });
+    // Ohne Angabe nimmt nodemailer für smtp:// ebenfalls 587.
+    expect((await options({ ...production, SMTP_URL: "smtp://benutzer:passwort@smtp.example.org" })).requireTLS).toBe(true);
+    // smtps:// ist von Anfang an verschlüsselt; ein Mailfänger auf einem anderen Anschluss kann kein STARTTLS.
+    expect((await options({ ...production, SMTP_URL: "smtps://benutzer:passwort@smtp.example.org:465" })).requireTLS).toBeUndefined();
+    expect((await options({ ...production, SMTP_URL: "smtp://127.0.0.1:1025" })).requireTLS).toBeUndefined();
+    // Beim Ausprobieren gilt die Regel nicht.
+    expect((await options({ SMTP_URL: "smtp://127.0.0.1:587" })).requireTLS).toBeUndefined();
+  });
+
+  it("eine SMTP_URL, die sich nicht lesen lässt, geht nie an nodemailer: nichts wird versendet, kein Passwort im Protokoll, die Oberfläche behauptet nichts", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const emitted = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    const unreadable = [
+      "smtps://post@thinkle.example:Sehr#Geheim/9?x@smtp.example.org:465", // „#“, „/“ und „?“ im Passwort
+      "smtp://user:12#Geheim@smtp.example.org:587", // liest sich als Rechner „user“, Anschluss 12
+      "smtp://user:12?Geheim@smtp.example.org:587",
+      "smtp://user:12/Geheim@smtp.example.org:587",
+      "smtp.example.org:587", // ohne smtp:// am Anfang
+      "https://Geheim@smtp.example.org",
+    ];
+    for (const url of unreadable) {
+      await withEnv({ NODE_ENV: "production", APP_ORIGIN: "https://thinkle.example", SMTP_URL: url, MAIL_FROM: SMTP.MAIL_FROM }, async () => {
+        const mail = await import("@/server/mail");
+        expect(mail.parseSmtpUrl(url)).toBeNull();
+        expect(mail.mailIsConfigured()).toBe(false);
+        expect(mail.mailCanBeSent()).toBe(false);
+        expect(mail.mailIsLoggedForModeration()).toBe(true);
+        expect(await mail.sendMail({ to: "mitglied@example.org", subject: "Betreff", text: "Text" })).toBe("skipped");
+        // Wie ohne Mailserver: Der Betreiber kommt über das Protokoll weiter in sein Konto.
+        expect(await mail.sendMail({ to: "chefin@example.org", subject: "Betreff", text: "Text" })).toBe("logged");
+      });
+    }
+    expect(smtp.options).toBeUndefined();
+    expect(smtp.messages).toEqual([]);
+    expect(errors).not.toHaveBeenCalled();
+    expect(emitted).not.toHaveBeenCalled();
+    expect(warn.mock.calls).toEqual(unreadable.map(() => [JSON.stringify({ level: "warn", msg: "mail.skipped", reason: "SMTP_URL lässt sich nicht lesen" })]));
+    expect(JSON.stringify([info.mock.calls, warn.mock.calls])).not.toContain("Geheim");
+  });
+
+  it("liest richtig geschriebene Adressen: kodierte Sonderzeichen, smtps://, Angaben hinter einem Fragezeichen", async () => {
+    const { parseSmtpUrl } = await import("@/server/mail");
+    for (const url of [
+      "smtp://127.0.0.1:2525",
+      "smtp://benutzer:pass%23wort%2F%3F%40%3A@smtp.example.org:587",
+      "smtp://post%40thinkle.example:passwort@smtp.example.org:587",
+      "smtps://benutzer:passwort@smtp.example.org:465",
+      "smtp://benutzer:passwort@smtp.example.org:587/?pool=true",
+      "  smtp://benutzer:passwort@smtp.example.org  ",
+    ]) {
+      expect(parseSmtpUrl(url), url).not.toBeNull();
+    }
+    expect(parseSmtpUrl("smtp://benutzer:pass%23wort@smtp.example.org:587")).toMatchObject({ hostname: "smtp.example.org", port: "587", password: "pass%23wort" });
+  });
+
   it("ohne Mailserver steht die Nachricht beim Entwickeln in der Konsole – mit Link, wie bisher", async () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     expect(await sendMail({ to: "wer@example.org", subject: "Betreff", text: "http://localhost:3000/passwort-zuruecksetzen/geheim" })).toBe("logged");
@@ -903,13 +1111,72 @@ describe("Im Betrieb (NODE_ENV=production)", () => {
       fakeRequest({ client: "198.51.100.20" });
       const known = await actions.requestPasswordResetAction(initialFormState, form({ email: "vergesslich@example.org" }));
       const unknown = await actions.requestPasswordResetAction(initialFormState, form({ email: "niemand@example.org" }));
-      expect(known).toEqual({
-        ok: false,
-        message: `${NOT_SET_UP} Gehört die Adresse zur Moderation, schreibt der Server den Link in sein Protokoll.`,
-        values: { email: "vergesslich@example.org" },
-      });
+      // Kurz und für alle gleich: Was es mit dem Protokoll auf sich hat, steht schon über dem Formular
+      // (dieselben Sätze stünden sonst nach dem Absenden dreimal auf der Seite).
+      expect(known).toEqual({ ok: false, message: "Es wurde keine E-Mail verschickt.", values: { email: "vergesslich@example.org" } });
       expect({ ...unknown, values: undefined }).toEqual({ ...known, values: undefined });
     });
+    // Ohne Adressen der Moderation zeigt die Seite kein Formular; wer die Action trotzdem erreicht, liest den ganzen Satz.
+    await withEnv({ ...PRODUCTION, ADMIN_EMAILS: "" }, async () => {
+      const actions = await import("@/app/_actions/auth");
+      fakeRequest({ client: "198.51.100.22" });
+      expect(await actions.requestPasswordResetAction(initialFormState, form({ email: "vergesslich@example.org" }))).toEqual({ ok: false, message: NOT_SET_UP, values: { email: "vergesslich@example.org" } });
+    });
+  });
+
+  it("„Passwort vergessen“ arbeitet im Betrieb erst nach der Antwort: bis dahin geschieht mit und ohne Konto dasselbe", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const member = makeUser("nach_der_antwort", { passwordHash: quickHash("ein-langes-passwort") });
+    const tokens = () => db.select().from(schema.authTokens).where(eq(schema.authTokens.userId, member.id)).all();
+    await withEnv({ ...PRODUCTION, SMTP_URL: "smtp://127.0.0.1:2525", MAIL_FROM: "Thinkle <post@thinkle.example>" }, async () => {
+      const actions = await import("@/app/_actions/auth");
+      const expected = { ok: true, message: "Wenn es zu dieser Adresse ein Konto gibt, ist eine E-Mail mit einem Link unterwegs. Er gilt 60 Minuten.", devLink: undefined };
+
+      fakeRequest({ client: "198.51.100.30" });
+      expect(await actions.requestPasswordResetAction(initialFormState, form({ email: "nach_der_antwort@example.org" }))).toEqual(expected);
+      // Die Antwort ist da – und noch ist weder ein Einmal-Wert gespeichert noch eine Nachricht gebaut.
+      expect(afterResponse.work).toHaveLength(1);
+      expect(tokens()).toEqual([]);
+      expect(smtp.messages).toEqual([]);
+      await runAfterResponse();
+      expect(tokens()).toHaveLength(1);
+      expect(smtp.messages).toMatchObject([{ to: "nach_der_antwort@example.org", text: expect.stringContaining("https://thinkle.example/passwort-zuruecksetzen/") }]);
+
+      // Für eine Adresse ohne Konto: dieselbe Antwort, dieselbe aufgeschobene Arbeit – nur ohne Folgen.
+      expect(await actions.requestPasswordResetAction(initialFormState, form({ email: "niemand@example.org" }))).toEqual(expected);
+      expect(afterResponse.work).toHaveLength(1);
+      await runAfterResponse();
+      expect(smtp.messages).toHaveLength(1);
+
+      // An der Grenze je Konto wird nichts mehr aufgeschoben; die Antwort bleibt dieselbe.
+      for (let attempt = 2; attempt <= RATE.passwordResetPerAccount.limit; attempt += 1) {
+        fakeRequest({ client: `198.51.100.${30 + attempt}` });
+        await actions.requestPasswordResetAction(initialFormState, form({ email: "nach_der_antwort@example.org" }));
+      }
+      await runAfterResponse();
+      fakeRequest({ client: "198.51.100.39" });
+      expect(await actions.requestPasswordResetAction(initialFormState, form({ email: "nach_der_antwort@example.org" }))).toEqual(expected);
+      expect(afterResponse.work).toEqual([]);
+    });
+    // Tests gegen das fertige Paket lesen den Link aus dem Protokoll (MAIL_LOG_LINKS): er steht dort, sobald die Arbeit lief.
+    resetAllRateLimits();
+    await withEnv({ ...PRODUCTION, MAIL_LOG_LINKS: "1" }, async () => {
+      const actions = await import("@/app/_actions/auth");
+      fakeRequest({ client: "198.51.100.40" });
+      await actions.requestPasswordResetAction(initialFormState, form({ email: "nach_der_antwort@example.org" }));
+      expect(info).not.toHaveBeenCalled();
+      await runAfterResponse();
+      expect(String(info.mock.calls[0]![0])).toMatch(/An: nach_der_antwort@example\.org[\s\S]*https:\/\/thinkle\.example\/passwort-zuruecksetzen\//);
+    });
+  });
+
+  it("außerhalb des Betriebs wartet „Passwort vergessen“ auf den Link – die Oberfläche zeigt ihn gleich an", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    makeUser("gleich_da", { passwordHash: quickHash("ein-langes-passwort") });
+    fakeRequest({ client: "198.51.100.45" });
+    const state = await requestPasswordResetAction(initialFormState, form({ email: "gleich_da@example.org" }));
+    expect(afterResponse.work).toEqual([]);
+    expect(state.devLink).toMatch(/^http:\/\/localhost:3000\/passwort-zuruecksetzen\//);
   });
 
   it("ohne APP_ORIGIN entsteht im Betrieb aus einer gefälschten Anfrage kein Link: nichts geht hinaus, die Antwort bleibt für alle gleich", async () => {
@@ -923,6 +1190,7 @@ describe("Im Betrieb (NODE_ENV=production)", () => {
       const unknown = await actions.requestPasswordResetAction(initialFormState, form({ email: "niemand@example.org" }));
       expect(known).toEqual({ ok: false, message: NOT_SET_UP, values: { email: "zielperson@example.org" } });
       expect(unknown.message).toBe(known.message);
+      await runAfterResponse();
     });
     expect(smtp.messages).toEqual([]);
     expect(info).not.toHaveBeenCalled();

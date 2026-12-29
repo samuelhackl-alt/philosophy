@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 
 import { isProduction } from "@/lib/env";
 import { type FormState, fieldErrors, formText } from "@/lib/form-state";
@@ -190,10 +191,22 @@ export async function requestPasswordResetAction(_previous: MailFormState<"email
   if (!perClient.ok) return { ok: false, message: tooMany(perClient.retryAfterSeconds), values };
   const perAccount = rateLimit(`zuruecksetzen:konto:${parsed.data.email}`, RATE.passwordResetPerAccount.limit, RATE.passwordResetPerAccount.windowMs);
   // Auch bei erreichter Grenze dieselbe Antwort – sonst ließe sich ablesen, ob es das Konto gibt.
-  if (perAccount.ok) await requestPasswordReset(parsed.data.email, await mailOrigin());
+  if (perAccount.ok) {
+    const { email } = parsed.data;
+    const origin = await mailOrigin();
+    // Im Betrieb entsteht der Link erst, nachdem die Antwort hinaus ist (`after`): Nur für ein vorhandenes
+    // Konto wird ein Einmal-Wert gespeichert und eine Nachricht gebaut – rund eine Millisekunde, an der sich
+    // sonst ablesen ließe, ob es das Konto gibt. Außerhalb des Betriebs bleibt es beim Warten: Die Oberfläche
+    // zeigt den Link dort gleich an (`devLinkFor`).
+    if (isProduction) after(() => requestPasswordReset(email, origin));
+    else await requestPasswordReset(email, origin);
+  }
 
   // Ohne Mailversand im Betrieb ist nichts unterwegs – das hängt nicht vom Konto ab und verrät nichts.
-  if (!mailCanBeSent()) return { ok: false, message: mailNotSetUp(), values };
+  if (!mailCanBeSent()) {
+    // Steht der Link für die Moderation im Protokoll, sagt das die Seite schon über dem Formular: hier nur, was geschehen ist.
+    return { ok: false, message: mailIsLoggedForModeration() ? "Es wurde keine E-Mail verschickt." : MAIL_NOT_SET_UP, values };
+  }
   return {
     ok: true,
     message: "Wenn es zu dieser Adresse ein Konto gibt, ist eine E-Mail mit einem Link unterwegs. Er gilt 60 Minuten.",

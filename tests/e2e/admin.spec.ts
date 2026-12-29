@@ -320,6 +320,29 @@ test("ein Thema anlegen, umbenennen und entfernen", async ({ page, context }) =>
   expectNoProblems(problems);
 });
 
+test("Themen: die Verwaltung nennt so viele Beiträge wie die Seite des Themas", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  await signInAs(context, uniqueName("leitung"), { admin: true });
+  await openPage(page, "/admin?bereich=themen");
+
+  // Ein Thema, das Beiträge hat (die Beispielinhalte sind eingespielt).
+  const row = page.locator(".modtopic").filter({ hasText: /[1-9]\d*\sBeitr/ }).first();
+  const meta = (await row.locator(".modtopic__meta").innerText()).replace(/\s+/g, " ");
+  const counted = Number(/^(\d+) Beitr/.exec(meta)?.[1]);
+  expect(counted).toBeGreaterThan(0);
+  // Trägt das Thema mehr als das (Antworten, Entwürfe, Ausgeblendetes), steht die größere Zahl daneben – nicht an ihrer Stelle.
+  const all = /\(mit Antworten, Entwürfen und Ausgeblendetem: (\d+)\)/.exec(meta);
+  if (all) expect(Number(all[1])).toBeGreaterThan(counted);
+  // Was Beiträge trägt, lässt sich nicht entfernen.
+  await expect(row.getByRole("button", { name: /Entfernen/ })).toHaveCount(0);
+
+  const href = await row.getByRole("link").first().getAttribute("href");
+  expect(href).toMatch(/^\/themen\/[a-z0-9-]+$/);
+  await openPage(page, href!);
+  await expect(page.locator(".themastats .num").first()).toHaveText(String(counted));
+  expectNoProblems(problems);
+});
+
 test("Betrieb: Beispielinhalte entfernen und wieder einspielen", async ({ page, context }) => {
   test.setTimeout(180_000);
   const problems = watchForProblems(page);

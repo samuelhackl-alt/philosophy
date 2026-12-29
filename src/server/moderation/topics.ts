@@ -11,7 +11,7 @@ import { newId } from "@/lib/ids";
 import { cleanLine, countChars, slugify } from "@/lib/text";
 import type { Result } from "@/server/posts/mutations";
 import { foldText } from "@/server/search/query";
-import { ensureTopics } from "@/server/topics";
+import { ensureTopics, topicPostCounts } from "@/server/topics";
 
 import { fail, isActiveAdmin, NOT_ALLOWED } from "./guard";
 
@@ -51,16 +51,28 @@ function nameTaken(name: string, exceptId?: string): boolean {
   return db.select({ id: topics.id, name: topics.name }).from(topics).all().some((row) => row.id !== exceptId && foldText(row.name) === folded);
 }
 
-/** Alle Themen mit der Zahl ihrer Beiträge – für die Verwaltung. */
-export function listTopicsForAdmin(adminId: string): Result<{ topics: Array<Topic & { postCount: number; isCurated: boolean }> }> {
+/**
+ * Alle Themen für die Verwaltung, mit zwei Zahlen, die nicht dasselbe zählen:
+ *
+ * - `postCount`: die Beiträge, wie sie die Themenseite zählt und zeigt (öffentlich sichtbar, ohne
+ *   Antworten) – aus derselben Zählung wie dort.
+ * - `assignedCount`: alles, was das Thema trägt, auch Antworten, Entwürfe, Ausgeblendetes und
+ *   Beiträge gesperrter Konten. Solange das nicht null ist, lässt sich das Thema nicht entfernen
+ *   (`deleteTopic`).
+ */
+export function listTopicsForAdmin(adminId: string): Result<{ topics: Array<Topic & { postCount: number; assignedCount: number; isCurated: boolean }> }> {
   if (!isActiveAdmin(adminId)) return fail(NOT_ALLOWED);
   ensureTopics();
-  const counts = new Map(
+  const visible = topicPostCounts().total;
+  const assigned = new Map(
     db.select({ topicId: postTopics.topicId, total: count() }).from(postTopics).groupBy(postTopics.topicId).all().map((row) => [row.topicId, row.total]),
   );
   const curated = new Set(topicSeeds.map((seed) => seed.slug));
   const rows = db.select().from(topics).orderBy(topics.position, topics.name).all();
-  return { ok: true, topics: rows.map((row) => ({ ...row, postCount: counts.get(row.id) ?? 0, isCurated: curated.has(row.slug) })) };
+  return {
+    ok: true,
+    topics: rows.map((row) => ({ ...row, postCount: visible.get(row.id) ?? 0, assignedCount: assigned.get(row.id) ?? 0, isCurated: curated.has(row.slug) })),
+  };
 }
 
 /** Legt ein Thema an. Die Adresse (/themen/<slug>) entsteht aus dem Namen und bleibt danach stabil. */

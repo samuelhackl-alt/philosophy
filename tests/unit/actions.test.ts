@@ -1049,6 +1049,26 @@ describe("Grenzen je Action: der Versuch nach dem letzten erlaubten wird abgeleh
     db.update(schema.users).set({ passwordHash: quickPasswordHash(PASSWORD.bert) }).where(eq(schema.users.id, bert.id)).run();
   });
 
+  it("Anmelden: nach acht Fehlversuchen über den Benutzernamen antwortet jede E-Mail-Adresse mit denselben Worten", async () => {
+    freezeClock();
+    const target = makeUser("pseudonym", { passwordHash: quickPasswordHash("ein-langes-passwort") });
+    makeUser("nachbarin", { passwordHash: quickPasswordHash("ein-langes-passwort") });
+    asGuest({ client: "203.0.113.48" });
+    const attempt = (identifier: string, password = "ganz-sicher-falsch") => loginAction(initialFormState, form({ identifier, password }));
+    for (let index = 0; index < 8; index += 1) expect((await attempt("pseudonym")).message).toContain("Die Zugangsdaten stimmen nicht.");
+    expect((await attempt("pseudonym")).message).toBe("Zu viele Versuche. Bitte versuch es in 15 Minuten noch einmal.");
+    // Wer jetzt Adressen durchprobiert, erfährt nicht, welche zu „pseudonym“ gehört – auch nicht mit dem richtigen Passwort.
+    const { written } = asGuest({ client: "203.0.113.48" });
+    const own = await attempt("pseudonym@example.org", "ein-langes-passwort");
+    const other = await attempt("nachbarin@example.org");
+    const none = await attempt("niemand@example.org");
+    expect(own).toEqual({ ok: false, message: "Die Zugangsdaten stimmen nicht. Bitte prüf E-Mail-Adresse oder Benutzername und Passwort.", values: { identifier: "pseudonym@example.org" } });
+    expect(other.message).toBe(own.message);
+    expect(none.message).toBe(own.message);
+    expect(written).toEqual([]);
+    expect(db.select().from(schema.sessions).where(eq(schema.sessions.userId, target.id)).all()).toEqual([]);
+  });
+
   it("Anmelden: 20 Versuche je Gerät über alle Konten", async () => {
     freezeClock();
     // Drei Konten, damit keines für sich an seine Grenze von acht Fehlversuchen kommt.

@@ -1,8 +1,10 @@
-import { and, eq } from "drizzle-orm";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { type ChildProcess, spawn } from "node:child_process";
+
+import { and, eq, inArray } from "drizzle-orm";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { limits } from "@/config/site";
-import { db, schema } from "@/db";
+import { databaseFile, db, getSqlite, schema } from "@/db";
 import { newId } from "@/lib/ids";
 import { syncAllRoles } from "@/server/auth/accounts";
 import { hashSecret, wasEndedBySuspension } from "@/server/auth/session";
@@ -26,12 +28,13 @@ import {
 } from "@/server/moderation";
 import { listNotifications } from "@/server/notifications";
 import { createThinkle } from "@/server/posts/mutations";
-import { getPost } from "@/server/posts/queries";
+import { getPost, listByTopic } from "@/server/posts/queries";
 import { recordPulse } from "@/server/presence";
 import { RATE, resetAllRateLimits } from "@/server/rate-limit";
 import { searchPosts } from "@/server/search/query";
-import { listTopicRefs } from "@/server/topics";
+import { listTopicRefs, listTopics } from "@/server/topics";
 
+import { withEnv } from "../helpers/env";
 import { makeUser } from "../helpers/factories";
 
 type Person = { id: string; isAdmin: boolean };
@@ -485,6 +488,40 @@ describe("Moderation: Themen", () => {
     must(updateTopic(created.id, admin.id, { name: "Aufmerksamkeit" }));
   });
 
+  it("zählt „Beiträge“ wie die Themenseite – und daneben alles, was das Thema trägt und sein Entfernen verhindert", () => {
+    const created = must(createTopic(admin.id, { name: "Zählweise", hue: 120 }));
+    const row = () => must(listTopicsForAdmin(admin.id)).topics.find((entry) => entry.id === created.id)!;
+    const onPage = () => ({
+      counted: listTopics(null).find((entry) => entry.id === created.id)!.postCount,
+      listed: listByTopic({ topicId: created.id, sort: "neu", viewer: null, limit: 50 }).posts.length,
+    });
+    expect(row()).toMatchObject({ postCount: 0, assignedCount: 0 });
+
+    const top = must(createThinkle({ authorId: helene.id, kind: "text", body: "Ein sichtbarer Gedanke zur Zählweise.", topicIds: [created.id] })).id;
+    must(createThinkle({ authorId: tariq.id, kind: "text", body: "Eine Antwort darauf.", replyToId: top, topicIds: [created.id] }));
+    const hidden = must(createThinkle({ authorId: helene.id, kind: "text", body: "Dieser Gedanke wird ausgeblendet.", topicIds: [created.id] })).id;
+    must(hidePostAsAdmin(hidden, admin.id, "Verstoß gegen die Richtlinien"));
+    const gesperrt = makeUser(`gesperrt${newId(4)}`);
+    must(createThinkle({ authorId: gesperrt.id, kind: "text", body: "Ein Gedanke eines später gesperrten Kontos.", topicIds: [created.id] }));
+    db.update(schema.users).set({ status: "suspended" }).where(eq(schema.users.id, gesperrt.id)).run();
+    const draft = newId();
+    db.insert(schema.posts).values({ id: draft, authorId: helene.id, kind: "essay", status: "draft", body: "", createdAt: Date.now() }).run();
+    db.insert(schema.postTopics).values({ postId: draft, topicId: created.id }).run();
+
+    // Die Seite des Themas zeigt einen Beitrag; dieselbe Zahl steht in der Verwaltung.
+    expect(onPage()).toEqual({ counted: 1, listed: 1 });
+    expect(row().postCount).toBe(1);
+    // Fünf Beiträge tragen das Thema: solange lässt es sich nicht entfernen.
+    const assigned = db.select().from(schema.postTopics).where(eq(schema.postTopics.topicId, created.id)).all().length;
+    expect(assigned).toBe(5);
+    expect(row().assignedCount).toBe(assigned);
+    expect(error(deleteTopic(created.id, admin.id))).toMatch(/^5\sBeiträge tragen dieses Thema\./);
+
+    db.delete(schema.posts).where(inArray(schema.posts.id, db.select({ id: schema.postTopics.postId }).from(schema.postTopics).where(eq(schema.postTopics.topicId, created.id)))).run();
+    expect(row()).toMatchObject({ postCount: 0, assignedCount: 0 });
+    must(deleteTopic(created.id, admin.id));
+  });
+
   it("prüft Name, Farbton und Position", () => {
     expect(error(createTopic(admin.id, { name: "X", hue: 10 }))).toContain("mindestens 2");
     expect(error(createTopic(admin.id, { name: "y".repeat(41), hue: 10 }))).toContain("höchstens 40");
@@ -595,5 +632,114 @@ describe("Moderation: Rechte folgen ADMIN_EMAILS (Abgleich beim Start des Server
     expect(syncAllRoles({ demote: true })).toEqual({ promoted: 0, demoted: 1 });
     expect(roleOf(chefin.id)).toBe("member");
     expect(sessionCount(chefin.id)).toBe(0);
+  });
+  describe("beim Start des Servers (register() in src/instrumentation.ts)", () => {
+    const lockers: ChildProcess[] = [];
+    // Jeder Test beginnt abgeglichen: so zählt er nur das Konto, das er selbst anlegt.
+    beforeEach(() => void syncAllRoles({ demote: true }));
+    afterEach(() => {
+      for (const locker of lockers.splice(0)) locker.kill();
+      getSqlite().pragma("busy_timeout = 5000");
+      vi.restoreAllMocks();
+    });
+
+    /** Ein zweiter Prozess, der `ms` lang in die Datenbank schreibt (eine Sicherung, ein Skript, ein zweiter Server). */
+    async function lockDatabaseFor(ms: number): Promise<void> {
+      const script = `
+        const db = require("better-sqlite3")(process.argv[1]);
+        db.exec("BEGIN IMMEDIATE");
+        db.exec("UPDATE users SET updated_at = updated_at WHERE 0");
+        console.log("gesperrt");
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.argv[2]));
+        db.exec("COMMIT");
+        db.close();`;
+      const locker = spawn(process.execPath, ["-e", script, databaseFile(), String(ms)], { stdio: ["ignore", "pipe", "inherit"] });
+      lockers.push(locker);
+      await new Promise<void>((resolve, reject) => {
+        locker.stdout!.once("data", () => resolve());
+        locker.once("exit", (code) => reject(new Error(`Der sperrende Prozess endete mit ${code}`)));
+      });
+    }
+    /** Startet den Server zum Schein: lädt `register()` mit diesen Einstellungen, wie Next.js es beim Start tut. */
+    function startServer(vars: Record<string, string | undefined>): Promise<void> {
+      return withEnv({ NEXT_RUNTIME: "nodejs", NEXT_PHASE: undefined, ANTHROPIC_API_KEY: undefined, AI_PROVIDER: undefined, ...vars }, async () => {
+        const { register } = await import("@/instrumentation");
+        await register();
+      });
+    }
+    function formerAdmin() {
+      const user = makeUser(`start${newId(4)}`, { role: "admin", emailVerifiedAt: Date.now() });
+      addSession(user.id);
+      return user;
+    }
+    function logged(spy: { mock: { calls: unknown[][] } }, msg: string): unknown[] {
+      return spy.mock.calls.flatMap(([line]) => (typeof line === "string" && line.includes(`"msg":"${msg}"`) ? [JSON.parse(line)] : []));
+    }
+
+    it("ruft den Abgleich: im Betrieb verliert die Rechte, wer nicht eingetragen ist – beim Entwickeln und beim Bauen nicht", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+      const ehemals = formerAdmin();
+
+      // `next build` und die Edge-Laufzeit: es gibt keine Datenbank, nichts geschieht.
+      await startServer({ NODE_ENV: "production", NEXT_PHASE: "phase-production-build" });
+      await startServer({ NODE_ENV: "production", NEXT_RUNTIME: "edge" });
+      expect(roleOf(ehemals.id)).toBe("admin");
+      // Außerhalb des Betriebs wird nur hochgestuft.
+      await startServer({ NODE_ENV: "development" });
+      expect(roleOf(ehemals.id)).toBe("admin");
+      expect(sessionCount(ehemals.id)).toBe(1);
+      expect(logged(info, "roles.synced")).toEqual([]);
+
+      await startServer({ NODE_ENV: "production" });
+      expect(roleOf(ehemals.id)).toBe("member");
+      expect(sessionCount(ehemals.id)).toBe(0);
+      expect(logged(info, "roles.synced")).toEqual([{ level: "info", msg: "roles.synced", promoted: 0, demoted: 1 }]);
+    });
+
+    it("wartet eine kurze Schreibsperre ab, statt sofort mit „database is locked“ zu scheitern", async () => {
+      const ehemals = formerAdmin();
+      expect(getSqlite().pragma("busy_timeout", { simple: true })).toBe(5000);
+      await lockDatabaseFor(700);
+      const started = Date.now();
+      expect(syncAllRoles({ demote: true })).toEqual({ promoted: 0, demoted: 1 });
+      expect(Date.now() - started).toBeGreaterThan(300);
+      expect(roleOf(ehemals.id)).toBe("member");
+    });
+
+    it("versucht es bei einer längeren Sperre noch einmal und startet dann", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.spyOn(console, "info").mockImplementation(() => {});
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+      const ehemals = formerAdmin();
+      // Der erste Versuch gibt nach 100 ms auf, die Sperre hält 600 ms: erst der zweite, eine Sekunde später, gelingt.
+      getSqlite().pragma("busy_timeout = 100");
+      await lockDatabaseFor(600);
+      await startServer({ NODE_ENV: "production" });
+      expect(roleOf(ehemals.id)).toBe("member");
+      expect(errors).not.toHaveBeenCalled();
+      expect(exit).not.toHaveBeenCalled();
+    });
+
+    it("gelingt der Abgleich gar nicht, endet der Prozess im Betrieb mit einer Zeile im Protokoll – so startet Docker ihn neu", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+      const ehemals = formerAdmin();
+      getSqlite().pragma("busy_timeout = 50");
+      await lockDatabaseFor(8000);
+
+      await expect(startServer({ NODE_ENV: "production" })).rejects.toThrow("database is locked");
+      expect(exit.mock.calls).toEqual([[1]]);
+      expect(logged(errors, "roles.sync_failed")).toEqual([{ level: "error", msg: "roles.sync_failed", message: "database is locked" }]);
+      // Niemand behält dabei still seine Rechte: der Server hat gar nicht erst geantwortet.
+      expect(roleOf(ehemals.id)).toBe("admin");
+
+      // Beim Entwickeln bleibt der Prozess am Leben: Der Fehler steht in der Konsole von `next dev`.
+      exit.mockClear();
+      await expect(startServer({ NODE_ENV: "development" })).rejects.toThrow("database is locked");
+      expect(exit).not.toHaveBeenCalled();
+    }, 20_000);
   });
 });

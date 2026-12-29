@@ -100,6 +100,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
         hue: topic.hue,
         position: topic.position,
         postCount: topic.postCount,
+        assignedCount: topic.assignedCount,
         isCurated: topic.isCurated,
         followerCount: numbers.get(topic.id)?.followerCount ?? 0,
         recentCount: numbers.get(topic.id)?.recentCount ?? 0,

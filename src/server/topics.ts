@@ -72,7 +72,7 @@ const TOPIC_FOLLOWER_COUNTS = "topics:followers";
  * Wie viele Beiträge jedes Thema hat (insgesamt und in den letzten 14 Tagen). Für alle gleich und
  * über den ganzen Bestand gezählt – deshalb kurz gemerkt (`remember`), statt bei jeder Seite neu.
  */
-function topicPostCounts(): { total: Map<string, number>; recent: Map<string, number> } {
+export function topicPostCounts(): { total: Map<string, number>; recent: Map<string, number> } {
   return remember(TOPIC_POST_COUNTS, () => {
     const counted = (recentOnly: boolean) =>
       new Map(

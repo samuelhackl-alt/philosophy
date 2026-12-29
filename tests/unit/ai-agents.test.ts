@@ -35,7 +35,7 @@ import {
 import { agentSystemPrompt } from "@/server/ai/prompt";
 import { listNotifications, markNotificationsRead, unreadNotificationCount } from "@/server/notifications";
 import { deleteAccount } from "@/server/auth/accounts";
-import { createThinkle, deletePost, hidePost } from "@/server/posts/mutations";
+import { createThinkle, deletePost, hidePost, unhidePost } from "@/server/posts/mutations";
 import { getPost, getThread } from "@/server/posts/queries";
 import { RATE, resetAllRateLimits } from "@/server/rate-limit";
 
@@ -273,6 +273,29 @@ describe("Mitteilung „wartet auf deine Freigabe“", () => {
     must(hidePost(replyId, "Test"));
     expect(waiting(emil.id)).toHaveLength(0);
     expect(unreadNotificationCount(emil.id)).toBe(0);
+  });
+
+  it("verschwindet auch, wenn der EIGENE Beitrag ausgeblendet wird – der Entwurf ließe sich dann nicht freigeben", async () => {
+    const own = thinkle(emil, "Emils eigener Gedanke, zu dem er eine Rückfrage wollte.");
+    const { draft } = must(requestAgentDraft({ postId: own, role: "rueckfrage", userId: emil.id }, { start: false }));
+    await runAgentDraft(draft.id);
+    expect(waiting(emil.id)).toMatchObject([{ postId: own }]);
+
+    must(hidePost(own, "Verstoß gegen die Richtlinien"));
+    // Freigeben ginge nicht – also kündigt auch keine Mitteilung eine Freigabe an.
+    expect(errorOf(approveAgentDraft(draft.id, emil.id))).toMatch(/nicht mehr verfügbar/);
+    expect(waiting(emil.id)).toHaveLength(0);
+    // Es bleibt allein „Dein Beitrag wurde ausgeblendet.“ – zum eigenen Beitrag, der weiter für Emil zu sehen ist.
+    expect(listNotifications(emil.id).map((note) => ({ type: note.type, postId: note.postId }))).toEqual([{ type: "hidden", postId: own }]);
+    expectBadgeMatchesList(emil.id);
+    expect(unreadNotificationCount(emil.id)).toBe(1);
+
+    // Wird der Beitrag wieder eingeblendet, wartet der Entwurf wie zuvor.
+    must(unhidePost(own));
+    expect(waiting(emil.id)).toMatchObject([{ postId: own }]);
+    expectBadgeMatchesList(emil.id);
+    must(approveAgentDraft(draft.id, emil.id));
+    expect(waiting(emil.id)).toHaveLength(0);
   });
 });
 

@@ -20,8 +20,34 @@ type Store = { transport?: Transporter; lastByRecipient: Map<string, Mail>; last
 const globalStore = globalThis as typeof globalThis & { __thinkleMail?: Store };
 const store: Store = (globalStore.__thinkleMail ??= { lastByRecipient: new Map<string, Mail>() });
 
+/**
+ * Liest die Adresse eines Mailservers (`smtp://benutzer:passwort@rechner:587`). Gibt `null` zurück,
+ * wenn sie sich nicht eindeutig lesen lässt – fast immer, weil im Passwort ein Sonderzeichen nicht
+ * kodiert ist: Mit „#“, „/“ oder „?“ endet für jeden Leser der Teil mit Rechnername und Anschluss,
+ * und ein Rest mit „@“ dahinter ist dann der abgeschnittene Schluss der Zugangsdaten.
+ *
+ * Eine solche Adresse geht nie an nodemailer: Node schriebe sie sonst samt Passwort ins Protokoll
+ * (Warnung DEP0170), oder die Nachricht ginge an einen Rechner, der nach dem Benutzernamen heißt.
+ */
+export function parseSmtpUrl(value: string): URL | null {
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "smtp:" && url.protocol !== "smtps:") return null;
+  if (!url.hostname || url.hash || url.pathname.includes("@") || url.search.includes("@")) return null;
+  return url;
+}
+
+/** Der eingetragene Mailserver – nur, wenn sich SMTP_URL lesen lässt (sonst gilt er als nicht eingerichtet). */
+function smtpServer(): URL | null {
+  return env.SMTP_URL ? parseSmtpUrl(env.SMTP_URL) : null;
+}
+
 export function mailIsConfigured(): boolean {
-  return Boolean(env.SMTP_URL);
+  return smtpServer() !== null;
 }
 
 /**
@@ -35,7 +61,7 @@ export function mailIsConfigured(): boolean {
  */
 export function mailCanBeSent(): boolean {
   if (!isProduction) return true;
-  return Boolean(env.APP_ORIGIN) && (Boolean(env.SMTP_URL) || env.MAIL_LOG_LINKS === "1");
+  return Boolean(env.APP_ORIGIN) && (mailIsConfigured() || env.MAIL_LOG_LINKS === "1");
 }
 
 /** Der Satz für Mitglieder, wenn im Betrieb keine E-Mail verschickt werden kann. */
@@ -48,7 +74,7 @@ export const MAIL_NOT_SET_UP = "Der E-Mail-Versand ist auf dieser Plattform noch
  * Formulare dafür stehen und sagt allen dasselbe.
  */
 export function mailIsLoggedForModeration(): boolean {
-  return isProduction && !env.SMTP_URL && Boolean(env.APP_ORIGIN) && env.MAIL_LOG_LINKS !== "1" && env.ADMIN_EMAILS.length > 0;
+  return isProduction && !mailIsConfigured() && Boolean(env.APP_ORIGIN) && env.MAIL_LOG_LINKS !== "1" && env.ADMIN_EMAILS.length > 0;
 }
 
 /** Der Satz dazu – er hängt nicht vom Konto ab und verrät deshalb nichts darüber, wen es gibt. */
@@ -62,8 +88,13 @@ export function skipMail(reason: string, level: "error" | "warn" = "error"): "sk
   return "skipped";
 }
 
+/**
+ * Merkt und protokolliert, woran der Versand gescheitert ist – ohne E-Mail-Adressen: Lehnt der
+ * Mailserver einen Empfänger ab, nennt er ihn in seiner Antwort („550 <jana@example.org>: User
+ * unknown“). Die Adresse eines Mitglieds gehört weder ins Protokoll noch auf die Seite /admin.
+ */
 function noteFailure(error: unknown): void {
-  const message = (error instanceof Error ? error.message : String(error)).slice(0, 300);
+  const message = (error instanceof Error ? error.message : String(error)).replace(/<?[^\s<>@]+@[^\s<>@]+>?/g, "<Adresse>").slice(0, 300);
   store.lastFailure = { at: Date.now(), message };
   console.error(JSON.stringify({ level: "error", msg: "mail.failed", message }));
 }
@@ -88,15 +119,25 @@ export function lastMailFailure(): MailFailure | null {
  */
 export async function sendMail(mail: Mail): Promise<MailOutcome> {
   if (!isProduction) store.lastByRecipient.set(mail.to, mail);
-  if (!env.SMTP_URL) {
+  const server = smtpServer();
+  if (!server) {
     const complete = !isProduction || env.MAIL_LOG_LINKS === "1" || env.ADMIN_EMAILS.includes(mail.to.toLowerCase());
-    if (!complete) return skipMail("SMTP_URL fehlt", "warn");
+    if (!complete) return skipMail(env.SMTP_URL ? "SMTP_URL lässt sich nicht lesen" : "SMTP_URL fehlt", "warn");
     console.info(`\n[E-Mail nicht versendet – kein SMTP eingerichtet]\nAn: ${mail.to}\nBetreff: ${mail.subject}\n\n${mail.text}\n`);
     return "logged";
   }
   try {
-    // Zeitlimits: ohne sie wartet nodemailer bis zu zehn Minuten auf einen stummen Mailserver.
-    store.transport ??= createTransport({ url: env.SMTP_URL, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 15_000 });
+    store.transport ??= createTransport({
+      url: server.href,
+      // Zeitlimits: ohne sie wartet nodemailer bis zu zehn Minuten auf einen stummen Mailserver.
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
+      // Anschluss 587 heißt „erst verbinden, dann verschlüsseln“ (STARTTLS). Im Betrieb besteht die Plattform
+      // dort darauf: Sonst gingen Zugangsdaten und Links offen hinaus, sobald jemand dem Server das Angebot
+      // unterschlägt. Andere Anschlüsse (ein Mailfänger auf dem eigenen Rechner) bleiben, wie sie sind.
+      requireTLS: isProduction && server.protocol === "smtp:" && (server.port === "587" || server.port === "") ? true : undefined,
+    });
     void store.transport
       .sendMail({
         from: env.MAIL_FROM ?? `${site.name} <no-reply@localhost>`,

@@ -106,6 +106,26 @@ describe("Was an der Einrichtung fehlt (Start des Servers, /admin)", () => {
     expect(configurationWarnings(parseEnv({ NODE_ENV: "development", SMTP_URL: complete.SMTP_URL }))).toEqual([expect.stringMatching(/^MAIL_FROM fehlt/)]);
   });
 
+  it("warnt, wenn sich SMTP_URL nicht lesen lässt – mit dem Rat zum Kodieren und ohne das Passwort zu nennen", () => {
+    const sentence = expect.stringMatching(/^SMTP_URL lässt sich nicht lesen: E-Mails werden nicht versendet\. .*# als %23, \/ als %2F, \? als %3F, @ als %40\)\.$/);
+    for (const url of ["smtps://post@thinkle.example:Sehr#Geheim/9?x@smtp.example.org:465", "smtp://user:12#Geheim@smtp.example.org:587", "smtp.example.org:587"]) {
+      const warnings = configurationWarnings(parseEnv({ ...complete, SMTP_URL: url }));
+      expect(warnings, url).toEqual([sentence]);
+      expect(warnings.join(" ")).not.toContain("Geheim");
+    }
+    // Auch beim Ausprobieren: sonst sucht man den Fehler beim Mailserver.
+    expect(configurationWarnings(parseEnv({ NODE_ENV: "development", SMTP_URL: "smtp://user:geh#eim@smtp.example.org:587", MAIL_FROM: complete.MAIL_FROM }))).toEqual([sentence]);
+    // Richtig kodiert und über 587: kein Satz.
+    expect(configurationWarnings(parseEnv({ ...complete, SMTP_URL: "smtp://benutzer:pass%23wort@smtp.example.org:587" }))).toEqual([]);
+  });
+
+  it(".env.example nennt als Beispiel den Anschluss 587, den die Server-Vermieter nicht sperren, und sagt, wann 465 richtig ist", () => {
+    const text = readFileSync(path.join(process.cwd(), ".env.example"), "utf8");
+    expect(text).toContain("# Beispiel: smtp://benutzer:passwort@smtp.example.org:587");
+    expect(text).not.toMatch(/Beispiel: smtps:/);
+    expect(text).toMatch(/Anschluss 465 – dann mit smtps:\/\/ am Anfang/);
+  });
+
   it("sagt, wenn ffmpeg fehlt – das steht nicht in der Datei .env, sondern ist eine Frage der Installation", () => {
     const sentence = expect.stringMatching(/^ffmpeg fehlt oder ist unvollständig: Audio- und Videoaufnahmen werden nicht angenommen\. .*ffmpeg und ffprobe installiert.*\.$/);
     expect(configurationWarnings(parseEnv(complete), { ffmpeg: false })).toEqual([sentence]);

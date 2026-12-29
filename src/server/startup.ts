@@ -2,6 +2,7 @@ import "server-only";
 
 import { addressLines } from "@/components/text/operator";
 import { type Env, env } from "@/lib/env";
+import { parseSmtpUrl } from "@/server/mail";
 import { ffmpegKnown } from "@/server/media/ffmpeg";
 
 /** Stand der Programme, die der Server braucht: `false` = fehlt, `null` = noch nicht geprüft. */
@@ -48,6 +49,12 @@ export function configurationWarnings(config: Env = env, tools?: ToolState): str
         : "SMTP_URL fehlt: E-Mails werden nicht versendet. Mitglieder können ihre Adresse nicht bestätigen und ihr Passwort nicht zurücksetzen; nur Nachrichten an Adressen aus ADMIN_EMAILS stehen im Protokoll des Servers.",
     );
   }
+  if (config.SMTP_URL && !parseSmtpUrl(config.SMTP_URL)) {
+    // Die Adresse selbst steht hier nicht: sie enthält das Passwort.
+    warnings.push(
+      "SMTP_URL lässt sich nicht lesen: E-Mails werden nicht versendet. Die Adresse beginnt mit smtp:// oder smtps:// und nennt den Mailserver; Sonderzeichen in Benutzername und Passwort müssen kodiert sein (# als %23, / als %2F, ? als %3F, @ als %40).",
+    );
+  }
   if (config.SMTP_URL && !config.MAIL_FROM) {
     warnings.push("MAIL_FROM fehlt: E-Mails gehen mit dem Absender „no-reply@localhost“ hinaus, den die meisten Mailserver ablehnen.");
   }
@@ -70,4 +77,14 @@ export function configurationWarnings(config: Env = env, tools?: ToolState): str
   }
   warnings.push(...toolWarnings(tools));
   return warnings;
+}
+
+/**
+ * Beendet den Serverprozess, wenn im Betrieb eine Arbeit beim Start endgültig gescheitert ist
+ * (`register()` in `src/instrumentation.ts`). Beim Entwickeln und in Tests geschieht nichts: dort
+ * steht der Fehler in der Konsole. Steht hier und nicht in `instrumentation.ts`, weil Next.js jene
+ * Datei auch für die Edge-Laufzeit übersetzt, die `process.exit` nicht kennt.
+ */
+export function stopAfterFailedStart(): void {
+  if (env.NODE_ENV === "production") process.exit(1);
 }
