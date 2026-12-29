@@ -72,7 +72,11 @@ async function recordOnPage(page: Page): Promise<void> {
 
 /**
  * Misst in der Seite, ob das Textfeld des Blatts seinen Fokus im selben Zug bekommt wie der Klick, der
- * das Blatt öffnet: Jeder Klick setzt ein Zeichen, das der nächste Zug (setTimeout 0) wieder löscht.
+ * das Blatt öffnet. Der Klick setzt ein Zeichen, bevor ihn irgendein Zuhörer der Seite sieht (am window,
+ * im Abstieg), und löscht es, sobald er verteilt ist: im letzten Zuhörer (am window, im Aufstieg), zwei
+ * Mikroaufgaben später – so viel braucht React, um zu zeichnen, was ein Zuhörer angestoßen hat.
+ * Alles Spätere zählt als „nach dem Klick“: ein Zeitgeber, eine neue Aufgabe und auch
+ * requestAnimationFrame (ein Zeichen, das erst setTimeout 0 löscht, hielte dessen Fokus noch für rechtzeitig).
  * Safari am iPhone zeigt die Tastatur nur für einen Fokus, der so – innerhalb der Berührung – kommt.
  * Vor `page.goto` aufrufen; `focusLog` liefert je Fokus im Blatt `true` (im selben Zug) oder `false`.
  */
@@ -84,12 +88,21 @@ async function watchFocusTiming(page: Page): Promise<void> {
       "click",
       () => {
         probe.inClick = true;
+        // Nur für einen Klick, den ein Zuhörer anhält (er erreicht den Aufstieg am window nicht):
+        // Das Zeichen bliebe sonst stehen, und jeder spätere Fokus gälte als rechtzeitig.
         setTimeout(() => {
           probe.inClick = false;
         }, 0);
       },
       true,
     );
+    window.addEventListener("click", () => {
+      queueMicrotask(() =>
+        queueMicrotask(() => {
+          probe.inClick = false;
+        }),
+      );
+    });
     window.addEventListener(
       "focusin",
       (event) => {
@@ -425,6 +438,58 @@ test.describe("Thinkle erstellen", () => {
     expectNoProblems(problems);
   });
 
+  test("Blatt: Lässt sich der Code des Composers nicht laden, sagt es das Blatt – die Seite darunter bleibt, der nächste Versuch öffnet ihn", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("funkloch"));
+    // Ein Funkloch gleich nach dem Laden der Seite: Der Code des Composers fehlt dann noch (das Vorwärmen
+    // beginnt erst nach 2,5 Sekunden) – und kein Skript kommt mehr an.
+    let offline = false;
+    let cut = 0;
+    await page.route("**/_next/static/**/*.js", (route) => {
+      if (!offline) return route.fallback();
+      cut += 1;
+      return route.abort("internetdisconnected");
+    });
+    await openPage(page, "/");
+    offline = true;
+
+    const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
+    const retry = sheet.getByRole("button", { name: "Noch einmal versuchen" });
+    const field = sheet.getByRole("textbox", { name: "Dein Gedanke" });
+
+    // Das Blatt bleibt offen und sagt selbst, was los ist. Früher ersetzte hier die Fehlerseite die ganze
+    // Seite – samt allem, was auf ihr getippt war.
+    await createLink(page).click();
+    await expect(sheet.getByRole("alert")).toHaveText(CONNECTION_FAILED);
+    await expect(page).toHaveTitle(/^Denkraum/);
+    await expect(page.locator("main h1")).toHaveText("Denkraum");
+    await expect(page.locator("nav[aria-label='Hauptnavigation']").first()).toBeAttached();
+
+    // Noch immer ohne Netz: Der Versuch scheitert wieder, die Meldung bleibt, der Knopf behält den Fokus.
+    const before = cut;
+    await retry.click();
+    await expect.poll(() => cut).toBeGreaterThan(before);
+    await expect(retry).not.toHaveAttribute("aria-busy", "true");
+    await expect(sheet.getByRole("alert")).toHaveText(CONNECTION_FAILED);
+    await expect(retry).toBeFocused();
+
+    // Das Netz ist zurück: Der nächste Versuch öffnet den Composer, der Fokus geht ins Feld.
+    offline = false;
+    await retry.click();
+    await expect(field).toBeFocused();
+    await expect(sheet.getByRole("alert")).toBeHidden();
+    await field.fill("Nach dem Funkloch geschrieben");
+
+    // Geschlossen und wieder geöffnet: Der Code ist jetzt da, der Text auch.
+    await sheet.getByRole("button", { name: "Schließen" }).click();
+    await page.getByRole("dialog", { name: "Verwerfen?" }).getByRole("button", { name: "Später weiterschreiben" }).click();
+    await expect(sheet).toBeHidden();
+    await createLink(page).click();
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("Nach dem Funkloch geschrieben");
+    expectNoProblems(withoutConnectionNoise(problems));
+  });
+
   test("Blatt: „Zurück“ schließt das Blatt, nicht die Seite – Geschriebenes bleibt gemerkt", async ({ page, context }) => {
     const problems = watchForProblems(page);
     await signInAs(context, uniqueName("wischend"));
@@ -665,6 +730,69 @@ test.describe("Thinkle erstellen", () => {
     expectNoProblems(problems);
   });
 
+  test("Blatt: Erlaubnisfrage noch offen, inzwischen eine Datei gewählt – „Erlauben“ startet danach keine Aufnahme, die Datei bleibt", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("erlaubnis"));
+    const deleted = watchDeletedMedia(page);
+    // Die Erlaubnisfrage des Browsers, nachgestellt: Die Frage nach dem Mikrofon bleibt offen, bis der Test „erlaubt“.
+    // (Im Test-Browser gibt es keine Frage; am Rechner sperrt sie die Seite nicht, man kann daneben weiterklicken.)
+    await page.addInitScript(() => {
+      const probe = { hold: false, allow: () => {}, asked: 0, streams: [] as MediaStream[], recorders: 0 };
+      (window as unknown as { permissionProbe: typeof probe }).permissionProbe = probe;
+      const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        probe.asked += 1;
+        if (probe.hold) await new Promise<void>((resolve) => (probe.allow = resolve));
+        const stream = await ask(constraints);
+        probe.streams.push(stream);
+        return stream;
+      };
+      const start = MediaRecorder.prototype.start;
+      MediaRecorder.prototype.start = function (this: MediaRecorder, ...args: [number?]) {
+        probe.recorders += 1;
+        start.apply(this, args);
+      };
+    });
+    type PermissionProbe = { hold: boolean; allow(): void; asked: number; streams: MediaStream[]; recorders: number };
+    const probe = <T>(read: (probe: PermissionProbe) => T) => page.evaluate(`(${read.toString()})(window.permissionProbe)`) as Promise<T>;
+    await openPage(page, "/");
+
+    await createLink(page).click();
+    const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
+    await sheet.getByRole("button", { name: "Audio", exact: true }).click();
+    await probe((p) => void (p.hold = true));
+    await sheet.getByRole("button", { name: "Aufnahme starten" }).click();
+    await expect.poll(() => probe((p) => p.asked)).toBe(1);
+    await expect(sheet.getByText("Mikrofon wird freigegeben …")).toBeVisible();
+
+    // Die Frage steht noch – da wählt die Person lieber eine Datei.
+    await sheet.locator(".mrec--audio input[type=file]").setInputFiles({ name: "ton.wav", mimeType: "audio/wav", buffer: wavTone(2) });
+    await expect(sheet.getByText("Bereit zum Teilen")).toBeVisible({ timeout: 60_000 });
+
+    // Jetzt erst „Erlauben“: Früher begann damit ungefragt eine Aufnahme und ersetzte die gewählte Datei;
+    // die hochgeladene Datei blieb auf dem Server liegen.
+    await probe((p) => {
+      p.hold = false;
+      p.allow();
+    });
+    await expect.poll(() => probe((p) => p.streams.length)).toBe(1);
+    // Das Mikrofon ist gleich wieder frei, kein Rekorder ist gestartet, die Datei liegt weiter bereit.
+    await expect.poll(() => probe((p) => p.streams.flatMap((stream) => stream.getTracks()).filter((track) => track.readyState === "live").length)).toBe(0);
+    expect(await probe((p) => p.recorders)).toBe(0);
+    await expect(sheet.getByText("Aufnahme läuft", { exact: true })).toBeHidden();
+    await expect(sheet.getByRole("button", { name: "Aufnahme stoppen" })).toBeHidden();
+    await expect(sheet.getByText("Bereit zum Teilen")).toBeVisible();
+    await expect(sheet.getByText("Andere Datei wählen")).toBeVisible();
+    expect(deleted).toEqual([]);
+
+    // Verwerfen nimmt genau diese eine Datei vom Server.
+    await sheet.getByRole("button", { name: "Schließen" }).click();
+    await page.getByRole("dialog", { name: "Verwerfen?" }).getByRole("button", { name: "Verwerfen" }).click();
+    await expect(sheet).toBeHidden();
+    await expect.poll(() => deleted.length).toBe(1);
+    expectNoProblems(problems);
+  });
+
   test("Blatt: nach dem Teilen zeigt der Strom die Thinkle, „Zurück“ führt zur Seite davor", async ({ page, context }) => {
     const problems = watchForProblems(page);
     await signInAs(context, uniqueName("teilend"));
@@ -696,6 +824,82 @@ test.describe("Thinkle erstellen", () => {
     await page.goBack();
     await expect(page).toHaveURL(/\/themen$/);
     expect(deleted).toEqual([]);
+    expectNoProblems(problems);
+  });
+
+  test("Blatt: Nach „Teilen“, „Vorwärts“ und erneutem Öffnen bleibt kein „Zurück“ ohne Wirkung", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("vorwaerts"));
+    const text = `Ein Gedanke für den Verlauf ${uniqueName("v")}`;
+    await openPage(page, "/themen");
+    await openPage(page, "/?tab=neu&ansicht=strom");
+    const onPage = await historyIndex(page);
+
+    const opener = createLink(page);
+    const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
+    const field = sheet.getByRole("textbox", { name: "Dein Gedanke" });
+
+    // „Teilen“ endet auf dem Eintrag des Blatts: Der Router schreibt dessen Zustand neu, die Marke des Blatts war danach fort.
+    await opener.click();
+    await field.fill(text);
+    await sheet.getByRole("button", { name: "Teilen" }).click();
+    await expect(sheet).toBeHidden();
+    await expect(page.locator("article").filter({ hasText: text }).first()).toBeVisible();
+    await expect.poll(() => historyIndex(page)).toBe(onPage);
+
+    // „Vorwärts“ landet auf dem alten Eintrag des Blatts (es bleibt zu). Wieder geöffnet, benutzt das Blatt
+    // ihn weiter – früher legte es einen zweiten darüber, und ein „Zurück“ blieb danach ohne Wirkung.
+    await page.goForward();
+    await expect.poll(() => historyIndex(page)).toBe(onPage + 1);
+    await expect(sheet).toBeHidden();
+    await opener.click();
+    await expect(field).toBeFocused();
+    expect(await historyIndex(page)).toBe(onPage + 1);
+
+    // Das erste „Zurück“ schließt das Blatt, das zweite führt zur Seite davor.
+    await page.goBack();
+    await expect(sheet).toBeHidden();
+    await expect(page).toHaveURL(/ansicht=strom/);
+    expect(await historyIndex(page)).toBe(onPage);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/themen$/);
+    expectNoProblems(problems);
+  });
+
+  test("Blatt: Neu geladen bei offenem Blatt – „Zurück“ führt danach gleich zur Seite davor", async ({ page, context }) => {
+    const problems = watchForProblems(page);
+    await signInAs(context, uniqueName("neugeladen"));
+    await openPage(page, "/");
+    await goToTopics(page);
+    const onPage = await historyIndex(page);
+
+    const opener = createLink(page);
+    const sheet = page.getByRole("dialog", { name: "Thinkle erstellen" });
+    const field = sheet.getByRole("textbox", { name: "Dein Gedanke" });
+    await opener.click();
+    await expect(field).toBeFocused();
+    await expect.poll(() => historyIndex(page)).toBe(onPage + 1);
+
+    // Nach dem Neuladen gibt es das Blatt nicht mehr, der Browser stünde aber noch auf dessen Eintrag:
+    // Die Seite geht einmal still zurück. Früher blieb das erste „Zurück“ der Person ohne Wirkung.
+    await reloadPage(page);
+    await expect(sheet).toBeHidden();
+    await expect.poll(() => historyIndex(page)).toBe(onPage);
+    await expect(page).toHaveURL(/\/themen$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Themen" })).toBeVisible();
+
+    // Das Blatt öffnet wie immer: ein Eintrag über der Seite, „Zurück“ schließt es.
+    await opener.click();
+    await expect(field).toBeFocused();
+    await expect.poll(() => historyIndex(page)).toBe(onPage + 1);
+    await page.goBack();
+    await expect(sheet).toBeHidden();
+    await expect(page).toHaveURL(/\/themen$/);
+    expect(await historyIndex(page)).toBe(onPage);
+
+    // Und das nächste „Zurück“ führt zur Seite davor.
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
     expectNoProblems(problems);
   });
 

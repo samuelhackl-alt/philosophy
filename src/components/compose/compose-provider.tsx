@@ -1,6 +1,5 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { type ComponentType, createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -15,6 +14,7 @@ import { useLoginPrompt } from "@/components/ui/login-prompt-dialog";
 import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
+import { CONNECTION_FAILED } from "@/lib/submit-failure";
 import type { TopicRef } from "@/server/posts/types";
 
 import type { ComposerHandle, ComposerProps, SharedThinkle } from "./composer";
@@ -30,6 +30,7 @@ export const browserHistory: HistoryPort = {
   state: () => window.history.state as unknown,
   href: () => window.location.href,
   push: (state) => window.history.pushState(state, ""),
+  replace: (state) => window.history.replaceState(state, ""),
   back: () => window.history.back(),
   forward: () => window.history.forward(),
 };
@@ -72,18 +73,18 @@ function ComposerPlaceholder() {
 // gebraucht wird (und kurz nach dem Laden der Seite schon einmal vorgewärmt).
 //
 // Ist sein Code da, steht er in `loadedComposer` – gefüllt vom Vorwärmen wie vom ersten Laden –, und
-// das Blatt zeichnet ihn beim Öffnen direkt. Über next/dynamic allein erschiene beim ersten Öffnen
-// zuerst der Platzhalter, auch wenn der Code längst geladen ist: Der Fokus ins Textfeld käme dann
-// einen Takt nach dem Tipp, der das Blatt öffnet – und Safari am iPhone zeigt für einen Fokus
-// außerhalb einer Berührung keine Tastatur. `LazyComposer` bleibt für die Zeit, in der wirklich
-// geladen wird.
+// das Blatt zeichnet ihn beim Öffnen direkt: Der Fokus ins Textfeld kommt dann im selben Zug wie der
+// Tipp, der das Blatt öffnet – Safari am iPhone zeigt für einen Fokus außerhalb einer Berührung keine
+// Tastatur. Fehlt der Code noch, lädt ihn das Blatt selbst nach (`loadCode`) und zeigt so lange den
+// Platzhalter. Nicht über next/dynamic: Ließ sich der Code nicht laden (Funkloch kurz nach dem Laden
+// der Seite, neue Version eingespielt), ersetzte dort die Fehlerseite die ganze Seite – samt allem,
+// was darauf getippt war. Ein neuer Aufruf von `loadComposer` versucht es noch einmal.
 let loadedComposer: ComponentType<ComposerProps> | null = null;
 const loadComposer = () =>
   import("./composer").then((module) => {
     loadedComposer = module.Composer;
     return module.Composer;
   });
-const LazyComposer = dynamic(loadComposer, { ssr: false, loading: ComposerPlaceholder });
 
 /**
  * Welche Form ein Klick innerhalb eines Links meint: das Element mit `data-compose-art` – oder,
@@ -103,11 +104,17 @@ type Opening = {
   query: ComposeQuery;
   reply: ReplyState;
   /**
-   * Der Composer, wenn sein Code beim Öffnen schon geladen war; sonst `null`, dann lädt
-   * `LazyComposer` ihn nach. Die Wahl gilt, solange das Blatt offen ist – ein Wechsel mittendrin
-   * baute den Composer samt Aufnahme neu auf.
+   * Der Composer, sobald sein Code da ist: gleich beim Öffnen, wenn er schon geladen war – sonst
+   * `null`, bis `loadCode` ihn für dieses Öffnen nachgeladen hat. Danach bleibt er, solange das
+   * Blatt offen ist.
    */
   ready: ComponentType<ComposerProps> | null;
+  /**
+   * Solange `ready` fehlt: "loading" – der Code wird geladen (Platzhalter) · "failed" – er ließ sich
+   * nicht laden (Meldung und „Noch einmal versuchen“) · "retrying" – ein neuer Versuch läuft, die
+   * Meldung steht noch.
+   */
+  code: "loading" | "failed" | "retrying";
 };
 
 type ComposeProviderProps = {
@@ -182,13 +189,38 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
     sheetHistory.claim();
     return () => sheetHistory.release();
   }, [isOpen, sheetHistory]);
-  useEffect(() => () => sheetHistory.dispose(), [sheetHistory]);
+  // Beim Einhängen: Wurde die Seite bei offenem Blatt (oder auf /neu mit einer Aufnahme) neu geladen,
+  // steht der Browser noch auf dessen Eintrag – einmal still zurück, sonst bliebe das nächste „Zurück“
+  // der Person ohne Wirkung.
+  useEffect(() => {
+    sheetHistory.leaveStale();
+    return () => sheetHistory.dispose();
+  }, [sheetHistory]);
 
   const loadReply = useCallback((id: number, postId: string) => {
     const settle = (reply: ReplyState) => setOpening((current) => (current && current.id === id ? { ...current, reply } : current));
     loadReplyTargetAction(postId)
       .then((target) => settle(target ? { state: "ready", target } : { state: "missing" }))
       .catch(() => settle({ state: "failed" }));
+  }, []);
+
+  // Der Code des Composers für dieses Öffnen. `from`: der Knopf „Noch einmal versuchen“ – er
+  // verschwindet, wenn der Composer erscheint; der Fokus bleibt dann im Blatt (im Textfeld oder,
+  // wie beim Öffnen, auf seinem ersten Bedienelement) und fällt nicht auf die Seite.
+  const loadCode = useCallback((id: number, from?: HTMLElement | null) => {
+    const settle = (change: Pick<Opening, "ready" | "code">) => setOpening((current) => (current && current.id === id ? { ...current, ...change } : current));
+    loadComposer().then(
+      (Composer) => {
+        const dialog = from?.closest("dialog") ?? null;
+        if (!dialog) {
+          settle({ ready: Composer, code: "loading" });
+          return;
+        }
+        flushSync(() => settle({ ready: Composer, code: "loading" }));
+        if (dialog.isConnected && !dialog.contains(document.activeElement)) dialog.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+      },
+      () => settle({ ready: null, code: "failed" }),
+    );
   }, []);
 
   const open = useCallback(
@@ -204,10 +236,11 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
       setMode(query.mode);
       setRecording(false);
       setQuestion(null);
-      setOpening({ id, query, reply: query.replyToId ? { state: "loading" } : { state: "none" }, ready: loadedComposer });
+      setOpening({ id, query, reply: query.replyToId ? { state: "loading" } : { state: "none" }, ready: loadedComposer, code: "loading" });
+      if (!loadedComposer) loadCode(id);
       if (query.replyToId) loadReply(id, query.replyToId);
     },
-    [signedIn, askLogin, loadReply],
+    [signedIn, askLogin, loadReply, loadCode],
   );
   const openFromOutside = useCallback<OpenComposer>((wish) => open(wish), [open]);
 
@@ -229,11 +262,23 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
     return () => document.removeEventListener("click", onClick, true);
   }, [signedIn, open]);
 
-  // Vorwärmen, sobald der Browser Luft hat: dann öffnet das Blatt ohne Wartezeit.
+  // Vorwärmen, sobald der Browser Luft hat: dann öffnet das Blatt ohne Wartezeit. Scheitert es
+  // (Funkloch kurz nach dem Laden der Seite), wird es einmal nachgeholt, sobald das Gerät wieder im
+  // Netz ist.
   useEffect(() => {
     if (!signedIn) return;
-    const timer = window.setTimeout(() => void loadComposer().catch(() => {}), 2500);
-    return () => window.clearTimeout(timer);
+    let gone = false;
+    const again = () => void loadComposer().catch(() => {});
+    const timer = window.setTimeout(() => {
+      void loadComposer().catch(() => {
+        if (!gone) window.addEventListener("online", again, { once: true });
+      });
+    }, 2500);
+    return () => {
+      gone = true;
+      window.clearTimeout(timer);
+      window.removeEventListener("online", again);
+    };
   }, [signedIn]);
 
   // Die Form wechselt nicht, solange eine Aufnahme läuft. Der Umschalter erfährt davon erst einen
@@ -270,8 +315,8 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
   // Ohne Inhalt oder nur mit Text geht das Blatt zu (Text bleibt gemerkt); mit einer Aufnahme
   // bleibt es offen, kehrt auf seinen Eintrag zurück und fragt „Verwerfen?“. Ist „Teilen“ gerade
   // unterwegs, kehrt es ebenfalls zurück – ohne Frage.
+  // (Auch für Gäste: Der stille Schritt nach dem Neuladen – oben – meldet sich hier zurück.)
   useEffect(() => {
-    if (!signedIn) return;
     const onPopState = () => {
       const pop = sheetHistory.popped();
       if (pop === "own" || pop === "other") return;
@@ -288,7 +333,7 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [signedIn, sheetHistory, closeFromQuestion]);
+  }, [sheetHistory, closeFromQuestion]);
 
   const onShared = useCallback(
     (shared: SharedThinkle) => {
@@ -308,8 +353,28 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
   let body: ReactNode = null;
   if (opening) {
     const { reply, query } = opening;
-    if (reply.state === "loading") {
-      body = <ComposerPlaceholder />;
+    if (!opening.ready && opening.code !== "loading") {
+      const retrying = opening.code === "retrying";
+      body = (
+        <div className="composer composer--sheet composer--failed">
+          <Notice tone="error">{CONNECTION_FAILED}</Notice>
+          <Button
+            variant="secondary"
+            icon="neu"
+            busy={retrying}
+            onClick={(event) => {
+              if (retrying) return;
+              // Ein Gespräch, das im selben Funkloch nicht kam, gleich mit.
+              const again = reply.state === "failed" && query.replyToId ? query.replyToId : null;
+              setOpening({ ...opening, code: "retrying", reply: again ? { state: "loading" } : reply });
+              loadCode(opening.id, event.currentTarget);
+              if (again) loadReply(opening.id, again);
+            }}
+          >
+            Noch einmal versuchen
+          </Button>
+        </div>
+      );
     } else if (reply.state === "failed") {
       body = (
         <div className="composer composer--sheet composer--failed">
@@ -327,9 +392,11 @@ export function ComposeProvider({ viewer, topics, ownTopicIds, children }: Compo
           </Button>
         </div>
       );
+    } else if (reply.state === "loading" || !opening.ready) {
+      body = <ComposerPlaceholder />;
     } else {
       const replyTo = reply.state === "ready" ? reply.target : null;
-      const ComposerView = opening.ready ?? LazyComposer;
+      const ComposerView = opening.ready;
       body = (
         <ComposerView
           key={opening.id}

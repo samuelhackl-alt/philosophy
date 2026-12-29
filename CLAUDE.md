@@ -186,7 +186,9 @@ einem Formular, das die Seite verlässt (`data-leaves-page`, heute „Abmelden�
 (`ComposerHandle.sharing()`), schließt nichts und nichts fragt: Was man danach sieht, ist das Ergebnis der Anfrage.
 Der Code des Composers wird nachgeladen und nach 2,5 s vorgewärmt (`loadedComposer` in `compose-provider.tsx`);
 ist er da, zeichnet ihn das Blatt im selben Zug wie der Tipp, der es öffnet – nur ein Fokus innerhalb der
-Berührung holt in Safari am iPhone auch die Tastatur.
+Berührung holt in Safari am iPhone auch die Tastatur. Das Blatt lädt ihn selbst (`loadCode`), nicht über
+next/dynamic: Scheitert das Laden (Funkloch, neue Version eingespielt), steht die Meldung mit „Noch einmal
+versuchen“ im Blatt – sonst ersetzte die Fehlerseite die ganze Seite.
 
 **Essays.** Schreiben `@/components/editor/*`: `EssayEditor`, `StartEssayForm` („Neuen Essay
 beginnen“ – legt erst beim Absenden etwas an), `EssayRow`, `DeleteEssayButton`. Lesen

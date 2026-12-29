@@ -333,6 +333,9 @@ function fakeHistory(start = "https://thinkle.example/themen") {
       stack = [...stack.slice(0, index + 1), { href: stack[index]?.href ?? "", state }];
       index += 1;
     },
+    replace: (state) => {
+      stack = stack.map((item, at) => (at === index ? { href: item.href, state } : item));
+    },
     back: () => void queue.push(-1),
     forward: () => void queue.push(1),
   };
@@ -360,6 +363,11 @@ function fakeHistory(start = "https://thinkle.example/themen") {
       stack = [...stack.slice(0, index + 1), { href, state: null }];
       index += 1;
     },
+    /** Der Router schreibt den Zustand des aktuellen Eintrags neu (nach einer Server Action): Fremdes darin ist danach fort. */
+    overwrite: (state: Record<string, unknown>) => {
+      stack = stack.map((item, at) => (at === index ? { href: item.href, state } : item));
+    },
+    states: () => stack.map((item) => item.state),
     hrefs: () => stack.map((item) => item.href.replace("https://thinkle.example", "")),
     marks: () => stack.map((item) => (typeof item.state === "object" && item.state !== null && SHEET_MARK in item.state ? "Blatt" : "Seite")),
     index: () => index,
@@ -496,14 +504,124 @@ describe("Der Verlaufseintrag des Blatts", () => {
       const after = vi.fn();
       sheet.release(after);
       expect(after).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(5000);
+      vi.advanceTimersByTime(1600);
       expect(after).toHaveBeenCalledTimes(1);
+      // Zehn Sekunden lang gilt ein popstate noch als das verspätete des eigenen Schritts (nächster Fall).
       // Danach zählt ein „Zurück“ wieder als das der Person.
+      vi.advanceTimersByTime(10_000);
       sheet.claim();
       expect(sheet.popped()).toBe("left");
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("hält das verspätete popstate des eigenen Schritts nicht für ein „Zurück“ der Person", () => {
+    vi.useFakeTimers();
+    try {
+      const { browser, sheet, pops } = setup();
+      sheet.claim();
+      sheet.release();
+      // Die Frist ist vorbei, der Browser hat sich noch nicht bewegt (voll ausgelasteter Rechner) – da geht das Blatt wieder auf.
+      vi.advanceTimersByTime(1600);
+      sheet.claim();
+      // Jetzt erst kommt das popstate des eigenen Zurück: Das Blatt bleibt offen und hat seinen Eintrag oben.
+      browser.arrive();
+      expect(pops).toEqual(["own"]);
+      expect(browser.marks()[browser.index()]).toBe("Blatt");
+      // „Zurück“ der Person trifft danach das Blatt – und landet auf der Seite darunter.
+      browser.user(-1);
+      expect(pops).toEqual(["own", "left"]);
+      expect(browser.index()).toBe(1);
+      expect(browser.marks()[browser.index()]).toBe("Seite");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("geht nicht eine Seite zu weit zurück, wenn das Blatt vor dem verspäteten popstate wieder auf- und zugeht", () => {
+    vi.useFakeTimers();
+    try {
+      const { browser, sheet, pops } = setup();
+      sheet.claim();
+      sheet.release();
+      vi.advanceTimersByTime(1600);
+      // Wieder geöffnet und gleich geschlossen: ein zweites eigenes Zurück, während das erste noch aussteht.
+      sheet.claim();
+      const after = vi.fn();
+      sheet.release(after);
+      browser.arrive();
+      expect(pops).toEqual(["own", "own"]);
+      expect(after).toHaveBeenCalledTimes(1);
+      // Beide Schritte zusammen enden auf der Seite unter dem Blatt, nicht auf der davor.
+      expect(browser.index()).toBe(1);
+      expect(browser.hrefs()[browser.index()]).toBe("/themen");
+      expect(browser.marks()[browser.index()]).toBe("Seite");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("setzt die Marke vor dem eigenen Zurück neu: nach „Teilen“ und „Vorwärts“ entsteht kein zweiter Eintrag", () => {
+    const { browser, sheet, pops } = setup();
+    sheet.claim();
+    // Die Server Action von „Teilen“ endet auf dem Eintrag des Blatts: Der Router schreibt dessen Zustand neu.
+    browser.overwrite({ __NA: true });
+    expect(browser.marks()).toEqual(["Seite", "Seite", "Seite"]);
+    sheet.release();
+    browser.arrive();
+    expect(browser.index()).toBe(1);
+    // Der verlassene Eintrag trägt die Marke wieder – und was der Router hineingeschrieben hat.
+    expect(browser.marks()).toEqual(["Seite", "Seite", "Blatt"]);
+    expect(browser.states()[2]).toEqual({ __NA: true, [SHEET_MARK]: true });
+    // „Vorwärts“, wieder öffnen: derselbe Eintrag. Zweimal „Zurück“ führt danach zur Seite davor.
+    browser.user(1);
+    sheet.claim();
+    expect(browser.hrefs()).toEqual(["/", "/themen", "/themen"]);
+    browser.user(-1);
+    expect(pops).toEqual(["own", "other", "left"]);
+    sheet.release();
+    browser.arrive();
+    expect(browser.index()).toBe(1);
+  });
+
+  it("geht nach dem Neuladen bei offenem Blatt einmal still vom alten Eintrag zurück", () => {
+    const browser = fakeHistory();
+    createSheetHistory(browser.port).claim();
+    expect(browser.index()).toBe(2);
+    // Neu geladen: dieselbe Stelle im Verlauf, die Marke steht noch – aber kein Blatt ist offen.
+    const sheet = createSheetHistory(browser.port);
+    const pops: string[] = [];
+    browser.onPop(() => void pops.push(sheet.popped()));
+    sheet.leaveStale();
+    // Beim Entwickeln laufen Effekte zweimal: Es bleibt bei einem Schritt.
+    sheet.leaveStale();
+    browser.arrive();
+    expect(browser.index()).toBe(1);
+    expect(pops).toEqual(["own"]);
+    // Auf einer gewöhnlichen Seite geschieht nichts.
+    sheet.leaveStale();
+    browser.arrive();
+    expect(browser.index()).toBe(1);
+    expect(pops).toEqual(["own"]);
+  });
+
+  it("wartet mit dem Öffnen, bis der stille Schritt nach dem Neuladen geschehen ist", () => {
+    const browser = fakeHistory();
+    createSheetHistory(browser.port).claim();
+    const sheet = createSheetHistory(browser.port);
+    const pops: string[] = [];
+    browser.onPop(() => void pops.push(sheet.popped()));
+    sheet.leaveStale();
+    // Ein Tipp auf „+“, bevor der Browser zurück ist: Das eigene Zurück darf das Blatt nicht gleich wieder schließen.
+    sheet.claim();
+    browser.arrive();
+    expect(pops).toEqual(["own"]);
+    expect(browser.hrefs()).toEqual(["/", "/themen", "/themen"]);
+    expect(browser.marks()).toEqual(["Seite", "Seite", "Blatt"]);
+    expect(browser.index()).toBe(2);
+    browser.user(-1);
+    expect(pops).toEqual(["own", "left"]);
   });
 });
 

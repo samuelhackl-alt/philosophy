@@ -151,6 +151,10 @@ export function useRecorder(kind: MediaKind, { onChange, ref, previewRef }: { on
 
   const accept = useCallback(
     (next: LocalTake) => {
+      // Liegt schon eine frühere Aufnahme auf dem Server, tritt die neue an ihre Stelle: Die alte teilt
+      // niemand mehr – gleich löschen, statt sie bis zur Hausarbeit liegen zu lassen.
+      const { mediaId } = uploadRef.current;
+      if (mediaId) discardRecording(mediaId);
       releaseTake();
       takeRef.current = next;
       setTake(next);

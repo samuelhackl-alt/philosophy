@@ -108,6 +108,8 @@ export function useCapture({ kind, previewRef, onTake }: UseCaptureOptions) {
 
   const phaseRef = useRef<CapturePhase>("idle");
   const mountedRef = useRef(true);
+  /** Zählt die Fragen nach Mikrofon und Kamera – und jedes Abbrechen: Eine Antwort gilt nur, solange ihre Zahl noch stimmt. */
+  const requestRef = useRef(0);
   const streamRef = useRef<MediaStream | null>(null);
   const meterRef = useRef<LevelMeter | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -340,6 +342,11 @@ export function useCapture({ kind, previewRef, onTake }: UseCaptureOptions) {
       // Immer nur eine Aufnahme zugleich (iOS kann keine zwei): die vorige zuerst freigeben.
       release();
       setPhase("requesting");
+      // Die Erlaubnisfrage des Browsers kann lange offen stehen. Wurde inzwischen abgebrochen (eine Datei
+      // gewählt, die Form gewechselt, das Blatt geschlossen), gilt ihre Antwort nicht mehr: Sonst begänne
+      // mit „Erlauben“ ungefragt eine Aufnahme – über der gewählten Datei.
+      const request = ++requestRef.current;
+      const outdated = () => !mountedRef.current || request !== requestRef.current;
 
       let acquired: MediaStream;
       try {
@@ -348,13 +355,13 @@ export function useCapture({ kind, previewRef, onTake }: UseCaptureOptions) {
         );
       } catch (error) {
         void context?.close().catch(() => {});
-        if (!mountedRef.current) return false;
+        if (outdated()) return false;
         setProblem(describeCaptureError(error, kind));
         setPhase("idle");
         return false;
       }
 
-      if (!mountedRef.current) {
+      if (outdated()) {
         stopTracks(acquired);
         void context?.close().catch(() => {});
         return false;
@@ -417,6 +424,7 @@ export function useCapture({ kind, previewRef, onTake }: UseCaptureOptions) {
 
   /** Bricht ab, was gerade läuft (Vorschau oder Aufnahme), ohne eine Aufnahme zu liefern. */
   const cancel = useCallback(() => {
+    requestRef.current += 1;
     discardRef.current = true;
     const recorder = recorderRef.current;
     recorderRef.current = null;
