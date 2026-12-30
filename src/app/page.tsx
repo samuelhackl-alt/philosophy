@@ -6,7 +6,7 @@ import { loadStreamPage } from "@/app/_actions/stream";
 import { BubbleField } from "@/components/bubbles/bubble-field";
 import { toBubbleItems } from "@/components/bubbles/item";
 import { type DenkraumView, VIEW_COOKIE, parseView } from "@/components/bubbles/view";
-import { DenkraumViewProvider, FieldSpace, ViewSwitch } from "@/components/bubbles/view-switch";
+import { BubbleViewNote, DenkraumViewProvider, FieldSpace, ViewSwitch } from "@/components/bubbles/view-switch";
 import { EssayMini } from "@/components/post/essay-mini";
 import { PostList } from "@/components/post/post-list";
 import { Page, SideBlock } from "@/components/shell/page";
@@ -215,11 +215,11 @@ export default async function HomePage({ searchParams }: HomeProps) {
 
         <div className="viewbar">
           <ViewSwitch hrefs={{ blasen: homeHref({ tab: explicitTab, view: "blasen" }), strom: homeHref({ tab: explicitTab, view: "strom" }) }} />
-          <p className="viewbar__note">
+          <BubbleViewNote className="viewbar__note">
             Je mehr Resonanz,
             <br />
             desto größer die Blase.
-          </p>
+          </BubbleViewNote>
         </div>
 
         {quietHome ? (

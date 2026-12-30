@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { actionAnswered, cardHeads, insertCardHeads, openPage, reloadPage, seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
+import { actionAnswered, cardHeads, insertCardHeads, openPage, reloadPage, seedDemoContent, sidewaysOverflow, signInAs, uniqueName, watchForProblems } from "./support";
 
 /**
  * Bibliothek, Mitteilungen, Suche und Schnellsuche: einen Beitrag merken, wiederfinden und
@@ -203,7 +203,7 @@ test("Treffer der Suche am Telefon: im Kopf liegt nichts übereinander – auch 
         expect(head.kindLabel, where).toBe(head.kind);
         if (head.name === name) expect(head.nameShown, where).toBeGreaterThanOrEqual(whole ? name.length : 8);
       }
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width} px „${query}“: die Seite rollt seitwärts`).toBe(true);
+      expect(await sidewaysOverflow(page), `${width} px „${query}“: die Seite rollt seitwärts`).toBe(0);
     }
   }
   // Wo Platz ist, steht jedes Kennzeichen ausgeschrieben da.

@@ -536,6 +536,8 @@
   min-width: 0;
   margin: 0;
   display: grid;
+  /* die Spalte darf schmaler werden als das längste Wort: ein Name ohne Leerzeichen bricht um */
+  grid-template-columns: minmax(0, 1fr);
   gap: 3px;
 }
 .re__label {
@@ -689,8 +691,10 @@ body:has(.composer--page .composer__msg .notice) {
     border-top: 0;
     background: none;
   }
-  /* nichts ist angedockt: unten bleibt nur der sichere Rand (wie auf jeder Seite ohne Tab-Leiste) */
-  body:has(.composer--page .composer__dock) {
+  /* nichts ist angedockt: unten bleibt nur der sichere Rand (wie auf jeder Seite ohne Tab-Leiste) –
+     auch mit einer Meldung im Formular (deren Regel oben wöge sonst schwerer und ließe 177 px frei) */
+  body:has(.composer--page .composer__dock),
+  body:has(.composer--page .composer__msg .notice) {
     --dock: env(safe-area-inset-bottom, 0px);
   }
   .composer--page .composer__foot {

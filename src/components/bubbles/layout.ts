@@ -384,8 +384,19 @@ export type LensLine = {
   room: number;
   /** die Zeile endet mit einem Trennstrich: das Wort läuft in der nächsten Zeile weiter */
   hyphenated?: boolean;
+  /** die Zeile endet mitten in einer Adresse – ohne Trennstrich läuft sie in der nächsten Zeile weiter */
+  joined?: boolean;
+  /** am Zeilenende steht der Anfang eines Wortes, das in keine Zeile passt: vor „…“ darf es unvollständig bleiben */
+  oversize?: boolean;
 };
-export type LensResult = { lines: LensLine[]; shown: number; cut: boolean };
+export type LensResult = {
+  lines: LensLine[];
+  /** wie viele Wörter zu lesen sind; ein mitten im Wort gekürztes zählt mit seinem Anteil */
+  shown: number;
+  cut: boolean;
+  /** gekürzt wurde mitten in einem Wort: die Auslassungspunkte stehen ohne Abstand („Donaudampf…“) */
+  tight?: boolean;
+};
 
 const ELLIPSIS = "\u00a0…";
 
@@ -423,30 +434,104 @@ export function softBreaks(word: string): number[] {
 }
 
 /**
+ * Weitere Trennstellen für den Notfall – ein Wort, das in keine Zeile passt: nach einem Vokal,
+ * vor einem einzelnen Konsonanten (oder „ch“, „sch“, „ck“ …), dem ein Vokal folgt
+ * („Grundglei-chungen“, „Verei-nigung“). An einer Wortfuge kann das danebenliegen
+ * („Hau-saufgabe“) – deshalb nur dort, wo sonst vom Gedanken nichts zu lesen wäre.
+ */
+export function looseBreaks(word: string): number[] {
+  const chars = Array.from(word);
+  const isVowel = (char: string | undefined) => isLetter(char) && !isConsonant(char);
+  const points: number[] = [];
+  for (let index = 3; index <= chars.length - 3; index++) {
+    if (!isVowel(chars[index - 1]) || !isConsonant(chars[index])) continue;
+    const three = chars.slice(index, index + 3).join("").toLowerCase();
+    const sound = three === "sch" ? 3 : UNBREAKABLE.has(three.slice(0, 2)) ? 2 : 1;
+    if (isVowel(chars[index + sound])) points.push(index);
+  }
+  return points;
+}
+
+/** Zeichen, nach denen eine Adresse umbrechen darf. */
+const SEPARATORS = "/.?&=_-:#%+@~";
+/** Jedes Stück eines gebrochenen Wortes hat mindestens so viele Zeichen. */
+const MIN_PIECE = 2;
+
+/** Adresse, Kennung, etwas mit Ziffern: hier wäre ein Trennstrich falsch, er sähe aus wie ein Teil davon. */
+function isTechnical(word: string): boolean {
+  return /[/\\@_=&#%]|\d|\p{L}\.\p{L}/u.test(word);
+}
+
+/**
+ * Der Notfall: `word` passt in keine Zeile und beginnt eine Zeile der Breite `room`. Wo bricht es?
+ * Ein Wort an einer Silbenfuge, wenn die Zeile dabei nicht halb leer bleibt, sonst nach so vielen
+ * Zeichen, wie passen – mit Trennstrich. Eine Adresse nach einem ihrer Trennzeichen, ohne Strich.
+ */
+function forcedBreak(word: string, room: number, font: string, measure: Measure): { at: number; hyphen: boolean } | null {
+  const chars = Array.from(word);
+  const head = (at: number, hyphen: boolean) => measure(chars.slice(0, at).join("") + (hyphen ? "-" : ""), font);
+  // Wie viele Zeichen fasst die Zeile? Die Breite wächst mit der Länge: Suche durch Halbieren.
+  let limit = 0;
+  let high = chars.length - MIN_PIECE;
+  while (limit < high) {
+    const middle = Math.ceil((limit + high) / 2);
+    if (head(middle, false) <= room) limit = middle;
+    else high = middle - 1;
+  }
+  if (limit < MIN_PIECE) return null;
+  if (isTechnical(word)) {
+    for (let at = limit; at >= Math.max(MIN_PIECE, limit / 2); at--) {
+      if (SEPARATORS.includes(chars[at - 1]!)) return { at, hyphen: false };
+    }
+    return { at: limit, hyphen: false };
+  }
+  const joints = [...new Set([...softBreaks(word), ...looseBreaks(word)])].sort((a, b) => b - a);
+  const joint = joints.find((at) => at <= limit && at >= limit / 2 && head(at, true) <= room);
+  if (joint !== undefined) return { at: joint, hyphen: true };
+  for (let at = limit; at >= MIN_PIECE; at--) {
+    const hyphen = isLetter(chars[at - 1]) && isLetter(chars[at]);
+    if (hyphen && UNBREAKABLE.has((chars[at - 1]! + chars[at]!).toLowerCase())) continue;
+    if (head(at, hyphen) <= room) return { at, hyphen };
+  }
+  return null;
+}
+
+/**
  * Setzt Wörter in Zeilen vorgegebener Breiten. Ein Wort, das in keine Zeile passt, wird wenn
  * möglich getrennt. Passt nicht alles, wird – wenn erlaubt – die letzte Zeile gekürzt und
  * bekommt „…“; sonst ist die Antwort null.
+ *
+ * `breakAnywhere`: Ein Wort, das breiter ist als jede Zeile und sich an den vorsichtigen Stellen
+ * nicht trennen lässt (eine Adresse, ein Wort aus sechzig Buchstaben), bricht dann trotzdem
+ * (siehe `forcedBreak`) – sonst endete der Text vor ihm, und begänne er damit, stünde gar nichts da.
  */
-export function lensLines(words: string[], font: string, widths: number[], allowCut: boolean, measure: Measure): LensResult | null {
+export function lensLines(words: string[], font: string, widths: number[], allowCut: boolean, measure: Measure, breakAnywhere = false): LensResult | null {
   const space = measure(" ", font);
   const ellipsis = measure(ELLIPSIS, font);
+  const widest = Math.max(0, ...widths);
   const queue = [...words];
   const lines: LensLine[] = [];
   let index = 0;
   let stuck = false;
+  // Vom Wort an der Stelle `index`: wie viele Zeichen schon in früheren Zeilen stehen – und ob es in keine Zeile passt.
+  let placed = 0;
+  let oversize = false;
   for (let line = 0; line < widths.length && index < queue.length; line++) {
     const room = widths[line]!;
     const current: string[] = [];
     let width = 0;
     let hyphenated = false;
+    let joined = false;
     while (index < queue.length) {
       const word = queue[index]!;
       const wordWidth = measure(word, font);
+      if (placed === 0) oversize = wordWidth > widest;
       const next = current.length ? width + space + wordWidth : wordWidth;
       if (next <= room) {
         current.push(word);
         width = next;
         index++;
+        placed = 0;
         continue;
       }
       // Passt das Wort auch in die nächste Zeile nicht, hilft nur Trennen.
@@ -454,15 +539,22 @@ export function lensLines(words: string[], font: string, widths: number[], allow
       if (wordWidth > nextRoom || current.length === 0) {
         const chars = Array.from(word);
         const before = current.length ? width + space : 0;
-        const point = softBreaks(word)
-          .reverse()
-          .find((at) => before + measure(`${chars.slice(0, at).join("")}-`, font) <= room);
-        if (point !== undefined) {
-          const head = `${chars.slice(0, point).join("")}-`;
+        let point: { at: number; hyphen: boolean } | null = null;
+        if (breakAnywhere && current.length === 0 && wordWidth > widest) point = forcedBreak(word, room, font, measure);
+        if (!point) {
+          const at = softBreaks(word)
+            .reverse()
+            .find((candidate) => before + measure(`${chars.slice(0, candidate).join("")}-`, font) <= room);
+          if (at !== undefined) point = { at, hyphen: true };
+        }
+        if (point) {
+          const head = chars.slice(0, point.at).join("") + (point.hyphen ? "-" : "");
           current.push(head);
           width = before + measure(head, font);
-          queue[index] = chars.slice(point).join("");
-          hyphenated = true;
+          queue[index] = chars.slice(point.at).join("");
+          placed += point.at;
+          hyphenated = point.hyphen;
+          joined = !point.hyphen;
         }
       }
       break;
@@ -472,24 +564,47 @@ export function lensLines(words: string[], font: string, widths: number[], allow
       stuck = true;
       break;
     }
-    lines.push({ words: current, width, room, hyphenated });
+    lines.push({ words: current, width, room, hyphenated, joined, oversize: (hyphenated || joined) && oversize });
   }
   if (lines.length === 0) return null;
   const cut = stuck || index < queue.length;
+  let shown = index;
+  let tight = false;
   if (cut) {
     if (!allowCut) return null;
     const last = lines[lines.length - 1]!;
-    // Vor dem „…“ steht kein halbes Wort.
-    while (last.words.length && (last.words[last.words.length - 1]!.endsWith("-") || measure(last.words.join(" "), font) + ellipsis > last.room)) {
-      last.words.pop();
-      index--;
+    if (last.oversize) {
+      // Die Zeile endet mit dem Anfang eines Wortes, das in keine Zeile passt: Es bricht hier mit „…“ ab –
+      // ein ganzes Wort davor gibt es womöglich gar nicht.
+      const head = last.words.pop()!;
+      const chars = Array.from(last.hyphenated ? head.slice(0, -1) : head);
+      const dropped = chars.length;
+      const lead = last.words.length ? `${last.words.join(" ")} ` : "";
+      while (chars.length > 1 && measure(`${lead}${chars.join("")}…`, font) > last.room) chars.pop();
+      const closed = `${lead}${chars.join("")}…`;
+      if (measure(closed, font) <= last.room) {
+        last.words.push(chars.join(""));
+        last.width = measure(closed, font);
+        tight = true;
+        const visible = placed - (dropped - chars.length);
+        shown = index + visible / (placed + Array.from(queue[index] ?? "").length);
+      }
+    }
+    if (!tight) {
+      // Vor dem „…“ steht kein halbes Wort.
+      while (last.words.length && (last.words[last.words.length - 1]!.endsWith("-") || measure(last.words.join(" "), font) + ellipsis > last.room)) {
+        last.words.pop();
+        index--;
+      }
+      if (last.words.length === 0) return null;
+      last.words[last.words.length - 1] = last.words[last.words.length - 1]!.replace(/[,;:–]$/, "");
+      last.width = measure(last.words.join(" "), font) + ellipsis;
+      shown = index;
     }
     last.hyphenated = false;
-    if (last.words.length === 0) return null;
-    last.words[last.words.length - 1] = last.words[last.words.length - 1]!.replace(/[,;:–]$/, "");
-    last.width = measure(last.words.join(" "), font) + ellipsis;
+    last.joined = false;
   }
-  return { lines, shown: index, cut };
+  return { lines, shown, cut, tight };
 }
 
 export type BubbleContent = {
@@ -526,6 +641,8 @@ export type BubbleFit = {
   lines: string[];
   /** je Zeile: endet sie mit einem Trennstrich, weil das Wort in der nächsten weiterläuft? */
   hyphenated: boolean[];
+  /** je Zeile: läuft sie ohne Trennstrich und ohne Leerzeichen in die nächste (Adresse)? */
+  joined: boolean[];
   cut: boolean;
 };
 
@@ -537,6 +654,9 @@ export type BubbleFit = {
  * zwei Zeilen des Gedankens, fällt zuerst das Beiwerk weg – erst der Anfangsbuchstabe des
  * Vornamens, dann die Dauer, dann der Name: der Gedanke selbst bleibt lesbar. Wer geschrieben
  * hat, steht weiter in der Beschriftung der Blase (`bubbleName`).
+ *
+ * Eine Blase bleibt nie leer: Ein Wort, das in keine Zeile passt, bricht an beliebiger Stelle,
+ * statt den Text vor sich zu beenden; und hat gar kein Wort Platz, steht wenigstens der Name da.
  */
 export function fitBubble(r: number, content: BubbleContent, fonts: BubbleFonts, measure: Measure): BubbleFit {
   const inner = r - Math.max(7, r * 0.145);
@@ -573,7 +693,7 @@ export function fitBubble(r: number, content: BubbleContent, fonts: BubbleFonts,
       }
       const widths: number[] = [];
       for (let line = 0; line < count; line++) widths.push(chordAt(inner, y + line * lineHeight, y + (line + 1) * lineHeight) - 2);
-      const result = lensLines(words, textFont, widths, true, measure);
+      const result = lensLines(words, textFont, widths, true, measure, true);
       if (!result) continue;
       const last = result.lines[result.lines.length - 1]!;
       // Ein einzelnes kurzes Wort vor dem „…“ sieht verloren aus: lieber eine Zeile weniger.
@@ -608,24 +728,38 @@ export function fitBubble(r: number, content: BubbleContent, fonts: BubbleFonts,
     if (!chosen || result.shown > chosen.result.shown) chosen = { who: variant.who, label: variant.label, result };
   }
 
-  const lines = chosen
-    ? chosen.result.lines.map((line, index) => line.words.join(" ") + (chosen!.result.cut && index === chosen!.result.lines.length - 1 ? ELLIPSIS : ""))
-    : [];
+  // Kein Wort hat Platz (leerer Text, winzige Blase): dann steht wenigstens da, von wem es ist.
+  let alone: { who: string; label: boolean } | null = null;
+  if (!chosen) {
+    alone =
+      variants.find((variant) => {
+        if (!variant.who) return false;
+        const whoWidth = measure(variant.who, whoFont) + whoSize * 0.012 * variant.who.length + 2;
+        const height = whoLineHeight + (mediaHeight ? whoGap + mediaHeight : 0);
+        if (height > 2 * inner * 0.94 || chordAt(inner, -height / 2, -height / 2 + whoLineHeight) < whoWidth) return false;
+        const mediaWidth = content.media ? glyphWidth + (variant.label ? labelWidth : 0) + 2 : 0;
+        return !mediaHeight || chordAt(inner, height / 2 - mediaHeight, height / 2) >= mediaWidth;
+      }) ?? null;
+  }
+
+  const result = chosen ? chosen.result : null;
+  const lines = result ? result.lines.map((line, index) => line.words.join(" ") + (result.cut && index === result.lines.length - 1 ? (result.tight ? "…" : ELLIPSIS) : "")) : [];
   return {
     textSize,
     lineHeight,
-    who: chosen ? chosen.who : "",
+    who: chosen ? chosen.who : alone ? alone.who : "",
     whoSize,
     whoLineHeight,
     whoGap,
     mediaHeight,
     mediaGap,
     mediaSize,
-    mediaLabel: chosen ? chosen.label : false,
+    mediaLabel: chosen ? chosen.label : alone ? alone.label : false,
     bars,
     lines,
-    hyphenated: chosen ? chosen.result.lines.map((line) => line.hyphenated === true) : [],
-    cut: chosen ? chosen.result.cut : words.length > 0,
+    hyphenated: result ? result.lines.map((line) => line.hyphenated === true) : [],
+    joined: result ? result.lines.map((line) => line.joined === true) : [],
+    cut: result ? result.cut : words.length > 0,
   };
 }
 

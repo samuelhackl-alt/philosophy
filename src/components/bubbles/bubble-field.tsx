@@ -376,6 +376,7 @@ const EMPTY_FIT: BubbleFit = {
   bars: 11,
   lines: [],
   hyphenated: [],
+  joined: [],
   cut: false,
 };
 
@@ -437,13 +438,15 @@ function Bubble({ item, index, fit }: { item: BubbleItem; index: number; fit: Bu
           {fit ? (
             fit.lines.map((line, lineIndex) => {
               // Ein getrenntes Wort: der Trennstrich kommt aus dem Stylesheet, damit das Wort im Text ganz bleibt.
+              // Eine Adresse läuft ohne Strich weiter – auch zwischen ihren Zeilen steht kein Leerzeichen.
               const hyphenated = fit.hyphenated[lineIndex] === true;
+              const runsOn = hyphenated || fit.joined[lineIndex] === true;
               return (
                 <Fragment key={lineIndex}>
                   <span className={cx("bubble__ln", hyphenated && "bubble__ln--hy")} style={{ fontSize: fit.textSize, lineHeight: `${fit.lineHeight}px` }}>
                     {hyphenated ? line.slice(0, -1) : line}
                   </span>
-                  {hyphenated ? null : " "}
+                  {runsOn ? null : " "}
                 </Fragment>
               );
             })

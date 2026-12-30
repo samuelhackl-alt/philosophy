@@ -369,7 +369,8 @@ a.post__age {
 .essaymini {
   position: relative;
   display: grid;
-  grid-template-columns: 92px 1fr;
+  /* die Textspalte darf schmaler werden als ihr längstes Wort: ein Titel ohne Leerzeichen bricht um */
+  grid-template-columns: 92px minmax(0, 1fr);
   gap: 16px;
   align-items: center;
   color: var(--ink);

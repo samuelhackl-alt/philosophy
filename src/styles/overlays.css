@@ -303,6 +303,10 @@ dialog.overlay[data-reshown] .overlay__scrim {
   gap: 10px;
   padding: 8px 12px 10px;
 }
+/* Name und Kennung neben dem Bild: Ein Name ohne Leerzeichen bricht um, statt das Menü zu verbreitern. */
+.menu__head > div {
+  min-width: 0;
+}
 .menu__name {
   display: block;
   font: 600 var(--t-s4) / 1.25 var(--font-ui);

@@ -494,6 +494,7 @@ body:has(.page--essay) {
 /* Herkunft: die Thinkle, aus der der Essay gewachsen ist */
 .origin {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: 18px;
   padding: 28px 0 22px;
@@ -510,9 +511,16 @@ body:has(.page--essay) {
 }
 .origin__text {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: 4px;
   min-width: 0;
+}
+/* Mittig gesetzt richtet sich jede Zeile nach ihrem längsten Wort: Ein Name oder Gedanke ohne
+   Leerzeichen bricht um, statt die Seite zu verbreitern. */
+.origin__text > * {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .origin__title {
   margin: 0;

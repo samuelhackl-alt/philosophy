@@ -106,6 +106,9 @@
   min-height: var(--tap);
   margin: -12px 0;
   color: var(--ink);
+  /* ein Name ohne Leerzeichen bricht um, statt die Seite zu verbreitern */
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .modperson b {
   font-weight: 600;
@@ -361,6 +364,8 @@
 .modtopic,
 .modaccount {
   display: grid;
+  /* die Spalte darf schmaler werden als ihr längstes Wort (Beschreibung ohne Leerzeichen) */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-3);
 }
 .modtopic__name a,
@@ -507,12 +512,15 @@
 }
 
 /* ---------- Rückfrage ---------- */
+/* Die Rückfrage nennt Namen und Gründe: Ihre Spalte darf schmaler werden als das längste Wort. */
 .modconfirm {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-4);
 }
 .modconfirm__text {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-3);
   color: var(--ink);
   font: 400 var(--t-m) / 1.55 var(--font-ui);

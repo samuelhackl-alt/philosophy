@@ -221,7 +221,10 @@
   text-align: center;
 }
 .root__bubble .thought {
-  max-width: none;
+  /* Ohne Skript und bis die Linse gesetzt ist: ein Wort, das breiter ist als die Blase, bricht um. */
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   margin: 0;
   padding: 0 17%;
   font-size: var(--th-l);
@@ -505,10 +508,15 @@ a.action {
   font: 400 var(--t-s2) / 1.5 var(--font-ui);
 }
 .veto .ico {
+  flex: none;
   width: 20px;
   height: 20px;
   margin-top: 1px;
   color: var(--ink-3);
+}
+/* Der Text darf schmaler werden als sein längstes Wort: ein Grund ohne Leerzeichen bricht um. */
+.veto > :not(.ico) {
+  min-width: 0;
 }
 .veto b {
   color: var(--ink);

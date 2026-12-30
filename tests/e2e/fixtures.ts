@@ -3,11 +3,12 @@
  * ein Gespräch mit vielen Antworten, ein Konto mit vielen Folgenden – und Antworten, die es über die
  * Oberfläche nicht gibt (eine Aufnahme, ein Datum aus dem Vorjahr). Über die Oberfläche dauerte
  * das Minuten und liefe in die Grenzen für Versuche. Aufgerufen wird es über `tests/e2e/support.ts`
- * (`insertConversation`, `insertFollows`, `insertCardHeads`); im Betrieb (NODE_ENV=production) verweigert es die Arbeit.
+ * (`insertConversation`, `insertFollows`, `insertCardHeads`, `insertLongWords`); im Betrieb (NODE_ENV=production) verweigert es die Arbeit.
  *
  *   DATA_DIR=… npx tsx --conditions=react-server tests/e2e/fixtures.ts conversation <verfasser> <antwortende> <anzahl>
  *   DATA_DIR=… npx tsx --conditions=react-server tests/e2e/fixtures.ts follows <benutzername> <folgende|folgt> <anzahl>
  *   DATA_DIR=… npx tsx --conditions=react-server tests/e2e/fixtures.ts heads <anzeigename>
+ *   DATA_DIR=… npx tsx --conditions=react-server tests/e2e/fixtures.ts longwords <leserin> <moderation>
  *
  * Ausgabe: eine Zeile JSON.
  */
@@ -16,7 +17,9 @@ import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { isProduction } from "@/lib/env";
 import { newId } from "@/lib/ids";
-import { createThinkle } from "@/server/posts/mutations";
+import { createReport, createTopic, hidePostAsAdmin } from "@/server/moderation";
+import { setFollow } from "@/server/people";
+import { createThinkle, setResonance } from "@/server/posts/mutations";
 import { indexPost } from "@/server/search/indexer";
 
 /** Die Kennung des Kontos mit diesem Benutzernamen; legt es an, wenn es fehlt (wie scripts/dev-session.ts). */
@@ -115,6 +118,57 @@ function heads(displayName: string): { rootId: string; word: string; username: s
   return { rootId: ids.root, word, username, replies: { text: ids.text, audio: ids.audio, lastYear: ids.lastYear, agent: ids.agent } };
 }
 
+/** Wörter ohne Leerzeichen, wie sie ein Mitglied eintippen kann: lang genug, um jede Zeile am Telefon zu sprengen. */
+const LONG = {
+  name: "Donaudampfschifffahrtsgesellschaftskapitänswitwenk",
+  word: "Rindfleischetikettierungsüberwachungsaufgabenübertragungsgesetz",
+  url: "https://de.wikipedia.org/wiki/Donaudampfschifffahrtsgesellschaft",
+};
+
+/**
+ * Inhalte aus langen Wörtern ohne Leerzeichen, überall dort, wo ein Mitglied Text hinterlässt: ein Konto mit
+ * einem Namen aus 50 Buchstaben, das `viewer` folgt, Resonanz gibt und antwortet (drei Mitteilungen), ein Thema
+ * mit langem Namen und langer Beschreibung, darin Thinkles, die mit einer Adresse oder einem sehr langen Wort
+ * beginnen (Blasen), eine Thinkle aus einem einzigen Wort (große Blase), ein ausgeblendeter Beitrag von `viewer`
+ * mit einem Grund ohne Leerzeichen, eine Meldung gegen das Konto und eine von ihm. `admin` muss es als Moderation schon geben.
+ */
+function longWords(viewer: string, admin: string): { username: string; name: string; topicSlug: string; topicName: string; bubbleId: string; replyId: string; hiddenId: string; fieldIds: string[] } {
+  const tag = newId(6).replace(/[^a-z]/gi, "x").toLowerCase();
+  const now = Date.now();
+  const viewerId = userId(viewer);
+  const adminId = userId(admin);
+  const username = `wort_${tag}`;
+  const authorId = newId(16);
+  db.insert(schema.users)
+    .values({ id: authorId, email: `${username}@example.org`, emailVerifiedAt: now, username, displayName: LONG.name, tagline: LONG.word, passwordHash: "!", createdAt: now, updatedAt: now })
+    .run();
+  const must = <T extends { ok: boolean }>(result: T, what: string): Extract<T, { ok: true }> => {
+    if (!result.ok) throw new Error(`${what}: ${JSON.stringify(result)}`);
+    return result as Extract<T, { ok: true }>;
+  };
+  // 40 breite Zeichen, jedes Mal ein anderer Name (Themen sind eindeutig)
+  const topicName = `${"MW".repeat(17)}${tag}`;
+  const topic = must(createTopic(adminId, { name: topicName, description: LONG.word.repeat(3), hue: 200 }), "Thema");
+  // Blasen des Themas: Adresse vorn, ein Wort allein, ein langes Wort mitten im Satz
+  const fieldIds = [
+    `${LONG.url} – lesenswert, weil es das Wort wirklich gab.`,
+    LONG.word,
+    "Arbeitsunfähigkeitsbescheinigung",
+    `In den ${LONG.word.slice(0, 24)} der Physik kommt kein „Jetzt“ vor. Es gibt Zeitpunkte, aber keiner ist ausgezeichnet.`,
+  ].map((body, index) => must(createThinkle({ authorId, kind: "text", body, topicIds: [topic.id] }), `Blase ${index + 1}`).id);
+  const bubble = must(createThinkle({ authorId, kind: "text", body: (LONG.word + LONG.word).slice(0, 99) }), "große Blase");
+  const mine = must(createThinkle({ authorId: viewerId, kind: "text", body: `Ein Gedanke, auf den geantwortet wird (${tag}).` }), "Thinkle der Leserin");
+  const reply = must(createThinkle({ authorId, kind: "text", body: LONG.word.repeat(2), replyToId: mine.id }), "Antwort");
+  must(setFollow(authorId, viewerId, true), "Folgen");
+  must(setResonance(authorId, mine.id, true), "Resonanz");
+  const gone = must(createThinkle({ authorId: viewerId, kind: "text", body: `Dieser Beitrag wird ausgeblendet (${tag}).` }), "Beitrag zum Ausblenden");
+  must(hidePostAsAdmin(gone.id, adminId, `GrundOhneLeerzeichen${LONG.word}`), "Ausblenden");
+  must(createReport({ reporterId: viewerId, targetType: "user", targetId: authorId, reason: "spam", details: LONG.word.repeat(3) }), "Meldung gegen das Konto");
+  // … und eine Meldung von diesem Konto: Dort steht sein Name als „gemeldet von“.
+  must(createReport({ reporterId: authorId, targetType: "post", targetId: mine.id, reason: "sonstiges", details: LONG.word }), "Meldung von dem Konto");
+  return { username, name: LONG.name, topicSlug: topic.slug, topicName, bubbleId: bubble.id, replyId: reply.id, hiddenId: gone.id, fieldIds };
+}
+
 function main(): void {
   if (isProduction) {
     console.error("Dieses Skript ist nur für Tests gedacht.");
@@ -128,8 +182,10 @@ function main(): void {
     console.log(JSON.stringify(follows(first, second, count)));
   } else if (what === "heads" && first.trim()) {
     console.log(JSON.stringify(heads(first)));
+  } else if (what === "longwords" && first && second) {
+    console.log(JSON.stringify(longWords(first, second)));
   } else {
-    console.error("Aufruf: fixtures.ts conversation <verfasser> <antwortende> <anzahl> | follows <benutzername> <folgende|folgt> <anzahl> | heads <anzeigename>");
+    console.error("Aufruf: fixtures.ts conversation <verfasser> <antwortende> <anzahl> | follows <benutzername> <folgende|folgt> <anzahl> | heads <anzeigename> | longwords <leserin> <moderation>");
     process.exit(1);
   }
 }

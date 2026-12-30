@@ -91,6 +91,15 @@ export function ViewSwitch({ hrefs, className }: ViewSwitchProps) {
 }
 
 /**
+ * Ein Hinweis neben dem Umschalter, der nur zur Ansicht „Blasen“ gehört („Je mehr Resonanz, desto größer
+ * die Blase.“): Im Strom gibt es keine Blasen, dort steht er nicht.
+ */
+export function BubbleViewNote({ className, children }: { className?: string; children: ReactNode }) {
+  const { view } = useDenkraumView();
+  return view === "blasen" ? <p className={className}>{children}</p> : null;
+}
+
+/**
  * Der Bereich des Blasenfelds. In der Ansicht „Strom“ ist er auf iPhone und iPad
  * ausgeblendet (das Feld hält dann von selbst an); am Mac steht er immer neben dem Strom.
  */

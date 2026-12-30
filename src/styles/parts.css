@@ -400,15 +400,22 @@
   flex-wrap: wrap;
   gap: 0 16px;
 }
+/* Ein Thema steht in einer Zeile; nur ein Name, der allein breiter ist als die Karte (ein Wort aus
+   40 breiten Buchstaben), bricht um, statt die Seite zu verbreitern. */
+.themen > li {
+  min-width: 0;
+  max-width: 100%;
+}
 .thema {
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 7px;
   min-height: 32px;
+  max-width: 100%;
   color: var(--ink-2);
   font: 500 var(--t-xs2) / 1 var(--font-ui);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .thema::before {
   content: "";

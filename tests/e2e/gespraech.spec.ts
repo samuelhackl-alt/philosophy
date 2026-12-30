@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { actionAnswered, cardHeads, CONNECTION_FAILED, dataDir, insertCardHeads, insertConversation, makeActionsStale, openPage, reloadPage, seedDemoContent, signInAs, uniqueName, watchForProblems, whenAlive, withoutConnectionNoise } from "./support";
+import { actionAnswered, cardHeads, CONNECTION_FAILED, dataDir, insertCardHeads, insertConversation, makeActionsStale, openPage, reloadPage, seedDemoContent, sidewaysOverflow, signInAs, uniqueName, watchForProblems, whenAlive, withoutConnectionNoise } from "./support";
 
 /**
  * Die Seite einer Thinkle und ihr Gespräch: antworten, Resonanz, Melden, Löschen, KI-Agent
@@ -40,6 +40,32 @@ let thinkleId = "";
 test.beforeAll(() => {
   seedDemoContent();
   thinkleId = seededThinkleId();
+});
+
+test("Anwesenheit: ein Gast, den der Server gerade nicht mitzählt, sieht kein „0 hier“ neben dem grünen Punkt", async ({ browser, request, baseURL, viewport, userAgent, isMobile, hasTouch, deviceScaleFactor }) => {
+  // Je Anschluss zählen höchstens fünf neue Gastwerte pro Minute mit. Der nächste Gast bekam auf einem Beitrag,
+  // den sonst niemand liest (Thinkle wie Essay), die Antwort „hier: 0“ – und die Seite zeigte bis zum nächsten
+  // Herzschlag „0 hier“. Hier: eine frische Thinkle, die sicher niemand sonst offen hat.
+  const { rootId } = insertConversation({ author: uniqueName("still"), replier: uniqueName("leise"), replies: 1 });
+  const address = "203.0.113.91";
+  const origin = new URL(baseURL!).origin;
+  // jedes Mal neue Gastwerte: Bekannte zählten nicht gegen die Grenze
+  const run = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`.padEnd(20, "x");
+  for (let guest = 0; guest < 6; guest += 1) {
+    const answer = await request.post("/api/pulse", { data: { guest: `${run}${guest}` }, headers: { origin, "x-forwarded-for": address } });
+    expect(answer.status()).toBe(200);
+  }
+  const context = await browser.newContext({ baseURL, viewport, userAgent, isMobile, hasTouch, deviceScaleFactor, extraHTTPHeaders: { "x-forwarded-for": address } });
+  const page = await context.newPage();
+  const beat = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/pulse" && (response.request().postData() ?? "").includes("postId"));
+  await openPage(page, `/t/${rootId}`);
+  // Die Antwort des Servers nennt 0 – dieser Besuch zählt (noch) nicht mit.
+  expect(((await (await beat).json()) as { here: number }).here).toBe(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  // Die Anzeige „online“ ist da (die Antwort ist also verarbeitet), „hier“ fehlt – statt „0 hier“.
+  await expect(page.locator(".live").filter({ hasText: "online" }).first()).toBeAttached();
+  await expect(page.locator(".live").filter({ hasText: "hier" })).toHaveCount(0);
+  await context.close();
 });
 
 test("ein Gast sieht das Gespräch und Einladungen statt Formularen", async ({ page }) => {
@@ -83,7 +109,7 @@ test("am schmalen Telefon steht der Name über der Thinkle ganz da, der Knopf he
   const cut = await name.evaluate((node) => node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight + 1);
   expect(cut, "der Name ist abgeschnitten").toBe(false);
   await expect(page.locator(".root__head").getByRole("button", { name: /folgen$/ })).toBeInViewport({ ratio: 1 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await sidewaysOverflow(page), "die Seite rollt seitwärts").toBe(0);
 
   // Was auf dem Knopf steht, steht auch in seinem Namen – in derselben Reihenfolge (Sprachsteuerung)
   const resonance = page.locator("article.root").getByRole("button", { name: /Resonanz geben/ });
@@ -165,7 +191,7 @@ test("Antwortkarten: „Mehr“ steht in jeder Breite rechts oben, kein Name bri
   await page.setViewportSize({ width: 1440, height: 900 });
   const desk = await heads();
   expect(desk.filter((head) => head.nameCut)).toEqual([]);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await sidewaysOverflow(page), "die Seite rollt seitwärts").toBe(0);
 });
 
 test("Antwortkarten am Telefon: der Name gewinnt – das Kennzeichen weicht zuerst, ein Datum aus dem Vorjahr steht kurz da", async ({ page, isMobile }) => {
@@ -209,7 +235,7 @@ test("Antwortkarten am Telefon: der Name gewinnt – das Kennzeichen weicht zuer
     const old = page.locator(`#beitrag-${made.replies.lastYear} .post__head time`);
     await expect(old).toHaveAttribute("title", new RegExp(`^23\\. November ${lastYear} um \\d{2}:\\d{2}$`));
     await expect(old).toHaveAttribute("datetime", new RegExp(`^${lastYear}-11-23T12:00:00`));
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width} px: die Seite rollt seitwärts`).toBe(true);
+    expect(await sidewaysOverflow(page), `${width} px: die Seite rollt seitwärts`).toBe(0);
   }
 
   // Wo Platz ist, stehen die Wörter des Kennzeichens da – und am Mac das Datum in derselben kurzen Form.
@@ -234,7 +260,7 @@ test("KI-Beitrag am Telefon: „hat diesen KI-Beitrag freigegeben“ ist ganz zu
     expect(cut, `${width} px: die Zeile ist gekürzt`).toBe(false);
     await expect(line).toBeInViewport({ ratio: 1 });
     await expect(page.locator(".root__head").getByRole("button", { name: /folgen$/ })).toBeInViewport({ ratio: 1 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width} px: die Seite rollt seitwärts`).toBe(true);
+    expect(await sidewaysOverflow(page), `${width} px: die Seite rollt seitwärts`).toBe(0);
   }
 });
 

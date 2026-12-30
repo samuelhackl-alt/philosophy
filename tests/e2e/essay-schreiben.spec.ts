@@ -419,6 +419,32 @@ test.describe("Essay schreiben", () => {
     expect(relevant(problems)).toEqual([]);
   });
 
+  test("Titel der Seite: der Entwurf steht vorn – ein anderes Konto bekommt „Nicht gefunden“ und erfährt den Titel nicht", async ({ page, context, browser, baseURL }) => {
+    await signInAs(context, uniqueName("titel"));
+    const editorUrl = await startEssay(page);
+    await expect(page).toHaveTitle(/^Ohne Titel – Essay schreiben – /);
+    const title = `Geheimer Arbeitstitel ${Date.now()}`;
+    await page.getByLabel("Titel", { exact: true }).fill(title);
+    await editorText(page).click();
+    await page.keyboard.insertText("Ein Anfang.");
+    await expect(page.locator(".edstate")).toContainText("Gespeichert");
+    // Neu geladen nennt der Reiter des Browsers den Entwurf: Mehrere offene Entwürfe lassen sich unterscheiden.
+    await reloadPage(page);
+    await expect(page).toHaveTitle(new RegExp(`^${title} – Essay schreiben – `));
+
+    // Ein anderes Mitglied ruft dieselbe Adresse auf: 404, „Nicht gefunden“ – und der Titel steht nirgends in der Antwort.
+    const other = await browser.newContext({ baseURL });
+    await signInAs(other, uniqueName("fremd"));
+    const path = new URL(editorUrl).pathname;
+    const answer = await other.request.get(path);
+    expect(answer.status()).toBe(404);
+    const html = await answer.text();
+    expect(html).toMatch(/<title>Nicht gefunden – [^<]+<\/title>/);
+    expect(html).not.toContain("Geheimer Arbeitstitel");
+    expect(html).not.toContain("Essay schreiben –");
+    await other.close();
+  });
+
   test("Entwürfe: ohne Titel, löschen mit Rückfrage; Gäste werden zur Anmeldung geführt", async ({ page, context }) => {
     await openPage(page, "/entwuerfe");
     await expect(page).toHaveURL(/\/anmelden\?weiter=%2Fentwuerfe|\/anmelden\?weiter=\/entwuerfe/);

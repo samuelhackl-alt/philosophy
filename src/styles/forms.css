@@ -1,12 +1,16 @@
 /* ---------- Formulare ----------
    Ein Feld = Beschriftung, Eingabe, Hinweis, Fehler (src/components/ui/field.tsx).
    Formulartext ist nie kleiner als 16 px – sonst zoomt Safari am iPhone in das Feld. */
+/* Eine Spalte, die schmaler werden darf als ihr längstes Wort: Steht in einem Formular ein Name ohne
+   Leerzeichen (Hilfetext, Rückfrage, Meldung), bricht er um, statt Blatt oder Seite zu verbreitern. */
 .form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-5);
 }
 .form__row {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-4);
 }
 .form__actions {
@@ -31,6 +35,7 @@
 
 .field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
 }

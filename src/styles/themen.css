@@ -67,8 +67,15 @@
   gap: 10px;
   /* Tippfläche 44 px; der negative Rand hält die Zeile so hoch wie bisher (32 px) */
   min-width: var(--tap);
+  /* ein Name ohne Leerzeichen bricht um, statt die Seite zu verbreitern */
+  max-width: 100%;
+  overflow-wrap: anywhere;
   min-height: var(--tap);
   margin: -6px 0;
+  /* Die unteren 6 px liegen über dem Anfang der Beschreibung: Der Link liegt obenauf, sonst träfe der Tipp
+     dort den Absatz und nichts geschähe. */
+  position: relative;
+  z-index: 1;
   color: var(--ink);
 }
 .themarow__name .dot {

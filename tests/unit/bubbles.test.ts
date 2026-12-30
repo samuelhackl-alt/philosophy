@@ -12,6 +12,7 @@ import {
   fieldCapacity,
   fitBubble,
   lensLines,
+  looseBreaks,
   newtonRings,
   orbSize,
   pack,
@@ -285,6 +286,99 @@ describe("Text in einer Kugel", () => {
     expect(lensLines(["Maschine"], "400 12px serif", [20, 20], true, measure)).toBeNull();
   });
 
+  it("bricht ein Wort, das in keine Zeile passt, im Notfall an beliebiger Stelle – nur wenn das erlaubt ist", () => {
+    // Weitere Silbenfugen für den Notfall: vor einem einzelnen Konsonanten zwischen zwei Vokalen.
+    expect(looseBreaks("Grundgleichungen")).toEqual([9]);
+    expect(looseBreaks("Vereinigung")).toEqual([5, 7]);
+    expect(looseBreaks("Glück")).toEqual([]);
+    // Ohne die Erlaubnis bleibt alles wie bisher (die große Blase auf /t/<id> probiert erst kleinere Schriften).
+    expect(lensLines(["Grundgleichungen"], "400 12px serif", [60, 60], false, measure)).toBeNull();
+    // Mit Erlaubnis: an der Silbenfuge, mit Trennstrich; jede Zeile hält ihr Maß.
+    const word = lensLines(["Grundgleichungen"], "400 12px serif", [60, 60], false, measure, true);
+    expect(word?.lines.map((line) => line.words.join(" "))).toEqual(["Grundglei-", "chungen"]);
+    expect(word?.lines.map((line) => line.hyphenated)).toEqual([true, false]);
+    expect(word?.cut).toBe(false);
+    // Ein Wort ganz ohne Fuge: so viele Zeichen, wie passen.
+    const caps = lensLines(["MWMWMWMWMWMWMWMWMWMW"], "400 12px serif", [50, 50, 50], false, measure, true);
+    expect(caps?.lines.map((line) => line.words.join(" "))).toEqual(["MWMWMWM-", "WMWMWMW-", "MWMWMW"]);
+    for (const line of caps!.lines) expect(line.width).toBeLessThanOrEqual(line.room);
+    // Eine Adresse bricht nach ihren Trennzeichen und bekommt nie einen Trennstrich.
+    const url = lensLines(["https://example.org/ein/langer/pfad/index.html"], "400 12px serif", [100, 120, 100], false, measure, true);
+    expect(url?.lines.map((line) => line.words.join(" "))).toEqual(["https://example.", "org/ein/langer/pfad/", "index.html"]);
+    expect(url?.lines.map((line) => line.joined)).toEqual([true, true, false]);
+    expect(url?.lines.some((line) => line.hyphenated)).toBe(false);
+    // Ein Wort, das in eine andere Zeile passt, wird nicht zerhackt: lieber früher enden.
+    const fitting = lensLines("Wer hört dem Schweigen zu".split(" "), "400 12px serif", [80, 30], true, measure, true);
+    expect(fitting?.lines.map((line) => line.words.join(" "))).toEqual(["Wer hört"]);
+  });
+
+  it("kürzt ein Wort, das in keine Zeile passt, mitten im Wort – die Auslassungspunkte stehen dann ohne Abstand", () => {
+    const result = lensLines(["Rindfleischetikettierungsüberwachungsaufgabenübertragungsgesetz", "gibt", "es"], "400 12px serif", [70, 80], true, measure, true);
+    expect(result?.cut).toBe(true);
+    expect(result?.tight).toBe(true);
+    expect(result?.lines).toHaveLength(2);
+    const last = result!.lines[1]!;
+    expect(last.hyphenated).toBe(false);
+    expect(last.words.join(" ").endsWith("-")).toBe(false);
+    expect(last.width).toBeLessThanOrEqual(last.room);
+    // Was zu lesen ist, ist der Anfang des Wortes – nichts fehlt dazwischen.
+    const visible = result!.lines.map((line, index) => (result!.lines[index]!.hyphenated ? line.words.join(" ").slice(0, -1) : line.words.join(" "))).join("");
+    expect("Rindfleischetikettierungsüberwachungsaufgabenübertragungsgesetz".startsWith(visible)).toBe(true);
+    expect(visible.length).toBeGreaterThan(18);
+    // Der gezeigte Anteil zählt mit: zwei Zeilen zeigen mehr als eine.
+    const one = lensLines(["Rindfleischetikettierungsüberwachungsaufgabenübertragungsgesetz"], "400 12px serif", [80], true, measure, true);
+    expect(one?.tight).toBe(true);
+    expect(result!.shown).toBeGreaterThan(one!.shown);
+    expect(result!.shown).toBeLessThan(1);
+  });
+
+  it("lässt keine Blase leer, auch wenn der Gedanke mit einer Adresse oder einem sehr langen Wort beginnt", () => {
+    const LONG = "Rindfleischetikettierungsüberwachungsaufgabenübertragungsgesetz";
+    const contents = [
+      { who: "H. Brandt", text: "https://de.wikipedia.org/wiki/Donaudampfschifffahrtsgesellschaft – lesenswert, weil es das Wort wirklich gab.", media: null },
+      { who: "H. Brandt", text: LONG.slice(0, 45), media: null },
+      { who: "H. Brandt", text: LONG, media: null },
+      { who: "Fremd", text: "Arbeitsunfähigkeitsbescheinigung", media: null },
+      { who: "Fremd", text: "MWMWMWMWMWMWMWMWMWMWMWMWMWMWMW", media: null },
+      { who: "E. Varga", text: `${LONG} als Aufnahme`, media: { wave: true, label: "1:42" } },
+      { who: "T. Weiss", text: `Unabhängigkeitserklärungsunterzeichnungszeremonie${LONG}`, media: { wave: false, label: "5\u00a0Min." } },
+    ];
+    for (const content of contents) {
+      for (let r = 35; r <= 85; r++) {
+        const fit = fitBubble(r, content, fonts, measure);
+        expect(fit.lines.length, `r=${r} „${content.text.slice(0, 20)}“: kein Text`).toBeGreaterThan(0);
+        expect(fit.joined).toHaveLength(fit.lines.length);
+        // Nichts ragt über den Kreis: keine Zeile ist breiter als der Durchmesser innen.
+        for (const line of fit.lines) expect(measure(line, `400 ${fit.textSize}px serif`), `r=${r} „${line}“`).toBeLessThanOrEqual(2 * r * 0.855);
+        // Eine einzelne gekürzte Zeile nur, wo wirklich nicht mehr Platz ist (kleinste Blasen mit Medienzeile).
+        if (fit.cut && fit.lines.length === 1) expect(r, `„${fit.lines[0]}“ steht allein`).toBeLessThan(content.media ? 48 : 36);
+      }
+    }
+  });
+
+  it("nutzt den Platz der Blase: ein langes Wort mitten im Satz beendet den Text nicht nach einer Zeile", () => {
+    // So stand es im Denkraum: eine Blase von 118 px zeigte nur „In den …“, weil „Grundgleichungen“ in keine Zeile passt.
+    const content = { who: "F. Tannert", text: "In den Grundgleichungen der Physik kommt kein „Jetzt“ vor. Es gibt Zeitpunkte, aber keiner ist ausgezeichnet.", media: null };
+    const fit = fitBubble(58, content, fonts, measure);
+    expect(fit.lines.length).toBeGreaterThanOrEqual(3);
+    expect(fit.lines.join(" ")).toMatch(/^In den Grundglei- chungen der Physik/);
+    for (let r = 35; r <= 85; r++) {
+      const each = fitBubble(r, content, fonts, measure);
+      if (each.cut) expect(each.lines.length, `r=${r}: ${JSON.stringify(each.lines)}`).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it("zeigt wenigstens, von wem es ist, wenn kein Wort Platz hat", () => {
+    const empty = fitBubble(60, { who: "A. B", text: "", media: null }, fonts, measure);
+    expect(empty.who).toBe("A. B");
+    expect(empty.lines).toEqual([]);
+    const audio = fitBubble(60, { who: "E. Varga", text: "", media: { wave: true, label: "1:42" } }, fonts, measure);
+    expect(audio.who).toBe("E. Varga");
+    expect(audio.mediaLabel).toBe(true);
+    // In einer winzigen Blase hat auch der Name keinen Platz – dann lieber nichts als etwas Abgeschnittenes.
+    expect(fitBubble(12, { who: "Sehr Langer Name", text: "Text", media: null }, fonts, measure).who).toBe("");
+  });
+
   it("setzt Name und Text in eine Blase: größere Blasen fassen mehr", () => {
     const content = { who: "H. Brandt", text: "Eine Antwort, die nichts kostet, ist noch kein Wissen. Wissen fängt dort an, wo ich für einen Satz geradestehen muss.", media: null };
     const small = fitBubble(48, content, fonts, measure);
@@ -432,15 +526,21 @@ describe("Vom Beitrag zur Blase", () => {
 
   it("hält das Sichtbare Wort für Wort im Namen (Sprachsteuerung): in jeder Größe, auch mit getrenntem Wort", () => {
     // Wie die Prüfregel „label-content-name-mismatch“: die Wörter des sichtbaren Textes stehen
-    // zusammenhängend und in derselben Reihenfolge im Namen.
-    const tokens = (text: string) => text.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
-    const contains = (name: string[], label: string[]) => name.some((_, at) => label.every((word, index) => name[at + index] === word));
+    // zusammenhängend und in derselben Reihenfolge im Namen. Bricht der Text mitten in einem Wort ab,
+    // das in keine Zeile passt („Rindfleischetiket…“), ist das Sichtbare der Anfang dieses Wortes.
+    const tokens = (text: string) => text.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}\s]+/gu, "").trim().split(/\s+/).filter(Boolean);
+    const contains = (name: string[], label: string[], openEnd: boolean) =>
+      name.some((_, at) => label.every((word, index) => (openEnd && index === label.length - 1 ? name[at + index]?.startsWith(word) : name[at + index] === word)));
     const posts = [
       post({ body: "Die Aufmerksamkeitsökonomie verändert, worüber wir überhaupt noch miteinander sprechen können." }),
       post({ kind: "audio", body: "Über das Zögern – und warum es keine Schwäche ist.", media: { id: "m1", kind: "audio", durationMs: 102_000, width: null, height: null, peaks: null, hasPoster: false, status: "ready" } }),
       post({ kind: "essay", body: "Auszug", essay: { slug: "x", title: "Die Maschine, die nicht zweifelt", subtitle: "", readingMinutes: 9 } }),
+      post({ body: "https://de.wikipedia.org/wiki/Donaudampfschifffahrtsgesellschaft – lesenswert, weil es das Wort wirklich gab." }),
+      post({ body: "Das Wort Rindfleischetikettierungsüberwachungsaufgabenübertragungsgesetz gibt es wirklich." }),
     ];
     let hyphens = 0;
+    let joins = 0;
+    let partials = 0;
     for (const entry of posts) {
       const item = toBubbleItem(entry);
       for (let r = 30; r <= 85; r++) {
@@ -449,12 +549,17 @@ describe("Vom Beitrag zur Blase", () => {
         let visible = `${fit.who} ${fit.mediaLabel && item.mediaLabel ? item.mediaLabel : ""} `;
         fit.lines.forEach((line, index) => {
           if (fit.hyphenated[index]) hyphens++;
-          visible += fit.hyphenated[index] ? line.slice(0, -1) : `${line} `;
+          if (fit.joined[index]) joins++;
+          visible += fit.hyphenated[index] ? line.slice(0, -1) : fit.joined[index] ? line : `${line} `;
         });
-        expect(contains(tokens(bubbleName(item, fit)), tokens(visible)), `r=${r}: „${visible}“ in „${bubbleName(item, fit)}“`).toBe(true);
+        const openEnd = /[^\s\u00a0]…\s*$/.test(visible);
+        if (openEnd) partials++;
+        expect(contains(tokens(bubbleName(item, fit)), tokens(visible), openEnd), `r=${r}: „${visible}“ in „${bubbleName(item, fit)}“`).toBe(true);
       }
     }
     expect(hyphens).toBeGreaterThan(0);
+    expect(joins).toBeGreaterThan(0);
+    expect(partials).toBeGreaterThan(0);
   });
 
   it("gibt dem Feld, was es braucht: Farbton, Wellenform, Standbild", () => {

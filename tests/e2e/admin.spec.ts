@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { dataDir, openPage, seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
+import { dataDir, openPage, seedDemoContent, sidewaysOverflow, signInAs, uniqueName, watchForProblems } from "./support";
 
 /**
  * Der Bereich der Moderation (/admin): Meldung mit Empfehlung der KI-Moderation, Veto bestätigen
@@ -101,7 +101,7 @@ test("am schmalen Telefon steht der gewählte Bereich im Blick, jeder Bereich ha
     // ganz zu sehen, nicht nur angeschnitten – auch der letzte Reiter, der sonst rechts aus dem Bild liefe
     await expect(current).toBeInViewport({ ratio: 1 });
     // die Seite selbst rollt dabei nicht zur Seite
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(await sidewaysOverflow(page), `${area}: die Seite rollt seitwärts`).toBe(0);
   }
   expectNoProblems(problems);
 });

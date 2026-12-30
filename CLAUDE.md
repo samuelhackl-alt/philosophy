@@ -97,6 +97,9 @@ Leerzeichen ( – ), geschütztes Leerzeichen in „9 Min.“; Zahlen und Daten 
   ≥ 16 px, nichts nur per Hover, `playsinline` bei Video, Audio erst nach einer Nutzergeste.
 - Nur Farben, Schriften und Abstände aus den Tokens (`src/styles/`); heller und dunkler Modus
   gleichwertig; `prefers-reduced-motion` beachten.
+- Text von Mitgliedern (Name, Thema, Gedanke, Grund) kann ein einziges langes Wort sein: Eine Rasterspalte, die ihn trägt, ist
+  `minmax(0, 1fr)`, ein Flex-Kind bekommt `min-width: 0`, ein `inline-flex` `max-width: 100%` – sonst richtet sich die Breite
+  nach dem Wort und die Seite rollt am Telefon seitwärts. In einer Blase bricht ein solches Wort um (`lensLines(…, breakAnywhere)`).
 - Barrierefrei: per Tastatur bedienbar, sichtbarer Fokus, beschriftete Bedienelemente, Überschriften
   in Reihenfolge; Audio und Video tragen immer eine Textbeschreibung.
 - Wenig JavaScript im Browser: Server Components als Standard, `"use client"` nur wo nötig.
@@ -287,7 +290,9 @@ Content-Security-Policy im Betrieb einen `eval`-Versuch).
 Browser-Tests in `tests/e2e/support.ts` (`signInAs`, `seedDemoContent`, `uniqueName`,
 `watchForProblems`, `makeActionsStale`, `slowActions`, `accountMenu` – der sichtbare Auslöser des Kontomenüs;
 `insertConversation`, `insertFollows` – lange Gespräche und Listen direkt in der Datenbank, über `tests/e2e/fixtures.ts`;
-`insertCardHeads` + `cardHeads(page, selector)` – Antworten mit langem Namen, als Audio und aus dem Vorjahr, und was vom Kopf einer Karte zu sehen ist).
+`insertCardHeads` + `cardHeads(page, selector)` – Antworten mit langem Namen, als Audio und aus dem Vorjahr, und was vom Kopf einer Karte zu sehen ist;
+`insertLongWords` – Name, Thema, Thinkles, Grund der Moderation und Meldung aus Wörtern ohne Leerzeichen; `sidewaysOverflow(page)` – um wie viele Pixel
+die Seite breiter ist als das Fenster: nie `scrollWidth` mit `window.innerWidth` vergleichen, im Telefon-Profil wächst `innerWidth` mit dem Inhalt mit).
 Eine Seite laden oder neu laden heißt im Test `openPage(page, pfad)` bzw. `reloadPage(page)` (für Eigenes `whenAlive(page, () => …)`):
 Sie warten auf den ersten Herzschlag der neuen Seite – erst dann reagieren Menüeinträge, Blätter, Dialoge und Schalter. Nie
 feste Wartezeiten, nie Klicks wiederholen. `page.goto` direkt nur ohne JavaScript, für einen Sprung zu einem `#anker` derselben

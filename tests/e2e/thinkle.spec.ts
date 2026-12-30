@@ -1719,7 +1719,43 @@ test.describe("Thinkle erstellen", () => {
     await expect(page).toHaveTitle(/^Thinkle als Audio erstellen – /);
     await openPage(page, "/neu?art=video");
     await expect(page).toHaveTitle(/^Thinkle als Video erstellen – /);
+    // Eine Antwort heißt auch im Reiter des Browsers so – nur wenn es den Beitrag gibt.
+    const { rootId } = insertConversation({ author: uniqueName("frage"), replier: uniqueName("echo"), replies: 1 });
+    await openPage(page, `/neu?antwort=${rootId}`);
+    await expect(page).toHaveTitle(/^Antworten – /);
+    await openPage(page, `/neu?antwort=${rootId}&art=audio`);
+    await expect(page).toHaveTitle(/^Mit Audio antworten – /);
+    await openPage(page, "/neu?antwort=diesenbeitraggibtesnicht");
+    await expect(page).toHaveTitle(/^Thinkle erstellen – /);
     expectNoProblems(problems);
+  });
+
+  test("Auf /neu ab 700 px: eine Meldung im Formular lässt unter dem Fuß keinen leeren Streifen", async ({ page, context }) => {
+    await signInAs(context, uniqueName("quer"));
+    // ein Telefon quer – ab 700 px ist die Leiste mit „Teilen“ nicht angedockt
+    await page.setViewportSize({ width: 852, height: 393 });
+    await openPage(page, "/neu");
+    const dock = page.locator(".composer--page .composer__dock");
+    expect(await dock.evaluate((node) => getComputedStyle(node).position)).toBe("static");
+    // Wie viel Platz bleibt unter dem letzten Link des Fußes bis zum Ende der Seite?
+    const below = () =>
+      page.evaluate(() => {
+        const links = document.querySelectorAll("[role=contentinfo] a, footer a");
+        const last = links[links.length - 1];
+        if (!last) throw new Error("Der Fuß der Seite hat keinen Link.");
+        return Math.round(document.documentElement.scrollHeight - (last.getBoundingClientRect().bottom + window.scrollY));
+      });
+    const reserved = () => page.locator(".frame").evaluate((node) => getComputedStyle(node).paddingBottom);
+    const before = { below: await below(), reserved: await reserved() };
+
+    const fresh = await makeActionsStale(page);
+    await page.locator(".composer--page textarea").first().fill("Ein Gedanke, der nicht ankommt.");
+    await page.getByRole("button", { name: "Teilen" }).click();
+    await expect(page.locator(".composer--page .composer__msg .notice")).toBeVisible();
+    // Die Meldung steht im Formular; unter dem Fuß bleibt, was vorher dort war (vorher: 177 px mehr).
+    expect(await reserved()).toBe(before.reserved);
+    expect(Math.abs((await below()) - before.below)).toBeLessThanOrEqual(1);
+    await fresh();
   });
 
   test("Themenwahl: ein zweizeiliger Name bleibt in der gewählten Blase, der Haken sitzt am Rand", async ({ page, context }) => {

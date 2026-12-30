@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { CONNECTION_FAILED, accountMenu, mailLink, openPage, reloadPage, signInAs, slowActions, uniqueName, watchForProblems, withoutConnectionNoise } from "./support";
+import { CONNECTION_FAILED, accountMenu, insertLongWords, mailLink, openPage, reloadPage, sidewaysOverflow, signInAs, slowActions, uniqueName, watchForProblems, withoutConnectionNoise } from "./support";
 
 /**
  * Die Kontoseiten von Anfang bis Ende: Konto erstellen, Themen wählen, abmelden, anmelden,
@@ -375,14 +375,111 @@ test("Ein Name und eine Kurzzeile aus einem einzigen langen Wort verbreitern am 
   for (const path of [`/koepfe/${username}`, `/koepfe/${username}/folgende`, `/koepfe/${username}/folgt`, "/einstellungen"]) {
     await openPage(page, path);
     await expect(page.locator("h1")).toHaveCount(1);
-    const tooWide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-    expect(tooWide, `${path} ist breiter als das Telefon`).toBe(false);
+    expect(await sidewaysOverflow(page), `${path} ist breiter als das Telefon`).toBe(0);
   }
   // Name und Kurzzeile stehen ganz da: umbrochen, nicht abgeschnitten
   await openPage(page, `/koepfe/${username}`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(longName);
   await expect(page.locator(".profil__tagline")).toHaveText(longLine);
   expect(await page.locator(".profil__tagline").evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(false);
+});
+
+test("Konto erstellen am Telefon: „Richtlinien“ und „Datenschutzerklärung“ unter der Zustimmung sind 44 px hoch und auf ganzer Höhe antippbar", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await openPage(page, "/registrieren");
+  for (const [name, href] of [["Richtlinien", "/richtlinien"], ["Datenschutzerklärung", "/datenschutz"]] as const) {
+    const link = page.locator(".consent-links").getByRole("link", { name, exact: true });
+    await link.scrollIntoViewIfNeeded();
+    const box = (await link.boundingBox())!;
+    expect(box.height, `Höhe von „${name}“`).toBeGreaterThanOrEqual(44);
+    // oben, in der Mitte und unten trifft der Tipp den Link – nichts liegt darüber
+    for (const offset of [2, box.height / 2, box.height - 2]) {
+      const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("a")?.getAttribute("href") ?? null, { x: box.x + box.width / 2, y: box.y + offset });
+      expect(hit, `„${name}“, ${Math.round(offset)} px unter der Oberkante`).toBe(href);
+    }
+  }
+  // Der Satz selbst schaltet das Kästchen (kein Link darin, der den Tipp abfängt).
+  const consent = page.getByRole("checkbox", { name: /einverstanden/ });
+  await expect(consent).not.toBeChecked();
+  await page.getByText("Ich bin mit den Richtlinien und der Datenschutzerklärung einverstanden.").click();
+  await expect(consent).toBeChecked();
+  expect(await sidewaysOverflow(page)).toBe(0);
+});
+
+test("Lange Wörter ohne Leerzeichen verbreitern am Telefon keine Seite: Mitteilungen, Antwort, Themen, große Blase, Moderation", async ({ page, context }) => {
+  // Ein Name aus 50 Buchstaben, ein Thema, ein Grund der Moderation und Thinkles aus einem einzigen Wort: In Rastern
+  // und Flex-Kästen richtete sich die Spalte nach dem längsten Wort – /mitteilungen war so bis zu 770 px breit.
+  const admin = uniqueName("leitung");
+  const viewer = uniqueName("leserin");
+  await signInAs(context, admin, { admin: true });
+  const made = insertLongWords({ viewer, admin });
+  const check = async (paths: string[]) => {
+    for (const width of [320, 375]) {
+      await page.setViewportSize({ width, height: 700 });
+      for (const path of paths) {
+        await openPage(page, path);
+        expect(await sidewaysOverflow(page), `${width} px: ${path} ist breiter als das Telefon`).toBe(0);
+      }
+    }
+  };
+
+  // Moderation: Meldung gegen das Konto, ausgeblendeter Beitrag mit Grund, Thema mit Beschreibung, Konto
+  await check(["/admin?bereich=meldungen", "/admin?bereich=beitraege", "/admin?bereich=themen", `/admin?bereich=konten&q=${made.username}`]);
+  await openPage(page, "/admin?bereich=meldungen");
+  await expect(page.locator(".modperson b", { hasText: made.name }).first()).toBeVisible();
+  // die Rückfrage nennt den Namen: Auch das Fenster rollt nicht in sich zur Seite
+  await openPage(page, `/admin?bereich=konten&q=${made.username}`);
+  await page.getByRole("button", { name: /sperren/i }).first().click();
+  const confirm = page.getByRole("dialog");
+  await expect(confirm).toContainText(made.name);
+  expect(await confirm.locator(".sheet__body").evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  await page.keyboard.press("Escape");
+
+  // Mitglied: drei Mitteilungen mit dem langen Namen, die Antwort darauf, das Thema, die große Blase, der eigene ausgeblendete Beitrag
+  await signInAs(context, viewer);
+  await check(["/mitteilungen", `/neu?antwort=${made.replyId}`, "/themen", `/themen/${made.topicSlug}`, `/themen/${made.topicSlug}?ansicht=strom`, `/t/${made.bubbleId}`, `/t/${made.replyId}`, `/t/${made.hiddenId}`, `/koepfe/${made.username}`]);
+  await openPage(page, "/mitteilungen");
+  await expect(page.locator(".mitt__text b", { hasText: made.name })).toHaveCount(3);
+  await openPage(page, `/neu?antwort=${made.replyId}`);
+  await expect(page.locator(".re__label")).toContainText(made.name);
+  await openPage(page, `/t/${made.hiddenId}`);
+  await expect(page.locator(".veto")).toContainText("GrundOhneLeerzeichen");
+  // das eigene Kontomenü nennt den Namen der Leserin – hier einen kurzen; das Menü des langen Namens prüft der Test darüber nicht mit
+
+  // Die große Blase setzt das Wort in ihre Rundung: jede Zeile bleibt im Kreis.
+  await openPage(page, `/t/${made.bubbleId}`);
+  const bubble = page.locator(".root__bubble");
+  await expect(bubble).toHaveAttribute("data-fit", "");
+  const outside = await bubble.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    const radius = box.width / 2;
+    let worst = 0;
+    for (const line of node.querySelectorAll(".lens__ln")) {
+      const range = document.createRange();
+      range.selectNodeContents(line);
+      const rect = range.getBoundingClientRect();
+      for (const [x, y] of [[rect.left, rect.top], [rect.right, rect.top], [rect.left, rect.bottom], [rect.right, rect.bottom]] as const) {
+        worst = Math.max(worst, Math.hypot(x - (box.left + radius), y - (box.top + radius)) - radius);
+      }
+    }
+    return { worst: Math.round(worst), lines: node.querySelectorAll(".lens__ln").length };
+  });
+  expect(outside.lines).toBeGreaterThan(1);
+  expect(outside.worst, "eine Zeile ragt aus der Blase").toBeLessThanOrEqual(0);
+});
+
+test("Ohne JavaScript bricht ein Wort, das breiter ist als die große Blase, um – die Seite bleibt so breit wie das Telefon", async ({ browser }) => {
+  const admin = uniqueName("leitung");
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 700 } });
+  await signInAs(context, admin, { admin: true });
+  const made = insertLongWords({ viewer: uniqueName("leserin"), admin });
+  const page = await context.newPage();
+  for (const path of [`/t/${made.bubbleId}`, `/themen/${made.topicSlug}`, "/themen"]) {
+    await page.goto(path);
+    await expect(page.locator("h1")).toHaveCount(1);
+    expect(await sidewaysOverflow(page), `${path} ist ohne JavaScript breiter als das Telefon`).toBe(0);
+  }
+  await context.close();
 });
 
 test("E-Mail-Adresse bestätigen braucht einen Klick; ein falscher Link sagt, wie es weitergeht", async ({ page }) => {

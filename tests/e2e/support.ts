@@ -138,6 +138,30 @@ export function insertCardHeads(displayName: string): { rootId: string; word: st
   return JSON.parse(runScript("tests/e2e/fixtures.ts", ["heads", displayName])) as ReturnType<typeof insertCardHeads>;
 }
 
+/**
+ * Legt Inhalte aus langen Wörtern ohne Leerzeichen an, überall dort, wo ein Mitglied Text hinterlässt: ein Konto mit
+ * einem Namen aus 50 Buchstaben (`username`, `name`), das `viewer` folgt, Resonanz gibt und antwortet (`replyId`), ein
+ * Thema mit langem Namen (`topicSlug`) und darin Thinkles, die mit einer Adresse oder einem sehr langen Wort beginnen
+ * (`fieldIds`), eine Thinkle aus einem einzigen Wort (`bubbleId`), einen ausgeblendeten Beitrag von `viewer` mit einem
+ * Grund ohne Leerzeichen (`hiddenId`) und eine Meldung gegen das Konto. `admin` muss schon als Moderation angemeldet
+ * worden sein (`signInAs(…, { admin: true })`).
+ */
+export function insertLongWords(options: { viewer: string; admin: string }): { username: string; name: string; topicSlug: string; topicName: string; bubbleId: string; replyId: string; hiddenId: string; fieldIds: string[] } {
+  return JSON.parse(runScript("tests/e2e/fixtures.ts", ["longwords", options.viewer, options.admin])) as ReturnType<typeof insertLongWords>;
+}
+
+/**
+ * Um wie viele Pixel ist die Seite breiter als das Fenster? 0 heißt: nichts rollt seitwärts.
+ *
+ * Gemessen wird gegen die feste Breite des Layouts – die Breite von `<body>`, höchstens die gesetzte Breite des
+ * Fensters –, nie gegen `window.innerWidth`: Im Telefon-Profil wächst `innerWidth` mit dem Inhalt mit (der Browser
+ * verkleinert die Seite), „scrollWidth <= innerWidth“ kann dort nie fehlschlagen.
+ */
+export async function sidewaysOverflow(page: Page): Promise<number> {
+  const viewport = page.viewportSize()?.width ?? Number.MAX_SAFE_INTEGER;
+  return page.evaluate((limit) => Math.max(0, Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - Math.min(limit, document.body.clientWidth)), viewport);
+}
+
 /** Was vom Kopf einer Karte (`.post__head`) zu sehen ist – gemessen im Browser, siehe `cardHeads()`. */
 export type CardHead = {
   /** Kennung des Beitrags (aus `id="beitrag-…"`), bei Treffern der Suche leer */

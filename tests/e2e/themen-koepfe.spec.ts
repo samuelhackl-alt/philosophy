@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { actionAnswered, dataDir, insertFollows, openPage, reloadPage, seedDemoContent, signInAs, slowActions, uniqueName, watchForProblems } from "./support";
+import { actionAnswered, dataDir, insertFollows, insertLongWords, openPage, reloadPage, seedDemoContent, sidewaysOverflow, signInAs, slowActions, uniqueName, watchForProblems } from "./support";
 
 /**
  * Themen und Köpfe: einem Thema folgen und es zuerst finden, Beiträge nach Resonanz ordnen,
@@ -301,6 +301,9 @@ test("Denkraum: „Strom“ schaltet sofort um, der Server merkt die Wahl in ein
   test.skip(!(await viewSwitch.isVisible()), "Der Umschalter ist nur auf schmalen Bildschirmen zu sehen.");
   await expect(viewSwitch.locator('[aria-current="true"]')).toHaveText("Blasen");
   expect((await context.cookies()).map((cookie) => cookie.name)).not.toContain("ansicht");
+  // Der Satz neben dem Umschalter erklärt die Blasen – er steht nur in ihrer Ansicht.
+  const note = page.locator(".viewbar__note");
+  await expect(note).toHaveText(/Je mehr Resonanz,\s*desto größer die Blase\./);
 
   // Die Antwort des Servers aufhalten: Umgeschaltet ist trotzdem sofort, und noch schreibt niemand ein Cookie –
   // auch kein Skript (Safari verwürfe ein solches nach sieben Tagen).
@@ -310,6 +313,7 @@ test("Denkraum: „Strom“ schaltet sofort um, der Server merkt die Wahl in ein
   await expect(viewSwitch.locator('[aria-current="true"]')).toHaveText("Strom", { timeout: 1000 });
   await expect(page).toHaveURL(/\/\?ansicht=strom$/);
   await expect(page.locator(".space")).toHaveClass(/space--off/);
+  await expect(note).toHaveCount(0);
   expect(await page.evaluate(() => document.cookie)).not.toContain("ansicht=");
 
   // Das Cookie kommt mit der Antwort des Servers: ein Jahr, für die ganze Plattform.
@@ -325,6 +329,7 @@ test("Denkraum: „Strom“ schaltet sofort um, der Server merkt die Wahl in ein
   await openPage(page, "/");
   await expect(viewSwitch.locator('[aria-current="true"]')).toHaveText("Strom");
   await expect(page.locator(".space")).toHaveClass(/space--off/);
+  await expect(note).toHaveCount(0);
 
   // Zurück zu den Blasen – und schnell noch einmal hin und her: Es gilt die letzte Wahl, auch im Cookie.
   const slow = await slowActions(page, 600);
@@ -345,10 +350,56 @@ test("Denkraum: „Strom“ schaltet sofort um, der Server merkt die Wahl in ein
   await expect(page.locator(".space")).not.toHaveClass(/space--off/);
   await expect(page).toHaveURL(/\/\?ansicht=blasen$/);
   expect((await context.cookies()).find((cookie) => cookie.name === "ansicht")?.value).toBe("blasen");
+  await expect(note).toBeVisible();
   await slow();
   await reloadPage(page);
   await expect(viewSwitch.locator('[aria-current="true"]')).toHaveText("Blasen");
   expectNoProblems(problems);
+});
+
+test("Blasen: keine bleibt leer, wenn der Gedanke mit einer Adresse oder einem sehr langen Wort beginnt; der Name eines Themas ist auf ganzer Höhe antippbar", async ({ page, context }) => {
+  const admin = uniqueName("leitung");
+  await signInAs(context, admin, { admin: true });
+  const made = insertLongWords({ viewer: uniqueName("leserin"), admin });
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await openPage(page, "/?tab=neu&ansicht=blasen");
+    // Jede dieser Blasen ist gesetzt (data-fit) und trägt Text: Früher blieben Blasen leer, deren Gedanke mit
+    // einem Wort begann, das in keine Zeile passt (eine Adresse, ein Wort aus 63 Buchstaben).
+    const texts: Array<{ href: string; text: string; lines: number }> = [];
+    for (const id of made.fieldIds) {
+      const bubble = page.locator(`a.bubble[href="/t/${id}"]`);
+      await expect(bubble, `${width} px: die Blase zu /t/${id}`).toHaveAttribute("data-fit", "");
+      texts.push(
+        await bubble.evaluate((node) => ({
+          href: node.getAttribute("href") ?? "",
+          text: [...node.querySelectorAll(".bubble__ln")].map((line) => line.textContent ?? "").join(""),
+          lines: node.querySelectorAll(".bubble__ln").length,
+        })),
+      );
+    }
+    for (const bubble of texts) {
+      expect(bubble.text.length, `${width} px: die Blase ${bubble.href} ist leer`).toBeGreaterThan(3);
+    }
+    // Ein langes Wort mitten im Satz beendet den Text nicht nach einer Zeile („In den …“): Die Blase nutzt ihren Platz.
+    const sentence = texts.find((bubble) => bubble.href === `/t/${made.fieldIds[3]}`);
+    expect(sentence?.lines, `${width} px: Zeilen der Blase mit dem langen Wort im Satz`).toBeGreaterThanOrEqual(3);
+    expect(await sidewaysOverflow(page), `${width} px: die Seite rollt seitwärts`).toBe(0);
+  }
+
+  // /themen: Der Name ist 44 px hoch antippbar – auch in den unteren 6 px, die über dem Anfang der Beschreibung liegen.
+  await page.setViewportSize({ width: 320, height: 844 });
+  await openPage(page, "/themen");
+  const name = page.locator(`#thema-${made.topicSlug} .themarow__name a`);
+  await name.scrollIntoViewIfNeeded();
+  const box = (await name.boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  for (const offset of [2, box.height - 3]) {
+    const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("a")?.getAttribute("href") ?? null, { x: box.x + 20, y: box.y + offset });
+    expect(hit, `Tipp ${Math.round(offset)} px unter der Oberkante des Namens`).toBe(`/themen/${made.topicSlug}`);
+  }
+  await page.mouse.click(box.x + 20, box.y + box.height - 3);
+  await expect(page).toHaveURL(new RegExp(`/themen/${made.topicSlug}$`));
 });
 
 test("Denkraum: Lässt sich die Wahl der Ansicht nicht speichern, bleibt die Seite still umgeschaltet – das nächste Umschalten speichert wieder", async ({ page, context }) => {

@@ -237,21 +237,26 @@ function Live({ value, word, className }: { value: number; word: string; classNa
   );
 }
 
-/** „14 online“ mit dem grünen Punkt. Zeigt nichts, bis die erste Antwort da ist. */
+/**
+ * „14 online“ mit dem grünen Punkt. Zeigt nichts, bis die erste Antwort da ist – und nichts bei 0: Wer die Seite
+ * sieht, ist selbst da. Eine 0 heißt nur, dass der Server diesen Besuch (noch) nicht mitzählt (ein neuer Gastwert
+ * jenseits der Grenze je Anschluss, `PULSE_RATE.newGuestsPerClient`); „0 online“ neben einem grünen Punkt wäre falsch.
+ */
 export function OnlineCount({ className }: { className?: string }) {
   const { online } = usePresence();
-  if (online === null) return null;
+  if (online === null || online < 1) return null;
   return <Live value={online} word="online" className={className} />;
 }
 
 /**
  * „3 hier“ für die Seite eines Beitrags: meldet beim Herzschlag, dass man diesen Beitrag
- * ansieht, und zeigt, wie viele es gerade tun. Zeigt nichts, bis die Antwort da ist.
+ * ansieht, und zeigt, wie viele es gerade tun. Zeigt nichts, bis die Antwort da ist – und nichts bei 0
+ * (siehe `OnlineCount`: dann zählt der Server diesen Besuch nicht mit).
  */
 export function HereCount({ postId, className }: { postId: string; className?: string }) {
   const { here, herePostId, watch } = usePresence();
   useEffect(() => watch(postId), [postId, watch]);
-  if (here === null || herePostId !== postId) return null;
+  if (here === null || here < 1 || herePostId !== postId) return null;
   return <Live value={here} word="hier" className={className} />;
 }
 

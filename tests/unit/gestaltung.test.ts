@@ -205,6 +205,15 @@ describe("Farben für Meldungen sind auf jedem Hintergrund lesbar", () => {
     }
   });
 
+  it.each(["L", "D"] as const)("auch die leiseste Schrift (--ink-3) hat auf jedem Grund mindestens 4,5 : 1 (%s)", (scheme) => {
+    // --ink-3 trägt Zeiten, Zähler und Hinweise in 12 und 13 px: Darunter gibt es keine Stufe, die noch Text sein darf.
+    for (const ink of ["--ink", "--ink-2", "--ink-3"]) {
+      for (const ground of ["--space", "--space-2", "--surface"]) {
+        expect(contrast(token(ink, scheme), token(ground, scheme)), `${ink} auf ${ground}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
   it.each(["L", "D"] as const)("--danger-ink und --accent-ink sind nur auf ihrer gefüllten Fläche lesbar (%s)", (scheme) => {
     expect(contrast(token("--danger-ink", scheme), token("--danger", scheme))).toBeGreaterThanOrEqual(4.5);
     expect(contrast(token("--accent-ink", scheme), token("--accent", scheme))).toBeGreaterThanOrEqual(4.5);
