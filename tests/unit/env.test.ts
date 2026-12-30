@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { site } from "@/config/site";
 import { parseEnv } from "@/lib/env";
 import { configurationWarnings, toolWarnings } from "@/server/startup";
 
@@ -100,6 +101,31 @@ describe("Was an der Einrichtung fehlt (Start des Servers, /admin)", () => {
     expect(configurationWarnings(parseEnv({ ...complete, APP_ORIGIN: "https://https.example" }))).toEqual([]);
   });
 
+  it("merkt, wenn in DOMAIN mehr steht als der Name – ein Schrägstrich am Ende genügt, und nur die Startseite käme an", () => {
+    // compose.yaml reicht DOMAIN an die Plattform weiter. Aus „thinkle.example/“ entsteht eine gültige APP_ORIGIN,
+    // aber Caddy liefert dann nur noch „/“ aus: Dieser Satz ist der einzige Hinweis auf Deutsch.
+    const slash = parseEnv({ ...complete, DOMAIN: "thinkle.example/", APP_ORIGIN: "https://thinkle.example/" });
+    expect(slash.APP_ORIGIN).toBe("https://thinkle.example");
+    const sentence = (value: string) => new RegExp(`^DOMAIN lautet „${value}“: .*nur der Name.*ohne „https://“ und ohne Schrägstrich.*thinkle\\.example\\..*\\.$`);
+    expect(configurationWarnings(slash)).toEqual([expect.stringMatching(sentence("thinkle\\.example/"))]);
+    expect(configurationWarnings(slash)[0]).toMatch(/Seiten.*leer/);
+    for (const value of ["thinkle.example/pfad", "thinkle.example:8443", "thinkle.example, www.thinkle.example", "post@thinkle.example"]) {
+      expect(configurationWarnings(parseEnv({ ...complete, DOMAIN: value })), value).toEqual([expect.stringMatching(/^DOMAIN lautet „/)]);
+    }
+    // Die ganze Adresse: ein Satz, nicht zwei (der über APP_ORIGIN sagte dasselbe).
+    const twisted = parseEnv({ ...complete, DOMAIN: "https://thinkle.example", APP_ORIGIN: "https://https://thinkle.example" });
+    expect(configurationWarnings(twisted)).toEqual([expect.stringMatching(sentence("https://thinkle\\.example"))]);
+    // Auch beim Ausprobieren, falls jemand das Paket mit einer eigenen .env startet.
+    expect(configurationWarnings(parseEnv({ NODE_ENV: "development", DOMAIN: "thinkle.example/" }))).toHaveLength(1);
+
+    // Ein Name – auch mit Bindestrich, Unterdomain oder Umlaut – ist richtig; leer heißt: ohne Docker.
+    for (const value of ["thinkle.example", "denk-raum.thinkle.example", "THINKLE.example", "köpfe.example", "localhost", "", "  "]) {
+      expect(configurationWarnings(parseEnv({ ...complete, DOMAIN: value })), value).toEqual([]);
+    }
+    expect(parseEnv({ DOMAIN: " thinkle.example " }).DOMAIN).toBe("thinkle.example");
+    expect(parseEnv({}).DOMAIN).toBeUndefined();
+  });
+
   it("warnt vor einem Versand ohne Absender, denn den lehnen die meisten Mailserver ab", () => {
     expect(configurationWarnings(parseEnv({ ...complete, MAIL_FROM: "" }))).toEqual([expect.stringMatching(/^MAIL_FROM fehlt: .*no-reply@localhost/)]);
     // Das gilt auch beim Ausprobieren mit einem echten Mailserver.
@@ -164,6 +190,8 @@ describe("Auslieferung (compose.yaml, Dockerfile, .env.example)", () => {
     const thinkle = service("thinkle");
     expect(thinkle).toMatch(/\n {6}APP_ORIGIN: https:\/\/\$\{DOMAIN:\?[^}]+\}\n/);
     expect(service("caddy")).toMatch(/\n {6}DOMAIN: \$\{DOMAIN:\?[^}]+\}\n/);
+    // Auch die Plattform bekommt den Namen, wie er in .env steht: nur so kann sie sagen, wenn er falsch geschrieben ist.
+    expect(thinkle).toMatch(/\n {6}DOMAIN: \$\{DOMAIN:\?[^}]+\}\n/);
     expect(thinkle).toMatch(/\n {6}DATA_DIR: \/data\n/);
     expect(thinkle).toMatch(/\n {6}KEEP_ALIVE_TIMEOUT: "65000"\n/);
   });
@@ -200,5 +228,18 @@ describe("Auslieferung (compose.yaml, Dockerfile, .env.example)", () => {
     expect(caddyfile).toMatch(/^\theader Strict-Transport-Security "max-age=31536000"$/m);
     expect(caddyfile).not.toMatch(/includeSubDomains"|preload"/);
     expect(caddyfile).not.toMatch(/^\s*trusted_proxies/m);
+  });
+
+  it("der Proxy sagt einen deutschen Satz, solange die Plattform steht – und lässt jede andere Antwort, wie sie ist", () => {
+    const caddyfile = read("deploy/Caddyfile");
+    // Nur die drei Fehler des Proxys selbst: Ein nacktes „413“ (Aufnahme zu groß) erkennt der Rekorder am Status.
+    const block = /^\thandle_errors 502 503 504 \{\n([\s\S]*?)\n\t\}$/m.exec(caddyfile)?.[1];
+    expect(block).toBeDefined();
+    expect(block).toMatch(/^\t\trespond "[^"!]+\." 503$/m);
+    expect(block).toMatch(/^\t\theader Content-Type "text\/plain; charset=utf-8"$/m);
+    expect(block).toMatch(/^\t\theader Retry-After \d+$/m);
+    // Der Name der Plattform kommt nur aus site.name – in dieser Datei steht er deshalb in keinem Satz für Besucher.
+    expect(/respond "([^"]+)"/.exec(block!)![1]).not.toContain(site.name);
+    expect(caddyfile.match(/^\thandle_errors/gm)).toHaveLength(1);
   });
 });

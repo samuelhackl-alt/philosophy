@@ -25,4 +25,16 @@
 			keepalive 30s
 		}
 	}
+
+	# Solange Thinkle nicht antwortet (ein Update wird eingespielt, eine Sicherung wiederhergestellt),
+	# bekäme ein Besucher eine Antwort ohne Inhalt und sähe die Fehlerseite seines Browsers. Nur für
+	# diese drei Fälle (nicht erreichbar, nicht bereit, zu langsam) steht hier ein Satz; jede andere
+	# Antwort – auch „413“ für eine zu große Aufnahme – bleibt, wie sie ist. „503“ mit „Retry-After“
+	# sagt Suchmaschinen, dass die Seite gleich wieder da ist.
+	handle_errors 502 503 504 {
+		header Content-Type "text/plain; charset=utf-8"
+		header Retry-After 30
+		header Cache-Control no-store
+		respond "Diese Seite wird gerade aktualisiert. Bitte versuch es gleich noch einmal." 503
+	}
 }

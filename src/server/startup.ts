@@ -35,9 +35,17 @@ export function configurationWarnings(config: Env = env, tools?: ToolState): str
   if (production && !config.APP_ORIGIN) {
     warnings.push("APP_ORIGIN fehlt: Ohne die öffentliche Adresse der Plattform entstehen keine Links, deshalb werden keine E-Mails versendet (Adresse bestätigen, Passwort zurücksetzen).");
   }
-  if (config.APP_ORIGIN && /^https?:\/\/https?(:\d+)?$/.test(config.APP_ORIGIN)) {
-    // compose.yaml bildet die Adresse aus „https://“ und DOMAIN. Steht in DOMAIN schon ein „https://“,
-    // liest sich das Ergebnis als Adresse eines Rechners namens „https“.
+  if (config.DOMAIN && !/^[\p{L}\p{N}.-]+$/u.test(config.DOMAIN)) {
+    // Caddy liest DOMAIN als Adresse seiner Seite. Mit einem Schrägstrich am Ende liefert es nur noch „/“
+    // aus – alles andere bleibt leer, und auf Deutsch sagt es sonst niemand. Mit „https://“ davor entsteht
+    // eine APP_ORIGIN, die nicht zur Adresse im Browser passt.
+    warnings.push(
+      `DOMAIN lautet „${config.DOMAIN}“: Dort gehört nur der Name hin, ohne „https://“ und ohne Schrägstrich, zum Beispiel thinkle.example. So bleiben Seiten leer oder ungestaltet, die Plattform nimmt keine Aufnahmen an, oder Links in E-Mails führen ins Leere.`,
+    );
+  } else if (config.APP_ORIGIN && /^https?:\/\/https?(:\d+)?$/.test(config.APP_ORIGIN)) {
+    // Ohne DOMAIN in der Umgebung (ein älteres compose.yaml): compose.yaml bildet die Adresse aus „https://“
+    // und DOMAIN. Steht in DOMAIN schon ein „https://“, liest sich das Ergebnis als Adresse eines Rechners
+    // namens „https“.
     warnings.push(
       `APP_ORIGIN lautet „${config.APP_ORIGIN}“: Vermutlich steht in DOMAIN die ganze Adresse. DOMAIN ist nur der Name ohne „https://“, zum Beispiel thinkle.example. So nimmt die Plattform keine Aufnahmen an, und Links in E-Mails führen ins Leere.`,
     );

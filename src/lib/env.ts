@@ -19,6 +19,12 @@ const emptyToUndefined = (value: unknown) => (typeof value === "string" && value
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  /**
+   * Nur im Docker-Paket: der Name, für den Caddy das Zertifikat holt und aus dem compose.yaml die
+   * APP_ORIGIN bildet – so, wie er in .env steht. Die Plattform rechnet nicht damit; sie prüft nur,
+   * ob er richtig geschrieben ist (`configurationWarnings()`).
+   */
+  DOMAIN: optionalText,
   /** Öffentliche Adresse, z. B. "https://thinkle.example". Für Links in E-Mails und die Herkunftsprüfung. */
   APP_ORIGIN: optionalText.transform((value, ctx) => {
     if (!value) return undefined;

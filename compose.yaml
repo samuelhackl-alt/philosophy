@@ -24,6 +24,10 @@ services:
       # Die öffentliche Adresse entsteht aus DOMAIN: sie fehlt nie und passt immer zu dem Namen,
       # für den Caddy das Zertifikat holt. Links in E-Mails entstehen nur aus ihr.
       APP_ORIGIN: https://${DOMAIN:?Bitte DOMAIN in der Datei .env eintragen}
+      # Der Name selbst, wie er in .env steht: Die Plattform prüft beim Start, ob dort wirklich nur der
+      # Name steht, und sagt es sonst im Protokoll und unter /admin (ein Schrägstrich am Ende genügt,
+      # und Caddy liefert nur noch die Startseite aus).
+      DOMAIN: ${DOMAIN:?Bitte DOMAIN in der Datei .env eintragen}
       # Ruhende Verbindungen 65 Sekunden offen halten (Node schließt sie sonst nach 5): länger,
       # als Caddy sie hält (30 Sekunden, deploy/Caddyfile). Sonst gäbe es vereinzelt „502“ beim Absenden.
       KEEP_ALIVE_TIMEOUT: "65000"
