@@ -11,8 +11,11 @@ vi.mock("@/server/media/ffmpeg", async (original) => ({ ...(await original<typeo
 import { DELETE as discardMedia, GET as mediaStatus } from "@/app/api/media/[id]/route";
 import { POST as uploadMedia } from "@/app/api/media/route";
 import { POST as pulse } from "@/app/api/pulse/route";
+import { GET as playRecording, HEAD as headRecording } from "@/app/media/[id]/route";
+import { GET as playPoster, HEAD as headPoster } from "@/app/media/[id]/poster/route";
 import { db, schema } from "@/db";
 import { mediaDir } from "@/server/media/files";
+import { hidePostAsAdmin, suspendAccount } from "@/server/moderation";
 import { createThinkle } from "@/server/posts/mutations";
 import { PULSE_RATE, presenceKey } from "@/server/presence";
 import { RATE, resetAllRateLimits } from "@/server/rate-limit";
@@ -349,6 +352,138 @@ describe("GET und DELETE /api/media/<Kennung>", () => {
     expect(await response.json()).toMatchObject({ code: "in-use" });
     expect(mediaRow(target.id)).toBeDefined();
     expect(existsSync(target.file)).toBe(true);
+  });
+});
+
+/* ─────────────────────────────── Wer eine Aufnahme abrufen darf ─────────────────────────────── */
+
+describe("GET /media/<Kennung>, /media/<Kennung>/poster und GET /api/media/<Kennung>: Abruf durch andere", () => {
+  const BYTES = "bewegtes bild";
+  const POSTER = "standbild";
+  const context = (id: string) => ({ params: Promise.resolve({ id }) });
+  const ask = (handler: typeof playRecording, suffix: string) => (id: string, session?: string, headers: Record<string, string> = {}, method = "GET") =>
+    handler(browserRequest(`${SITE}/media/${id}${suffix}`, { method, session, headers }), context(id));
+  const file = ask(playRecording, "");
+  const poster = ask(playPoster, "/poster");
+  const state = (id: string, session?: string) => mediaStatus(browserRequest(`${SITE}/api/media/${id}`, { session }), context(id));
+
+  /** Ein fertiges Video samt Standbild auf der Platte. */
+  function video(ownerId: string): string {
+    const id = makeMedia(ownerId, "video");
+    db.update(schema.media).set({ storageKey: `${id}.mp4`, posterKey: `${id}p.jpg` }).where(eq(schema.media.id, id)).run();
+    writeFileSync(path.join(mediaDir(), `${id}.mp4`), BYTES);
+    writeFileSync(path.join(mediaDir(), `${id}p.jpg`), POSTER);
+    return id;
+  }
+
+  /** Alles, woran sich eine Antwort von der auf eine erfundene Kennung unterscheiden könnte. */
+  async function fingerprint(response: Response) {
+    return { status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() };
+  }
+
+  /** Datei, Standbild und Stand sind für diese Sitzung nicht zu bekommen – auf keinem Weg, und ohne Hinweis, dass es die Aufnahme gibt. */
+  async function expectLocked(id: string, session: string | undefined) {
+    const unknown = "gibtesnicht1234";
+    expect(await fingerprint(await file(id, session))).toEqual(await fingerprint(await file(unknown, session)));
+    expect(await fingerprint(await poster(id, session))).toEqual(await fingerprint(await poster(unknown, session)));
+    expect((await file(id, session)).status).toBe(404);
+    // Auch nicht stückweise, nicht nur die Kopfzeilen und nicht über eine erratene Kennung des Inhalts.
+    const attempts: Array<Record<string, string>> = [{ range: "bytes=0-3" }, { range: "bytes=-1" }, { "if-none-match": "*" }, { "if-range": `"${id}"`, range: "bytes=0-" }];
+    for (const headers of attempts) {
+      for (const response of [await file(id, session, headers), await poster(id, session, headers)]) {
+        expect(response.status).toBe(404);
+        expect(await response.text()).toBe("Nicht gefunden.");
+        for (const name of ["etag", "content-range", "last-modified", "x-media-length", "accept-ranges"]) expect(response.headers.get(name), name).toBeNull();
+      }
+    }
+    for (const response of [await ask(headRecording, "")(id, session, {}, "HEAD"), await ask(headPoster, "/poster")(id, session, {}, "HEAD")]) {
+      expect(response.status).toBe(404);
+      expect(response.headers.get("x-media-length")).toBeNull();
+    }
+    // Den Stand gibt es nur für die Person, der die Aufnahme gehört: Gäste 401, alle anderen wie „gibt es nicht“.
+    const seen = await state(id, session);
+    expect(seen.status).toBe(session ? 404 : 401);
+    if (session) expect(await seen.json()).toEqual(await (await state(unknown, session)).json());
+    else expect(JSON.stringify(await seen.json())).not.toContain(id);
+  }
+
+  async function expectPlayable(id: string, session: string | undefined, cache: "öffentlich" | "nur für sie") {
+    const played = await file(id, session);
+    expect(played.status).toBe(200);
+    expect(played.headers.get("cache-control")).toBe(cache === "öffentlich" ? "private, max-age=3600, no-transform" : "private, no-cache, no-transform");
+    expect(await played.text()).toBe(BYTES);
+    const still = await poster(id, session);
+    expect(still.status).toBe(200);
+    expect(await still.text()).toBe(POSTER);
+  }
+
+  let chefin: Person, chefinSession: string;
+  beforeAll(() => {
+    chefin = makeUser("chefin", { role: "admin" });
+    chefinSession = makeSession(chefin.id).secret;
+  });
+
+  it("hochgeladen, nie geteilt: nur die Person, der sie gehört – kein Gast, kein anderes Mitglied, auch die Moderation nicht", async () => {
+    const id = video(anna.id);
+    await expectLocked(id, undefined);
+    await expectLocked(id, bertSession);
+    await expectLocked(id, chefinSession);
+    // Abgelaufene oder erfundene Sitzung: wie ein Gast.
+    expect((await file(id, "erfundenes-cookie")).status).toBe(404);
+    await expectPlayable(id, annaSession, "nur für sie");
+    expect((await state(id, annaSession)).status).toBe(200);
+  });
+
+  it("noch nicht fertig oder gescheitert: für niemanden abspielbar, auch nicht für die Person selbst", async () => {
+    const id = video(anna.id);
+    for (const status of ["uploaded", "processing", "failed"] as const) {
+      db.update(schema.media).set({ status }).where(eq(schema.media.id, id)).run();
+      for (const session of [undefined, bertSession, chefinSession, annaSession]) {
+        expect((await file(id, session)).status, `${status}`).toBe(404);
+        expect((await poster(id, session)).status, `${status}`).toBe(404);
+      }
+    }
+  });
+
+  it("geteilt und veröffentlicht: alle – und sobald der Beitrag ausgeblendet ist, nur noch Verfasserin und Moderation", async () => {
+    // Ein eigenes Konto: Das Ausblenden schickt ihm eine Mitteilung.
+    const dora = makeUser("dora");
+    const doraSession = makeSession(dora.id).secret;
+    const id = video(dora.id);
+    const shared = createThinkle({ authorId: dora.id, kind: "video", body: "Ein Video, das später ausgeblendet wird.", mediaId: id });
+    expect(shared.ok).toBe(true);
+    for (const session of [undefined, bertSession, chefinSession, doraSession]) await expectPlayable(id, session, "öffentlich");
+    // Der Stand bleibt auch bei einer öffentlichen Aufnahme Sache der Person, der sie gehört.
+    expect((await state(id)).status).toBe(401);
+    expect((await state(id, bertSession)).status).toBe(404);
+
+    expect(shared.ok && hidePostAsAdmin(shared.id, chefin.id, "Verstößt gegen die Richtlinien.")).toMatchObject({ ok: true });
+    await expectLocked(id, undefined);
+    await expectLocked(id, bertSession);
+    await expectPlayable(id, doraSession, "nur für sie");
+    await expectPlayable(id, chefinSession, "nur für sie");
+  });
+
+  it("Konto gesperrt: seine veröffentlichten Aufnahmen sieht nur noch die Moderation – auch das Konto selbst nicht mehr", async () => {
+    const carla = makeUser("carla");
+    const carlaSession = makeSession(carla.id).secret;
+    const sharedId = video(carla.id);
+    const unsharedId = video(carla.id);
+    expect(createThinkle({ authorId: carla.id, kind: "video", body: "Geteilt, bevor das Konto gesperrt wurde.", mediaId: sharedId })).toMatchObject({ ok: true });
+    await expectPlayable(sharedId, bertSession, "öffentlich");
+
+    expect(suspendAccount(carla.id, chefin.id)).toMatchObject({ ok: true });
+    await expectLocked(sharedId, undefined);
+    await expectLocked(sharedId, bertSession);
+    // Die alte Sitzung des gesperrten Kontos gilt nicht mehr: Es fragt wie ein Gast.
+    for (const id of [sharedId, unsharedId]) {
+      expect((await file(id, carlaSession)).status).toBe(404);
+      expect((await poster(id, carlaSession)).status).toBe(404);
+      expect((await state(id, carlaSession)).status).toBe(401);
+    }
+    await expectPlayable(sharedId, chefinSession, "nur für sie");
+    // Nie Geteiltes eines gesperrten Kontos bleibt auch der Moderation verschlossen.
+    await expectLocked(unsharedId, chefinSession);
   });
 });
 

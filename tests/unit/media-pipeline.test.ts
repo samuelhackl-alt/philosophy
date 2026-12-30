@@ -5,7 +5,21 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { and, eq, isNull } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+/**
+ * Für einen einzigen Test (Verwerfen genau beim Fertigwerden) lässt sich hier etwas zwischen das
+ * Umbenennen der fertigen Datei und den nächsten Schritt schieben. Sonst ist es das echte `rename`.
+ */
+const beforeRename: { current: ((from: string, to: string) => Promise<void>) | null } = { current: null };
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  const rename: typeof real.rename = async (from, to) => {
+    await beforeRename.current?.(String(from), String(to));
+    return real.rename(from, to);
+  };
+  return { ...real, default: { ...real, rename }, rename };
+});
 
 import { limits } from "@/config/site";
 import { db, schema } from "@/db";
@@ -13,7 +27,7 @@ import { PEAK_COUNT } from "@/lib/media/peaks";
 import { probe } from "@/server/media/ffmpeg";
 import { mediaDir, mediaPath } from "@/server/media/files";
 import { failureCodeOf, recoverInterruptedMedia, sweepAbandonedMedia, whenMediaIdle } from "@/server/media/queue";
-import { discardOwnMedia, MAX_UNSHARED_MEDIA, receiveUpload, toMediaStatus } from "@/server/media/store";
+import { discardOwnMedia, discardSurplusMedia, MAX_UNSHARED_MEDIA, receiveUpload, toMediaStatus } from "@/server/media/store";
 import { createThinkle } from "@/server/posts/mutations";
 
 import { makeUser } from "../helpers/factories";
@@ -59,6 +73,26 @@ function isFastStart(file: string): boolean {
 function filesOf(id: string): string[] {
   return readdirSync(mediaDir()).filter((name) => name.startsWith(id));
 }
+
+// Steht bewusst ganz vorn: Nur hier ist die Datenbank dieser Datei noch leer.
+describe("Aufräumen bei leerer Datenbank", () => {
+  it("lässt fertige Dateien liegen, solange die Datenbank keine einzige Aufnahme kennt", async () => {
+    expect(db.select().from(schema.media).all()).toEqual([]);
+    const now = Date.now();
+    const longAgo = new Date(now - 3 * 24 * 60 * 60 * 1000);
+    // So sähe es aus, wenn jemand die Datenbank ersetzt hat und die Aufnahmen noch im Ordner liegen.
+    const recording = path.join(mediaDir(), "vorherda000001.m4a");
+    const unfinished = path.join(mediaDir(), "vorherda000002up.part");
+    for (const file of [recording, unfinished]) {
+      writeFileSync(file, "ton");
+      utimesSync(file, longAgo, longAgo);
+    }
+    expect(await sweepAbandonedMedia(now)).toEqual({ removed: 0, partsRemoved: 1, orphansRemoved: 0 });
+    expect(existsSync(recording)).toBe(true);
+    expect(existsSync(unfinished)).toBe(false);
+    await rm(recording, { force: true });
+  });
+});
 
 describe.runIf(hasFfmpeg)("Verarbeitung von Aufnahmen", FFMPEG_TIME, () => {
   it("macht aus WebM/Opus eine M4A-Datei mit AAC, Dauer und Wellenform", async () => {
@@ -276,6 +310,111 @@ describe("Höchstens fünf ungeteilte Aufnahmen je Konto", () => {
     expect(unsharedOf(neighbour.id)).toEqual(foreign);
   });
 
+  it("zieht die Grenze genau bei fünf: drei oder vier Reste bleiben, von fünf weicht die älteste", async () => {
+    const now = Date.now();
+    const three = makeUser("dreireste");
+    const threeRests = [1, 2, 3].map((n) => leftover(three.id, `drei000000000${n}`, now - (20 - n) * MINUTE));
+    const threeFresh = await upload(three.id);
+    expect(unsharedOf(three.id)).toEqual([...threeRests, threeFresh]);
+
+    const four = makeUser("vierreste");
+    const fourRests = [1, 2, 3, 4].map((n) => leftover(four.id, `vier000000000${n}`, now - (20 - n) * MINUTE));
+    const fourFresh = await upload(four.id);
+    expect(unsharedOf(four.id)).toEqual([...fourRests, fourFresh]);
+
+    const five = makeUser("fuenfreste");
+    const fiveRests = [1, 2, 3, 4, 5].map((n) => leftover(five.id, `fuenf00000000${n}`, now - (20 - n) * MINUTE));
+    const fiveFresh = await upload(five.id);
+    expect(unsharedOf(five.id)).toEqual([...fiveRests.slice(1), fiveFresh]);
+    expect(filesOf(fiveRests[0]!)).toEqual([]);
+  });
+
+  it("ein abgelehnter Upload hinterlässt nichts von sich – und macht doch Platz wie jeder andere", async () => {
+    const now = Date.now();
+    const refusedOne = makeUser("abgelehnte");
+    const rests = [1, 2, 3, 4, 5].map((n) => leftover(refusedOne.id, `abgel00000000${n}`, now - (20 - n) * MINUTE));
+    const shared = leftover(refusedOne.id, "abgelgeteilt01", now - 60 * MINUTE);
+    expect(createThinkle({ authorId: refusedOne.id, kind: "audio", body: "Längst geteilt", mediaId: shared })).toMatchObject({ ok: true });
+    const rowsBefore = db.select().from(schema.media).all().length;
+    const filesBefore = readdirSync(mediaDir()).sort();
+    const send = (body: Buffer, declaredLength: number | null) => receiveUpload({ ownerId: refusedOne.id, kind: "audio", body: streamOf(body), declaredLength });
+
+    // Schon an der Ankündigung gescheitert (zu groß, leer): Der Server hat noch nichts angefasst.
+    expect(await send(Buffer.alloc(10), limits.audioBytes + 1)).toMatchObject({ ok: false, status: 413 });
+    expect(await send(wav, 0)).toMatchObject({ ok: false, status: 400, code: "empty" });
+    expect(unsharedOf(refusedOne.id)).toEqual(rests);
+    expect(readdirSync(mediaDir()).sort()).toEqual(filesBefore);
+
+    // Erst am Inhalt gescheitert (kein erlaubtes Format): Der Platz für die neue Aufnahme war da
+    // schon geschaffen – die älteste der fünf ist gewichen, genau wie bei einem Upload, der gelingt.
+    expect(await send(Buffer.from("das ist gar keine Aufnahme, nur Text ".repeat(10)), null)).toMatchObject({ ok: false, status: 415, code: "unsupported-type" });
+    expect(unsharedOf(refusedOne.id)).toEqual(rests.slice(1));
+    expect(filesOf(rests[0]!)).toEqual([]);
+
+    // Weitere Ablehnungen nehmen nichts mehr: Vier Reste lassen Platz für eine fünfte.
+    expect(await send(Buffer.from("noch einmal nur Text ".repeat(10)), null)).toMatchObject({ ok: false, status: 415 });
+    expect(await send(wav, wav.length + 50)).toMatchObject({ ok: false, status: 400, code: "incomplete" });
+    expect(unsharedOf(refusedOne.id)).toEqual(rests.slice(1));
+
+    // Von den abgelehnten Uploads selbst bleibt nichts: keine Zeile, keine Datei, nichts Unfertiges.
+    expect(db.select().from(schema.media).all().length).toBe(rowsBefore - 1);
+    expect(readdirSync(mediaDir()).sort()).toEqual(filesBefore.filter((name) => !name.startsWith(rests[0]!)));
+    // Geteiltes bleibt in jedem Fall.
+    expect(filesOf(shared)).toEqual([`${shared}.m4a`]);
+  });
+
+  it("teilt jemand einen Rest, während eine weitere Aufnahme ankommt, bleibt er – oder das Teilen sagt klar, dass er fort ist", async () => {
+    const now = Date.now();
+    const sharer = makeUser("teilerin");
+    // Sieben Reste: Der Upload lässt die drei ältesten weichen, die jüngste davon (…3) sofort, die
+    // beiden anderen erst, nachdem deren Dateien gelöscht sind. Dazwischen kommt das Teilen an.
+    const seven = [1, 2, 3, 4, 5, 6, 7].map((n) => leftover(sharer.id, `teilen0000000${n}`, now - (20 - n) * MINUTE));
+    const pending = receiveUpload({ ownerId: sharer.id, kind: "audio", body: streamOf(wav), declaredLength: wav.length });
+    const inTime = [seven[1]!, seven[0]!].map((mediaId) => ({ mediaId, result: createThinkle({ authorId: sharer.id, kind: "audio", body: `Gerade noch geteilt: ${mediaId}`, mediaId }) }));
+    const tooLate = createThinkle({ authorId: sharer.id, kind: "audio", body: "Zu spät geteilt", mediaId: seven[2]! });
+    expect(await pending).toMatchObject({ ok: true });
+    await whenMediaIdle();
+
+    for (const { mediaId, result } of inTime) {
+      expect(result).toMatchObject({ ok: true });
+      expect(result.ok && db.select().from(schema.posts).where(eq(schema.posts.id, result.id)).get()?.mediaId).toBe(mediaId);
+      expect(filesOf(mediaId)).toEqual([`${mediaId}.m4a`]);
+    }
+    // Nie ein Beitrag ohne Aufnahme: Was schon verworfen ist, lässt sich nicht mehr teilen.
+    expect(tooLate).toMatchObject({ ok: false, error: "Die Aufnahme wurde nicht gefunden. Nimm sie bitte noch einmal auf." });
+    expect(filesOf(seven[2]!)).toEqual([]);
+    expect(unsharedOf(sharer.id).length).toBeLessThanOrEqual(MAX_UNSHARED_MEDIA);
+  });
+
+  it("hinterlässt auch nach zweimal zwanzig gleichzeitigen Uploads keine Datei ohne Zeile", async () => {
+    const tabs = makeUser("vieletabs");
+    const filesBefore = new Set(readdirSync(mediaDir()));
+    for (let round = 0; round < 2; round++) {
+      const outcomes = await Promise.all(Array.from({ length: 20 }, () => receiveUpload({ ownerId: tabs.id, kind: "audio", body: streamOf(wav), declaredLength: wav.length })));
+      expect(outcomes.every((outcome) => outcome.ok)).toBe(true);
+      await whenMediaIdle();
+      expect(unsharedOf(tabs.id).length).toBeLessThanOrEqual(MAX_UNSHARED_MEDIA);
+    }
+    const ids = db.select({ id: schema.media.id }).from(schema.media).all().map((row) => row.id);
+    expect(readdirSync(mediaDir()).filter((name) => !filesBefore.has(name) && !ids.some((id) => name.startsWith(id)))).toEqual([]);
+  });
+
+  it("verwirft Überzähliges auch bei Randwerten richtig und rührt fremde Konten nicht an", async () => {
+    const now = Date.now();
+    const edge = makeUser("randwerte");
+    const bystander = makeUser("unbeteiligte");
+    const mine = [1, 2, 3].map((n) => leftover(edge.id, `rand000000000${n}`, now - (20 - n) * MINUTE));
+    const theirs = [1, 2].map((n) => leftover(bystander.id, `unbet00000000${n}`, now - (20 - n) * MINUTE));
+    expect(await discardSurplusMedia(edge.id, 5)).toBe(0);
+    expect(await discardSurplusMedia(edge.id, 3, "gibtesnicht")).toBe(0);
+    // Eine negative Zahl gilt wie null: Nur was ausdrücklich bleiben soll, bleibt.
+    expect(await discardSurplusMedia(edge.id, -1, mine[2])).toBe(2);
+    expect(unsharedOf(edge.id)).toEqual([mine[2]]);
+    expect(await discardSurplusMedia(edge.id, 0)).toBe(1);
+    expect(unsharedOf(edge.id)).toEqual([]);
+    expect(unsharedOf(bystander.id)).toEqual(theirs);
+  });
+
   it("lässt mehrmals hintereinander neu aufnehmen: die jüngste Aufnahme bleibt immer", async () => {
     const speaker = makeUser("sprecherin");
     const ids: string[] = [];
@@ -298,6 +437,98 @@ describe("Höchstens fünf ungeteilte Aufnahmen je Konto", () => {
     await whenMediaIdle();
     expect(unsharedOf(hasty.id).length).toBeLessThanOrEqual(MAX_UNSHARED_MEDIA);
     expect(readdirSync(mediaDir()).filter((name) => name.endsWith(".part"))).toEqual([]);
+  });
+});
+
+describe("Aufräumen nimmt nichts, was noch gebraucht wird", () => {
+  const HOUR = 60 * 60 * 1000;
+
+  function oldRecording(ownerId: string, id: string, createdAt: number): string {
+    writeFileSync(mediaPath(`${id}.m4a`), "ton");
+    db.insert(schema.media).values({ id, ownerId, kind: "audio", mime: "audio/mp4", sizeBytes: 3, durationMs: 1000, storageKey: `${id}.m4a`, status: "ready", createdAt }).run();
+    return id;
+  }
+  const rowOf = (id: string) => db.select().from(schema.media).where(eq(schema.media.id, id)).get();
+  /** Eine Datei im Ordner der Aufnahmen, zuletzt geändert vor `ageMs`. */
+  function fileAged(name: string, ageMs: number, now: number): string {
+    const file = path.join(mediaDir(), name);
+    writeFileSync(file, "rest");
+    utimesSync(file, new Date(now - ageMs), new Date(now - ageMs));
+    return file;
+  }
+
+  it("lässt eine alte Aufnahme stehen, die geteilt wird, während der Lauf schon unterwegs ist", async () => {
+    const late = makeUser("spaetteilerin");
+    const now = Date.now();
+    // Zwei alte, nie geteilte Aufnahmen. Der Lauf liest beide, löscht die erste – und während er
+    // deren Dateien entfernt, teilt das Mitglied die zweite.
+    const first = oldRecording(late.id, "wettlauf000001", now - 26 * HOUR);
+    const second = oldRecording(late.id, "wettlauf000002", now - 25 * HOUR);
+
+    const sweep = sweepAbandonedMedia(now);
+    const shared = createThinkle({ authorId: late.id, kind: "audio", body: "Gerade noch geteilt", mediaId: second });
+    expect(shared).toMatchObject({ ok: true });
+    const result = await sweep;
+
+    expect(rowOf(first)).toBeUndefined();
+    expect(filesOf(first)).toEqual([]);
+    expect(rowOf(second)).toBeDefined();
+    expect(filesOf(second)).toEqual([`${second}.m4a`]);
+    expect(shared.ok && db.select().from(schema.posts).where(eq(schema.posts.id, shared.id)).get()?.mediaId).toBe(second);
+    // Gezählt wird, was wirklich gelöscht wurde.
+    expect(result.removed).toBe(1);
+  });
+
+  it("entfernt Dateien ohne Zeile nach einer Stunde – und nur solche, die unsere Namen tragen", async () => {
+    const keeper = makeUser("behalterin");
+    const now = Date.now();
+    // Reste einer Aufnahme, deren Zeile es nicht mehr gibt: abspielbare Datei, Standbild, Hochgeladenes.
+    const orphans = [fileAged("waise000000001.m4a", 2 * HOUR, now), fileAged("waise000000002.mp4", 2 * HOUR, now), fileAged("waise000000002p.jpg", 2 * HOUR, now), fileAged("waise000000003raw.webm", 2 * HOUR, now)];
+    // Jünger als eine Stunde: Vielleicht entsteht die Zeile gerade erst.
+    const young = fileAged("waise000000004.m4a", 30 * 60 * 1000, now);
+    // Dateien mit Zeile bleiben, so alt sie sind – auch wenn die Kennung auf „raw“ oder „p“ endet.
+    const kept = ["behalten000001", "behalten00raw", "behalten0000p"].map((id) => oldRecording(keeper.id, id, now - 2 * HOUR));
+    for (const id of kept) utimesSync(mediaPath(`${id}.m4a`), new Date(now - 30 * 24 * HOUR), new Date(now - 30 * 24 * HOUR));
+    const poster = fileAged("behalten000001p.jpg", 30 * 24 * HOUR, now);
+    const original = fileAged("behalten000001raw.webm", 30 * 24 * HOUR, now);
+    // Was nicht nach unseren Namen aussieht, fasst das Aufräumen nicht an.
+    const foreign = [fileAged("LIESMICH.txt", 30 * 24 * HOUR, now), fileAged("notiz.txt", 30 * 24 * HOUR, now), fileAged(".versteckt", 30 * 24 * HOUR, now)];
+
+    const result = await sweepAbandonedMedia(now);
+
+    expect(result.orphansRemoved).toBe(orphans.length);
+    for (const file of orphans) expect(existsSync(file), file).toBe(false);
+    for (const file of [young, poster, original, ...foreign, ...kept.map((id) => mediaPath(`${id}.m4a`))]) expect(existsSync(file), file).toBe(true);
+    for (const id of kept) expect(rowOf(id)).toBeDefined();
+    for (const file of [young, poster, original, ...foreign]) await rm(file, { force: true });
+  });
+});
+
+describe.runIf(hasFfmpeg)("Verwerfen genau beim Fertigwerden", FFMPEG_TIME, () => {
+  afterAll(() => {
+    beforeRename.current = null;
+  });
+
+  it("lässt keine fertige Datei ohne Zeile zurück", async () => {
+    const unlucky = makeUser("pechvogel");
+    const file = await makeSampleFile(dir, "video", { seconds: 1, format: "webm" });
+    const discarded: string[] = [];
+    // Das Verwerfen kommt an, nachdem die Umwandlung zuletzt nach der Zeile gesehen hat und bevor
+    // sie die fertige Datei an ihren Platz schiebt („Neu aufnehmen“, ein weiterer Upload des Kontos).
+    beforeRename.current = async (from, to) => {
+      const id = /([a-z0-9]{8,40})out\.part$/.exec(from)?.[1];
+      if (!id || !to.endsWith(`${id}.mp4`)) return;
+      const outcome = await discardOwnMedia(id, unlucky.id);
+      discarded.push(`${id}:${outcome.ok}`);
+    };
+    const { outcome } = await uploadFile(unlucky.id, "video", file);
+    beforeRename.current = null;
+
+    expect(outcome.ok).toBe(true);
+    const id = outcome.ok ? outcome.media.id : "";
+    expect(discarded).toEqual([`${id}:true`]);
+    expect(db.select().from(schema.media).where(eq(schema.media.id, id)).get()).toBeUndefined();
+    expect(filesOf(id)).toEqual([]);
   });
 });
 

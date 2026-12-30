@@ -269,6 +269,14 @@
   .bubble__label br {
     display: none;
   }
+  /* Das Standbild eines Videos ist hier ausgeblendet: Schrift wie bei den anderen Einträgen, nicht
+     hell wie auf dem Bild – sonst stünde sie weiß auf hellem Grund. */
+  .bubble--poster {
+    color: var(--ink);
+  }
+  .bubble--poster .bubble__who {
+    color: var(--ink-2);
+  }
   .bubble__who {
     font-size: var(--t-xs2);
     line-height: 1.4;

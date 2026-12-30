@@ -1632,6 +1632,28 @@ test.describe("Thinkle erstellen", () => {
       await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     };
     const middle = Math.round(box.y + box.height / 2);
+    const tap = async (share: number) => {
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: Math.round(box.x + box.width * share), y: middle }] });
+      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+
+    // Ein Tipp springt an die Stelle: aufsetzen, abheben – der Browser macht daraus einen Klick.
+    await tap(0.25);
+    await expect(track).toHaveAttribute("aria-valuenow", "2");
+    // Ein Tipp, der nur die noch rollende Seite anhält, landet auch auf der Wellenform – der Browser
+    // meldet dann Aufsetzen und Abheben, aber keinen Klick. Die Stelle bleibt, wo sie war.
+    await track.evaluate((element, share) => {
+      const area = element.getBoundingClientRect();
+      const finger = { pointerId: 41, pointerType: "touch", isPrimary: true, bubbles: true, cancelable: true, clientX: area.left + area.width * share, clientY: area.top + area.height / 2 };
+      element.dispatchEvent(new PointerEvent("pointerdown", finger));
+      element.dispatchEvent(new PointerEvent("pointerup", finger));
+    }, 0.9);
+    await expect(track).toHaveAttribute("aria-valuenow", "2");
+    // Der nächste echte Tipp zählt wieder – an seiner eigenen Stelle.
+    await tap(0.5);
+    await expect(track).toHaveAttribute("aria-valuenow", "4");
+    await track.press("Home");
+    await expect(track).toHaveAttribute("aria-valuenow", "0");
 
     // Der Daumen setzt auf der Wellenform an und rollt nach oben: die Seite folgt, die Stelle bleibt.
     await swipe(Math.round(box.x + box.width * 0.75), middle, 0, -10);
@@ -1852,7 +1874,74 @@ test.describe("Aufnahmen abspielen", () => {
     expect(headPart.headers()["content-length"]).toBe("10");
   });
 
-  // Die eigenen Knöpfe brauchen ein Skript. Ohne bleibt der Player des Browsers: dieselbe Aufnahme, dieselbe Beschreibung.
+  // Ohne Skript werden aus den Blasen Zeilen einer Liste, das Standbild eines Videos entfällt. Die helle
+  // Schrift, die auf dem Bild stand, wäre auf dem Grund der Seite nicht zu lesen.
+  test("Ohne JavaScript: ein Video steht in der Liste der Blasen so lesbar wie jeder andere Eintrag", async ({ page, context, browser, baseURL }) => {
+    await signInAs(context, uniqueName("listenfilm"));
+    const caption = `Ein Video für die Liste ${uniqueName("l")}`;
+    await openPage(page, "/neu?art=video");
+    await page.getByRole("button", { name: "Kamera einschalten" }).click();
+    await page.getByRole("button", { name: "Aufnahme starten" }).click();
+    await expect(page.getByText("Aufnahme läuft", { exact: true })).toBeVisible();
+    await page.waitForTimeout(1500);
+    await page.getByRole("button", { name: "Aufnahme stoppen" }).click();
+    await page.getByRole("textbox", { name: "Worum geht es?" }).fill(caption);
+    await page.getByRole("button", { name: "Teilen" }).click();
+    await page.waitForURL(/\/t\/[A-Za-z0-9_-]+$/, { timeout: 60_000 });
+    const id = new URL(page.url()).pathname.split("/").pop() ?? "";
+
+    for (const colorScheme of ["light", "dark"] as const) {
+      const plain = await browser.newContext({ javaScriptEnabled: false, baseURL, colorScheme, viewport: { width: 393, height: 852 } });
+      try {
+        const guest = await plain.newPage();
+        await guest.goto("/?tab=neu");
+        const entry = guest.locator(`a.bubble--poster[href="/t/${id}"]`);
+        await expect(entry, colorScheme).toBeVisible();
+        const seen = await entry.evaluate((node) => {
+          /** Helligkeit einer Farbe nach WCAG, aus dem, was der Browser wirklich zeichnet. */
+          const luminance = (color: string) => {
+            const canvas = document.createElement("canvas");
+            canvas.width = canvas.height = 1;
+            const pen = canvas.getContext("2d")!;
+            pen.fillStyle = color;
+            pen.fillRect(0, 0, 1, 1);
+            const [r, g, b] = [...pen.getImageData(0, 0, 1, 1).data].map((value) => {
+              const part = value / 255;
+              return part <= 0.03928 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+          };
+          const contrast = (first: string, second: string) => {
+            const [light, dark] = [luminance(first), luminance(second)].sort((a, b) => b - a);
+            return (light! + 0.05) / (dark! + 0.05);
+          };
+          // Der Grund, auf dem der Eintrag steht: der erste Vorfahr mit einer deckenden Farbe.
+          let ground = "rgb(255, 255, 255)";
+          for (let element: Element | null = node; element; element = element.parentElement) {
+            const background = getComputedStyle(element).backgroundColor;
+            if (background !== "rgba(0, 0, 0, 0)" && background !== "transparent") {
+              ground = background;
+              break;
+            }
+          }
+          const text = node.querySelector(".bubble__text") ?? node;
+          const who = node.querySelector(".bubble__who");
+          return {
+            poster: getComputedStyle(node.querySelector(".bubble__poster") ?? node).display,
+            text: contrast(getComputedStyle(text).color, ground),
+            who: who ? contrast(getComputedStyle(who).color, ground) : null,
+          };
+        });
+        // Das Standbild ist nicht zu sehen – die Schrift braucht also den Kontrast zum Grund der Seite.
+        expect(seen.poster, colorScheme).toBe("none");
+        expect(seen.text, `${colorScheme}: Text`).toBeGreaterThanOrEqual(4.5);
+        if (seen.who !== null) expect(seen.who, `${colorScheme}: Name`).toBeGreaterThanOrEqual(4.5);
+      } finally {
+        await plain.close();
+      }
+    }
+  });
+
   test("Ohne JavaScript spielt der Player des Browsers", async ({ page, context, browser, baseURL }) => {
     await signInAs(context, uniqueName("skriptlos"));
     const caption = `Ein Ton ohne Skript ${uniqueName("n")}`;

@@ -232,7 +232,7 @@ nie geteilte Aufnahme auf dem Server; `discardRecording` lässt nur stehen, was 
 das im Funkloch scheiterte, bei „online“ nach; was erst nach dem Löschen geschehen darf, wartet auf `whenDiscarded()`), `AudioPlayer`,
 `VideoPlayer` (`media`, Pflicht-Prop `description`; ohne JavaScript bleibt in `<noscript>` der Player des Browsers).
 Tauscht ein Schritt das gedrückte Bedienelement aus, geht der Fokus auf seinen Nachfolger (`useStepFocus` in den
-Rekordern, im Videoplayer auf das Video) – nie auf die Seite. Ein Finger spult auf der Wellenform nur waagrecht.
+Rekordern, im Videoplayer auf das Video) – nie auf die Seite. Ein Finger spult auf der Wellenform nur waagrecht; ein Tipp springt erst mit dem `click` (hält er nur die rollende Seite an, schickt der Browser keinen).
 Ob ein Rekorder gerade etwas hält, das beim Schließen verloren ginge, sagt sein `ref` sofort: `busy()` (Regel
 `holdsRecording()` in `@/lib/media/rules`); ob er in diesem Augenblick aufnimmt – dann wechselt die Form nicht –:
 `capturing()` (`isCapturing()`). `onChange` meldet beides erst einen Durchlauf später.
@@ -258,7 +258,7 @@ Protokoll und über `aiSetupWarnings()` oben unter /admin, bis wieder ein Aufruf
 `AiError` (Meldung fürs Mitglied: `userMessage`, für den Betreiber: `operatorMessage`); jeder Modellaufruf wird in der Transaktion, die ihn anlegt, mit
 `recordAiUsage()` ins Verbrauchsbuch `ai_usage` geschrieben – die Grenzen pro Tag zählen nur dort, `countAiUsage()`), `media/*` (Dateien ausliefern nur über `serveFile()`: schließt die Datei auch bei abgebrochenen Anfragen und
 schreibt die Länge in `X-Media-Length`, woraus `media/content-length` beim Absenden `Content-Length` macht –
-Next.js entfernt den Kopf sonst; höchstens `MAX_UNSHARED_MEDIA` nie geteilte Aufnahmen je Konto; `ffmpegAvailable()`),
+Next.js entfernt den Kopf sonst; höchstens `MAX_UNSHARED_MEDIA` nie geteilte Aufnahmen je Konto; Dateinamen im Medienordner nur aus `media/keys` – eine fertige Datei ohne Zeile in `media` räumt die Hausarbeit nach einer Stunde weg; `ffmpegAvailable()`),
 `maintenance` (`runMaintenance()`: stündliche Hausarbeit – nie geteilte Aufnahmen, abgelaufene Sitzungen und Links,
 alte Anwesenheit, Zeilen im KI-Verbrauchsbuch nach 24 Stunden; was nach einer Frist verschwinden soll, kommt dort als weiterer Schritt dazu), `feeds` (Feed und Sitemap; die Sitemap nennt je Art die neuesten 2.000 und lässt Beispielprofile samt ihren Beiträgen aus), `demo`, `mail` (`sendMail()` wartet nicht
 auf den Mailserver; `mailCanBeSent()` entscheidet, was die Oberfläche über E-Mails sagt; eine SMTP_URL, die sich nicht lesen

@@ -1,6 +1,6 @@
 "use client";
 
-import { type KeyboardEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { cx } from "@/components/ui/cx";
 import { Icon } from "@/components/ui/icon";
@@ -25,6 +25,8 @@ type AudioPlayerProps = {
 
 const STEP_SECONDS = 5;
 const BIG_STEP_SECONDS = 15;
+/** So lange nach dem Abheben des Fingers gilt ein „click“ noch als derselbe Tipp. */
+const TAP_CLICK_MS = 1000;
 
 /**
  * Spielt eine Audio-Aufnahme: Abspielen/Pause, Wellenform aus den echten Pegeln, Springen per
@@ -44,6 +46,8 @@ function AudioPlayerBody({ media, description, compact = false, src, className }
   const draggingRef = useRef(false);
   // Ein Finger auf der Wellenform, bei dem noch offen ist, ob er spult, rollt oder nur tippt.
   const touchRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  // Wann ein Finger ohne Bewegung wieder abgehoben hat: Gespult wird erst, wenn der Browser daraus einen „click“ macht.
+  const tapRef = useRef<number | null>(null);
 
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -133,6 +137,7 @@ function AudioPlayerBody({ media, description, compact = false, src, className }
     }
   };
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    tapRef.current = null;
     if (!playable || (event.pointerType === "mouse" && event.button !== 0)) return;
     if (event.pointerType !== "mouse") {
       // Finger (oder Stift): erst abwarten, wohin er will – wer hier ansetzt, will meist die Seite rollen.
@@ -158,12 +163,21 @@ function AudioPlayerBody({ media, description, compact = false, src, className }
   };
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
     const touch = touchRef.current;
-    // Ein Tipp ohne Bewegung springt beim Loslassen an die Stelle.
-    if (touch && touch.pointerId === event.pointerId) seekFromPointer(event.clientX);
+    // Ein Tipp ohne Bewegung springt an die Stelle – aber erst mit dem „click“ (`onTap`): Hält der
+    // Tipp nur die noch rollende Seite an, meldet der Browser Aufsetzen und Abheben, aber keinen Klick.
+    tapRef.current = touch && touch.pointerId === event.pointerId ? event.timeStamp : null;
     touchRef.current = null;
     draggingRef.current = false;
   };
+  const onTap = (event: MouseEvent<HTMLDivElement>) => {
+    const liftedAt = tapRef.current;
+    tapRef.current = null;
+    // Der Klick zu einem Tipp folgt sofort. Ein späterer (etwa von einer Bedienhilfe ausgelöst) gehört nicht dazu.
+    if (liftedAt === null || event.timeStamp - liftedAt > TAP_CLICK_MS) return;
+    seekFromPointer(event.clientX);
+  };
   const onPointerCancel = () => {
+    tapRef.current = null;
     touchRef.current = null;
     draggingRef.current = false;
   };
@@ -239,6 +253,7 @@ function AudioPlayerBody({ media, description, compact = false, src, className }
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onClick={onTap}
         onPointerCancel={onPointerCancel}
         onKeyDown={onKeyDown}
       >

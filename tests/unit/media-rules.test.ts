@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, renameSync, truncateSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -268,6 +268,200 @@ describe("Ausliefern", () => {
     await second.read();
     await second.cancel();
     expect(await until(() => openHandles(big) === 0)).toBe(true);
+  });
+});
+
+// Die Anwendung schreibt eine fertige Datei nie um. Spielt aber jemand bei laufendem Server eine
+// Sicherung zurück oder kopiert Dateien, darf die Antwort trotzdem nie anders lang sein als angekündigt.
+describe("Ausliefern, während sich die Datei ändert", () => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "thinkle-wechsel-")));
+  const SIZE = 900_000;
+  const original = Buffer.from(Array.from({ length: SIZE }, (_, index) => (index * 13 + (index >> 9)) % 256));
+  const FAKE = Buffer.from("HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nFALSCH");
+  let count = 0;
+  const fresh = () => {
+    const file = path.join(dir, `aufnahme-${++count}.mp4`);
+    writeFileSync(file, original);
+    return { file, contentType: "video/mp4", filename: "x.mp4", cacheControl: "private, no-transform", etagSeed: "x" };
+  };
+  /** Liest den Körper zu Ende: wie viele Bytes kamen, und endete er sauber oder mit einem Fehler? */
+  const drain = async (response: Response) => {
+    const reader = response.body!.getReader();
+    const parts: Uint8Array[] = [];
+    try {
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) return { bytes: Buffer.concat(parts), failed: false };
+        parts.push(next.value);
+      }
+    } catch {
+      return { bytes: Buffer.concat(parts), failed: true };
+    }
+  };
+
+  it("gekürzt: der Körper endet mit einem Fehler statt still zu kurz", async () => {
+    const options = fresh();
+    const response = await serveFile(new Request("http://x/media/x"), options);
+    expect(response.headers.get(MEDIA_LENGTH_HEADER)).toBe(String(SIZE));
+    truncateSync(options.file, 300_000);
+    const seen = await drain(response);
+    expect(seen.bytes.length).toBeLessThan(SIZE);
+    expect(seen.failed).toBe(true);
+
+    // Auch bei einem Bereich, der nun hinter dem Ende liegt.
+    const second = fresh();
+    const part = await serveFile(new Request("http://x/media/x", { headers: { Range: "bytes=600000-" } }), second);
+    expect(part.status).toBe(206);
+    truncateSync(second.file, 650_000);
+    const tail = await drain(part);
+    expect(tail.bytes.length).toBeLessThan(300_000);
+    expect(tail.failed).toBe(true);
+  });
+
+  it("verlängert: es kommen genau die angekündigten Bytes, nie mehr", async () => {
+    const options = fresh();
+    const response = await serveFile(new Request("http://x/media/x"), options);
+    appendFileSync(options.file, FAKE);
+    const seen = await drain(response);
+    expect(seen.failed).toBe(false);
+    expect(seen.bytes.equals(original)).toBe(true);
+  });
+
+  it("ausgetauscht: Länge und Bytes stammen aus derselben Datei", async () => {
+    for (const replacement of [original.subarray(0, 5000), Buffer.concat([original, FAKE])]) {
+      const options = fresh();
+      // Der Tausch geschieht, während die Antwort entsteht – zwischen „wie lang?“ und „öffnen“ hat
+      // er keinen Platz mehr: beides geschieht an der geöffneten Datei.
+      const other = path.join(dir, `ersatz-${count}.mp4`);
+      writeFileSync(other, replacement);
+      const pending = serveFile(new Request("http://x/media/x"), options);
+      renameSync(other, options.file);
+      const response = await pending;
+      const seen = await drain(response);
+      expect(seen.failed).toBe(false);
+      expect(seen.bytes.length).toBe(Number(response.headers.get(MEDIA_LENGTH_HEADER)));
+      expect(seen.bytes.equals(original) || seen.bytes.equals(replacement)).toBe(true);
+    }
+  });
+
+  it("leere Datei: 200 mit Länge 0 und ohne Körper", async () => {
+    const file = path.join(dir, "leer.mp4");
+    writeFileSync(file, "");
+    const response = await serveFile(new Request("http://x/media/x"), { ...fresh(), file });
+    expect(response.status).toBe(200);
+    expect(response.headers.get(MEDIA_LENGTH_HEADER)).toBe("0");
+    expect((await response.arrayBuffer()).byteLength).toBe(0);
+  });
+
+  describe("auf der Leitung", () => {
+    // Gesendet wird mit derselben Funktion, mit der Next.js den Körper eines Route Handlers absendet.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { pipeToNodeResponse } = require("next/dist/server/pipe-readable") as {
+      pipeToNodeResponse: (body: ReadableStream<Uint8Array>, response: unknown) => Promise<void>;
+    };
+    let server: Server;
+    let port = 0;
+    /** Was der Test mit der Datei anstellt, sobald die Antwort steht und bevor ihr Körper gelesen wird. */
+    let meddle: (file: string) => void = () => {};
+    let served = fresh();
+
+    beforeAll(async () => {
+      installMediaContentLength();
+      server = createServer((incoming, outgoing) => {
+        void (async () => {
+          const gone = new AbortController();
+          outgoing.once("close", () => {
+            if (!outgoing.writableFinished) gone.abort();
+          });
+          const response = await serveFile(new Request(`http://x${incoming.url}`, { method: incoming.method, signal: gone.signal }), served);
+          meddle(served.file);
+          outgoing.statusCode = response.status;
+          // Wie Next.js: `Content-Length` wird nie durchgereicht, nur der eigene Kopf.
+          response.headers.forEach((value, name) => {
+            if (name !== "content-length") outgoing.appendHeader(name, value);
+          });
+          if (response.body) await pipeToNodeResponse(response.body, outgoing).catch(() => {});
+          else outgoing.end();
+        })();
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      port = (server.address() as AddressInfo).port;
+    });
+
+    afterAll(async () => {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    });
+
+    /**
+     * Eine Anfrage auf einer rohen Verbindung. Ist die angekündigte Länge da (und kommt danach einen
+     * Augenblick nichts mehr), folgt auf derselben Verbindung eine zweite: Was liest ein Client als
+     * deren Antwort? Fertig ist die Beobachtung auch, wenn der Server trennt – oder nach drei
+     * Sekunden, wenn weder das eine noch das andere geschieht (der Client hinge dann).
+     */
+    const observe = () =>
+      new Promise<{ announced: number; body: number; closed: boolean; second: string | null }>((resolve) => {
+        const socket = connect(port, "127.0.0.1");
+        let buffer = Buffer.alloc(0);
+        let secondFrom: number | null = null;
+        let quiet: ReturnType<typeof setTimeout> | undefined;
+        const first = () => {
+          const headEnd = buffer.indexOf("\r\n\r\n") + 4;
+          const announced = headEnd > 3 ? Number(/content-length: (\d+)/i.exec(buffer.subarray(0, headEnd).toString("latin1"))?.[1] ?? -1) : -1;
+          return { announced, body: headEnd > 3 ? (secondFrom ?? buffer.length) - headEnd : 0 };
+        };
+        const finish = (closed: boolean) => {
+          clearTimeout(quiet);
+          clearTimeout(patience);
+          const second = secondFrom === null ? null : (buffer.subarray(secondFrom).toString("latin1").split("\r\n")[0] ?? "");
+          socket.destroy();
+          resolve({ ...first(), closed, second });
+        };
+        const patience = setTimeout(() => finish(false), 3000);
+        socket.on("data", (chunk: Buffer) => {
+          buffer = Buffer.concat([buffer, chunk]);
+          if (secondFrom !== null) {
+            // Die Antwort auf die zweite Anfrage ist da, sobald ihre Kopfzeilen vollständig sind.
+            if (buffer.indexOf("\r\n\r\n", secondFrom) >= 0) finish(false);
+            return;
+          }
+          const { announced, body } = first();
+          if (announced < 0 || body < announced) return;
+          clearTimeout(quiet);
+          quiet = setTimeout(() => {
+            secondFrom = buffer.length;
+            socket.write("HEAD /zwei HTTP/1.1\r\nHost: x\r\n\r\n");
+          }, 300);
+        });
+        socket.on("close", () => finish(true));
+        socket.on("error", () => {});
+        socket.on("connect", () => socket.write("GET /eins HTTP/1.1\r\nHost: x\r\n\r\n"));
+      });
+
+    it("unverändert: Länge stimmt, die Verbindung bleibt brauchbar", async () => {
+      served = fresh();
+      meddle = () => {};
+      const seen = await observe();
+      expect(seen).toMatchObject({ announced: SIZE, body: SIZE, closed: false });
+      expect(seen.second).toMatch(/^HTTP\/1\.1 200/);
+    });
+
+    it("gekürzt: der Server trennt die Verbindung, statt den Browser auf den Rest warten zu lassen", async () => {
+      served = fresh();
+      meddle = (file) => truncateSync(file, 300_000);
+      const seen = await observe();
+      expect(seen.announced).toBe(SIZE);
+      expect(seen.body).toBeLessThan(SIZE);
+      expect(seen.closed).toBe(true);
+    });
+
+    it("verlängert: hinter der angekündigten Länge steht nichts, die nächste Antwort ist die echte", async () => {
+      served = fresh();
+      meddle = (file) => appendFileSync(file, FAKE);
+      const seen = await observe();
+      expect(seen).toMatchObject({ announced: SIZE, body: SIZE, closed: false });
+      expect(seen.second).toMatch(/^HTTP\/1\.1 200/);
+    });
   });
 });
 

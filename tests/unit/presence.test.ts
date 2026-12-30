@@ -1,8 +1,11 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { db, schema } from "@/db";
-import { whenMaintenanceIdle } from "@/server/maintenance";
+import { maintainSoon, runMaintenance, whenMaintenanceIdle } from "@/server/maintenance";
 import { notify } from "@/server/notifications";
 import { clearPresence, countHere, countOnline, isGuestId, leavePresence, ONLINE_WINDOW_MS, presenceKey, prunePresence, PULSE_RATE, recordPulse } from "@/server/presence";
 import { resetAllRateLimits } from "@/server/rate-limit";
@@ -104,6 +107,30 @@ describe("Anwesenheit", () => {
     // Auch ohne ausdrücklichen Aufruf: ein späterer Herzschlag räumt auf.
     recordPulse({ userId: helene.id }, T0 + 60 * 60_000);
     expect(db.select().from(schema.presence).all().map((row) => row.key)).toEqual([`u:${helene.id}`]);
+  });
+
+  it("ist niemand da, bleibt ein alter Eintrag bis zum stündlichen Aufräumen – so sagt es auch /datenschutz", async () => {
+    const MINUTE = 60_000;
+    await runMaintenance(T0);
+    // Das letzte Mitglied schließt die Seite; danach meldet sich kein Browser mehr.
+    db.insert(schema.presence).values({ key: "u:letztes-mitglied", lastSeen: T0 + MINUTE }).run();
+    const stillThere = () => db.select().from(schema.presence).all().some((row) => row.key === "u:letztes-mitglied");
+    // 59 Minuten nach dem Lauf ist der Eintrag 58 Minuten alt: Ohne Herzschlag räumt niemand, auch das Netz darunter noch nicht.
+    maintainSoon(T0 + 59 * MINUTE);
+    await whenMaintenanceIdle();
+    expect(stillThere()).toBe(true);
+    await runMaintenance(T0 + 60 * MINUTE);
+    expect(stillThere()).toBe(false);
+
+    // Mit Besuch dagegen verschwindet er beim Herzschlag eines anderen – geräumt wird höchstens einmal je Minute.
+    db.insert(schema.presence).values({ key: "u:letztes-mitglied", lastSeen: T0 + 60 * MINUTE }).run();
+    recordPulse({ guest: GUEST_A }, T0 + 70 * MINUTE + 1);
+    recordPulse({ guest: GUEST_A }, T0 + 71 * MINUTE + 2);
+    expect(stillThere()).toBe(false);
+
+    const privacy = readFileSync(path.join(process.cwd(), "src", "app", "datenschutz", "page.tsx"), "utf8").replace(/\s+/g, " ");
+    expect(privacy).toContain("wenn sie älter als zehn Minuten sind: binnen etwa einer Minute, solange jemand die Plattform geöffnet hat, sonst spätestens beim nächsten stündlichen Aufräumen des Servers.");
+    expect(privacy).not.toContain("sobald sie älter als zehn Minuten sind.");
   });
 
   it("meldet Mitgliedern die Zahl ungelesener Mitteilungen", () => {

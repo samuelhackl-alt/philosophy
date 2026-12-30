@@ -28,3 +28,18 @@ export function posterKey(id: string): string {
 export function partKey(id: string, label: "up" | "out" | "pic"): string {
   return `${id}${label}.part`;
 }
+
+/**
+ * Umkehrung der Namen oben: zu welcher Aufnahme könnte eine fertige Datei im Ordner gehören? Mehrere
+ * Antworten sind möglich (eine Kennung darf selbst auf „raw“ oder „p“ enden) – wer aufräumt, behält
+ * die Datei, sobald es eine davon gibt. Leer heißt: kein Name, den wir vergeben (oder eine `.part`-Datei).
+ */
+export function recordingIdsOf(fileName: string): string[] {
+  const match = /^([a-z0-9]{8,40})\.([a-z0-9]{1,5})$/.exec(fileName);
+  if (!match || match[2] === "part") return [];
+  const base = match[1]!;
+  const ids = [base];
+  if (base.endsWith("raw")) ids.push(base.slice(0, -3));
+  if (match[2] === "jpg" && base.endsWith("p")) ids.push(base.slice(0, -1));
+  return ids;
+}

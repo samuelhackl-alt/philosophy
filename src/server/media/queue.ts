@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 
-import { and, eq, inArray, isNull, lt } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, notExists, sql } from "drizzle-orm";
 
 import { db, schema } from "@/db";
 import { type MediaKind, tooLongMessage } from "@/lib/media/rules";
@@ -12,7 +12,7 @@ import { maintainSoon } from "@/server/maintenance";
 
 import { FfmpegError, ffmpegAvailable, MediaRejectedError, type RejectionCode } from "./ffmpeg";
 import { mediaDir, mediaPath, removeMediaFiles } from "./files";
-import { partKey, playableKey, posterKey } from "./keys";
+import { partKey, playableKey, posterKey, recordingIdsOf } from "./keys";
 import { processFile } from "./process";
 import { containerFromMime } from "./sniff";
 
@@ -133,7 +133,8 @@ async function processRecording(id: string): Promise<void> {
     await rename(output, mediaPath(finalKey));
     if (finalPoster) await rename(poster, mediaPath(finalPoster));
 
-    db.update(media)
+    const saved = db
+      .update(media)
       .set({
         status: "ready",
         mime: processed.mime,
@@ -146,7 +147,14 @@ async function processRecording(id: string): Promise<void> {
         posterKey: finalPoster,
       })
       .where(eq(media.id, id))
-      .run();
+      .run().changes;
+    if (saved === 0) {
+      // Verworfen genau während des Umbenennens: Die Zeile ist weg, und wer sie löschte, kannte die
+      // fertigen Dateien noch nicht. Ohne Zeile fände sie später niemand mehr.
+      await removeMediaFiles([finalKey, finalPoster]);
+      await cleanup();
+      return;
+    }
     state.failures.delete(id);
     await rm(originalFile, { force: true });
   } catch (error) {
@@ -259,9 +267,10 @@ export function ensureMediaWorker(): void {
 
 /**
  * Löscht Aufnahmen, die nie zu einem Beitrag wurden und älter als 24 Stunden sind, samt Dateien –
- * außerdem unfertige Dateien, die seit über einer Stunde herumliegen.
+ * außerdem, was seit über einer Stunde im Ordner herumliegt und zu nichts gehört: unfertige Dateien
+ * und fertige, zu denen es keine Zeile (mehr) gibt.
  */
-export async function sweepAbandonedMedia(now = Date.now()): Promise<{ removed: number; partsRemoved: number }> {
+export async function sweepAbandonedMedia(now = Date.now()): Promise<{ removed: number; partsRemoved: number; orphansRemoved: number }> {
   const abandoned = db
     .select({ id: media.id, storageKey: media.storageKey, posterKey: media.posterKey })
     .from(media)
@@ -270,24 +279,44 @@ export async function sweepAbandonedMedia(now = Date.now()): Promise<{ removed: 
     .all()
     .filter((row) => !state.active.has(row.id) && !state.waiting.includes(row.id));
 
+  let removed = 0;
   for (const row of abandoned) {
-    db.delete(media).where(eq(media.id, row.id)).run();
+    // Seit die Liste gelesen wurde, sind Dateien gelöscht worden (await) – inzwischen kann jemand
+    // genau diese Aufnahme geteilt haben. Gelöscht wird deshalb nur, was in diesem Augenblick noch
+    // zu keinem Beitrag gehört; sonst stünde der Beitrag ohne Aufnahme da.
+    const unshared = notExists(db.select({ one: sql`1` }).from(posts).where(eq(posts.mediaId, media.id)));
+    if (db.delete(media).where(and(eq(media.id, row.id), unshared)).run().changes === 0) continue;
+    removed += 1;
     state.failures.delete(row.id);
     await removeMediaFiles([row.storageKey, row.posterKey, partKey(row.id, "up"), partKey(row.id, "out"), partKey(row.id, "pic")]);
   }
 
   let partsRemoved = 0;
+  let orphansRemoved = 0;
+  // Dateien, aber keine einzige Aufnahme in der Datenbank: Das sieht nach einer vertauschten oder
+  // frisch angelegten Datenbank aus, nicht nach Resten. Dann bleibt liegen, was fertig ist.
+  const sweepOrphans = db.select({ id: media.id }).from(media).limit(1).get() !== undefined;
   const dir = mediaDir();
   for (const entry of await readdir(dir).catch(() => [] as string[])) {
-    if (!entry.endsWith(".part")) continue;
+    const unfinished = entry.endsWith(".part");
+    // Nur Namen, die wir selbst vergeben: Alles andere im Ordner bleibt unberührt.
+    const candidates = unfinished || !sweepOrphans ? [] : recordingIdsOf(entry);
+    if (!unfinished && candidates.length === 0) continue;
     const file = path.join(dir, entry);
     const info = await stat(file).catch(() => null);
-    if (info && now - info.mtimeMs > HOUR) {
+    // Jünger als eine Stunde: Die Umwandlung läuft vielleicht noch, oder die Zeile entsteht gerade.
+    if (!info || !info.isFile() || now - info.mtimeMs <= HOUR) continue;
+    if (unfinished) {
       await rm(file, { force: true });
       partsRemoved += 1;
+    } else if (!db.select({ id: media.id }).from(media).where(inArray(media.id, candidates)).get()) {
+      // Eine fertige Datei ohne Zeile – etwa wenn der Server zwischen dem Löschen der Zeile und dem
+      // der Dateien beendet wurde. Niemand kann sie mehr abrufen, und niemand räumte sie sonst weg.
+      await rm(file, { force: true });
+      orphansRemoved += 1;
     }
   }
-  return { removed: abandoned.length, partsRemoved };
+  return { removed, partsRemoved, orphansRemoved };
 }
 
 /** Räumt höchstens alle zehn Minuten auf, ohne die laufende Anfrage aufzuhalten. */
