@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { actionAnswered, CONNECTION_FAILED, dataDir, insertConversation, makeActionsStale, openPage, reloadPage, seedDemoContent, signInAs, uniqueName, watchForProblems, whenAlive, withoutConnectionNoise } from "./support";
+import { actionAnswered, cardHeads, CONNECTION_FAILED, dataDir, insertCardHeads, insertConversation, makeActionsStale, openPage, reloadPage, seedDemoContent, signInAs, uniqueName, watchForProblems, whenAlive, withoutConnectionNoise } from "./support";
 
 /**
  * Die Seite einer Thinkle und ihr Gespräch: antworten, Resonanz, Melden, Löschen, KI-Agent
@@ -166,6 +166,61 @@ test("Antwortkarten: „Mehr“ steht in jeder Breite rechts oben, kein Name bri
   const desk = await heads();
   expect(desk.filter((head) => head.nameCut)).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("Antwortkarten am Telefon: der Name gewinnt – das Kennzeichen weicht zuerst, ein Datum aus dem Vorjahr steht kurz da", async ({ page, isMobile }) => {
+  // 20 Zeichen, Antworten als Text und Audio („vor 5 Tagen“) und eine aus dem Vorjahr: Vom Namen blieb hier
+  // bei 320 px nichts und bei 375 px ein Drittel, weil Zeit und Kennzeichen ihre volle Breite behielten.
+  const name = "Maximiliane Hofstett";
+  const made = insertCardHeads(name);
+  const lastYear = new Date().getUTCFullYear() - 1;
+  const wanted = [
+    // fünf Tage alt – eine Sekunde nach Mitternacht sind das sechs Kalendertage
+    { id: made.replies.text, label: "Antwort", time: /^vor [56]\u00a0Tagen$/ },
+    { id: made.replies.audio, label: "Antwort · Audio", time: /^vor [56]\u00a0Tagen$/ },
+    { id: made.replies.lastYear, label: "Antwort", time: new RegExp(`^23\\.11\\.${lastYear}$`) },
+  ];
+  for (const width of [320, 375, 393]) {
+    await page.setViewportSize({ width, height: 700 });
+    await openPage(page, `/t/${made.rootId}`);
+    const heads = await cardHeads(page, "#antworten article.post:not(.post--ki) > .post__head");
+    // Der ganze Name ab 375 px gilt für das Telefon: Im Fenster am Mac nimmt die Rollleiste 15 px weg.
+    const whole = isMobile && width >= 375;
+    for (const reply of wanted) {
+      const head = heads.find((entry) => entry.postId === reply.id);
+      const where = `${width} px, ${reply.label}: ${JSON.stringify(head)}`;
+      if (!head) throw new Error(`Die Antwort ${reply.id} steht nicht im Gespräch.`);
+      expect(head.name, where).toBe(name);
+      // am kleinsten Telefon mindestens acht Zeichen, ab 375 px der ganze Name
+      expect(head.nameShown, where).toBeGreaterThanOrEqual(whole ? name.length : 8);
+      expect(head.time, where).toMatch(reply.time);
+      // eine Zeile, „Mehr“ rechts oben, nichts liegt übereinander
+      expect(head.height, where).toBeLessThanOrEqual(46);
+      expect(head.moreTop, where).toBeLessThanOrEqual(1);
+      expect(Math.abs((head.moreRight ?? 99) - 10), where).toBeLessThanOrEqual(1);
+      expect(head.overlaps, where).toEqual([]);
+      // vom Kennzeichen bleibt das Symbol; seine Wörter stehen ganz da oder gar nicht – und heißen für Screenreader weiter so
+      expect(head.kind, where).toBe(reply.label);
+      expect(head.kindLabel, where).toBe(reply.label);
+      expect(head.kindIcon, where).toBe(true);
+      expect(head.kindText, where).not.toBe("cut");
+    }
+    // das lange Datum steht weiter im title und maschinenlesbar im <time>
+    const old = page.locator(`#beitrag-${made.replies.lastYear} .post__head time`);
+    await expect(old).toHaveAttribute("title", new RegExp(`^23\\. November ${lastYear} um \\d{2}:\\d{2}$`));
+    await expect(old).toHaveAttribute("datetime", new RegExp(`^${lastYear}-11-23T12:00:00`));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width} px: die Seite rollt seitwärts`).toBe(true);
+  }
+
+  // Wo Platz ist, stehen die Wörter des Kennzeichens da – und am Mac das Datum in derselben kurzen Form.
+  await page.setViewportSize({ width: 820, height: 900 });
+  for (const head of (await cardHeads(page, "#antworten article.post:not(.post--ki) > .post__head")).filter((entry) => wanted.some((reply) => reply.id === entry.postId))) {
+    expect(head.kindText, JSON.stringify(head)).toBe("whole");
+    expect(head.nameShown, JSON.stringify(head)).toBe(name.length);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator(`#beitrag-${made.replies.lastYear} .post__head time`)).toHaveText(`23.11.${lastYear}`);
+  await expect(page.locator(`#beitrag-${made.replies.audio} .post__head .post__kindtext`)).toBeVisible();
 });
 
 test("KI-Beitrag am Telefon: „hat diesen KI-Beitrag freigegeben“ ist ganz zu lesen", async ({ page }) => {

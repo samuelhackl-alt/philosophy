@@ -6,6 +6,7 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { loginAction, requestPasswordResetAction, resendVerificationAction, verifyEmailAction } from "@/app/_actions/auth";
+import { site } from "@/config/site";
 import { db, schema } from "@/db";
 import { initialFormState } from "@/lib/form-state";
 import { newId, newSecret } from "@/lib/ids";
@@ -212,22 +213,25 @@ describe("Registrierung und Anmeldung", () => {
   });
 
   it("vergibt keine Namen, die nach der Plattform klingen", () => {
+    // Der Name der Plattform kommt aus site.name – so gilt der Test auch nach dem Umbenennen.
     for (const name of [
-      "Thinkle Moderation", "Moderation", "moderator", "Die Moderatorin", "Admin", "Administrator", "Thinkle", "THINKLE-Team", "KI-Agent", "KI Agent",
-      "Ki‑Agent Rückfrage", "Ｍｏｄｅｒａｔｉｏｎ", "Mod-eration", "Mod\u200beration", "Anna (Admin)", "thinkle.de",
+      `${site.name} Moderation`, "Moderation", "moderator", "Die Moderatorin", "Admin", "Administrator", site.name, `${site.name.toUpperCase()}-Team`, "KI-Agent", "KI Agent",
+      "Ki‑Agent Rückfrage", "Ｍｏｄｅｒａｔｉｏｎ", "Mod-eration", "Mod\u200beration", "Anna (Admin)", `${site.name.toLowerCase()}.de`, `Team ${site.name}`, "Modératíon",
     ]) {
       expect(soundsOfficial(name), name).toBe(true);
       expect(displayNameSchema.safeParse(name).success, name).toBe(false);
     }
     // Echte Namen bleiben möglich – die Liste ist bewusst kurz.
-    for (const name of ["Konrad Minkowski", "Niki Agentur", "Vlad Minsk", "Modesta Ration", "Ada Min", "Thea Winkler", "Kira Gentner", "Team Blau", "Jana Lindqvist", "Agentin 7"]) {
+    for (const name of ["Konrad Minkowski", "Niki Agentur", "Vlad Minsk", "Modesta Ration", "Ada Min", "Thea Winkler", "Kira Gentner", "Team Blau", "Jana Lindqvist", "Agentin 7", "Ad Minkowski", "Jörg Weiß", "Zoë Müller-Lüdenscheidt"]) {
       expect(soundsOfficial(name), name).toBe(false);
       expect(displayNameSchema.safeParse(name).success, name).toBe(true);
     }
   });
 
   it("vergibt keine Benutzernamen ohne Buchstaben oder mit offiziellem Anfang", () => {
-    for (const name of ["___", "____", "admin", "admin_", "admin2", "ad_min", "moderation1", "moderator_x", "thinkle_", "thinkle_fan", "ki_agent", "kiagent7", "du"]) {
+    // so stünde der Name der Plattform in einem Benutzernamen: „Thinkle“ → „thinkle“, „Denk Werk Köpfe“ → „denk_werk_koepfe“
+    const platform = usernameFromName(site.name);
+    for (const name of ["___", "____", "admin", "admin_", "admin2", "ad_min", "moderation1", "moderator_x", platform, `${platform}_`, `${platform}_fan`, "ki_agent", "kiagent7", "du"]) {
       expect(usernameSchema.safeParse(name).success, name).toBe(false);
     }
     for (const name of ["jana", "j_1", "dustin", "kim", "kira_agentin", "teamgeist", "nadmin", "der_moderator", "7_7", "a__"]) {
@@ -235,33 +239,66 @@ describe("Registrierung und Anmeldung", () => {
     }
     expect(isUsernameAvailable("admin_")).toBe(false);
     expect(suggestUsername("Admin")).toBe("");
-    expect(registerSchema.safeParse({ ...person, consent: "on", displayName: "Thinkle Moderation", username: "admin_" }).success).toBe(false);
+    expect(registerSchema.safeParse({ ...person, consent: "on", displayName: `${site.name} Moderation`, username: "admin_" }).success).toBe(false);
   });
 
   it("leitet die gesperrten Namen und Passwörter aus dem Namen der Plattform ab (site.name)", async () => {
     // So, wie die Plattform heute heißt …
-    const { site } = await import("@/config/site");
-    const today = site.name.toLowerCase();
+    const today = usernameFromName(site.name);
     const { passwordSchema } = await import("@/lib/validation/auth");
     expect(usernameSchema.safeParse(today).success).toBe(false);
     expect(passwordSchema.safeParse(`${today}12345`).success).toBe(false);
     expect(passwordSchema.safeParse(`${site.name}12345`).success).toBe(false);
+    expect(passwordSchema.safeParse(`${site.name.toLowerCase()} 123456`).success).toBe(false);
+    // ein Passwort, das den Namen nur enthält, bleibt möglich
+    expect(passwordSchema.safeParse(`${today}-und-ein-ganzer-satz`).success).toBe(true);
 
-    // … und nach einem Umbenennen an genau einer Stelle: Die Listen ziehen mit, der alte Name ist frei.
-    vi.resetModules();
-    vi.doMock("@/config/site", async (original) => {
-      const actual = await original<typeof import("@/config/site")>();
-      return { ...actual, site: { ...actual.site, name: "Denk-Werk" } };
-    });
+    // „Der alte Name ist wieder frei“ lässt sich nur prüfen, solange die Plattform nicht selbst heißt wie die Namen unten.
+    const oldNameIsAnother = !today.replace(/_/g, "").startsWith("denkwerk");
+    /** Lädt die Prüfregeln so, als hieße die Plattform `name` – geändert an genau einer Stelle. */
+    const renamedTo = async (name: string) => {
+      vi.resetModules();
+      vi.doMock("@/config/site", async (original) => {
+        const actual = await original<typeof import("@/config/site")>();
+        return { ...actual, site: { ...actual.site, name } };
+      });
+      return import("@/lib/validation/auth");
+    };
     try {
-      const renamed = await import("@/lib/validation/auth");
+      // … nach einem Umbenennen ziehen die Listen mit, der alte Name ist frei.
+      const renamed = await renamedTo("Denk-Werk");
       expect(renamed.usernameSchema.safeParse("denkwerk").success).toBe(false);
       expect(renamed.usernameSchema.safeParse("denkwerk_team").success).toBe(false);
       expect(renamed.passwordSchema.safeParse("denkwerk12345").success).toBe(false);
       expect(renamed.passwordSchema.safeParse("Denkwerk12345").success).toBe(false);
       expect(renamed.displayNameSchema.safeParse("Denk-Werk Moderation").success).toBe(false);
-      expect(renamed.usernameSchema.safeParse(`${today}_fan`).success).toBe(true);
-      expect(renamed.passwordSchema.safeParse(`${today}12345`).success).toBe(true);
+      if (oldNameIsAnother) {
+        expect(renamed.usernameSchema.safeParse(`${today}_fan`).success).toBe(true);
+        expect(renamed.passwordSchema.safeParse(`${today}12345`).success).toBe(true);
+        expect(renamed.displayNameSchema.safeParse(site.name).success).toBe(true);
+      }
+
+      // Ein Name aus drei Wörtern mit Umlaut: gesperrt in jeder Schreibweise – zusammen, getrennt, umschrieben, ohne Punkte.
+      const words = await renamedTo("Denk Werk Köpfe");
+      for (const name of ["Denk Werk Köpfe", "Denk Werk Köpfe Team", "Denk Werk Köpfe Support", "Team Denk Werk Köpfe", "DenkWerkKöpfe", "Denk-Werk-Köpfe Team", "DENK WERK KÖPFE", "Denk Werk Koepfe", "Denk Werk Kopfe", "Dénk Wérk Köpfe", "denk werk köpfe.de"]) {
+        expect(words.soundsOfficial(name), name).toBe(true);
+        expect(words.displayNameSchema.safeParse(name).success, name).toBe(false);
+      }
+      for (const name of ["denkwerkkoepfe", "denk_werk_koepfe", "denkwerkkopfe", "denkwerkkoepfe_team", "denk_werk_kopfe_1"]) {
+        expect(words.usernameSchema.safeParse(name).success, name).toBe(false);
+      }
+      for (const password of ["denk werk köpfe12345", "denkwerkköpfe12345", "denkwerkkoepfe12345", "Denk Werk Köpfe 123456", "Denk-Werk-Koepfe", "DENKWERKKOPFE1"]) {
+        expect(words.passwordSchema.safeParse(password).success, password).toBe(false);
+      }
+      // Echte Namen bleiben möglich: einzelne Wörter des Namens und alles, was nur ähnlich anfängt.
+      for (const name of ["Werk Köpfe", "Denkmal Werkstatt", "Gedenk Werk Köpfer", "Jana Denk", "Köpfe Werk Denk"]) {
+        expect(words.displayNameSchema.safeParse(name).success, name).toBe(true);
+      }
+      for (const name of ["denker", "werk_koepfe", "denk_werk", "koepfe_denk_werk"]) {
+        expect(words.usernameSchema.safeParse(name).success, name).toBe(true);
+      }
+      expect(words.passwordSchema.safeParse("denk werk köpfe und noch viel mehr").success).toBe(true);
+      if (oldNameIsAnother) expect(words.usernameSchema.safeParse(`${today}_fan`).success).toBe(true);
     } finally {
       vi.doUnmock("@/config/site");
       vi.resetModules();

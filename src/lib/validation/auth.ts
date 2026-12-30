@@ -11,10 +11,29 @@ import { cleanName, hasLetterOrDigit } from "@/lib/text";
  */
 const PLATFORM_WORD = site.name.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
+/** „köpfe“ → „koepfe“, „weiß“ → „weiss“: so schreibt man Umlaute, wo es keine gibt (Benutzername). */
+function transliterate(word: string): string {
+  return word.replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss");
+}
+
+/** Ohne Umlautpunkte und Akzente: „köpfe“ → „kopfe“, „café“ → „cafe“. */
+function plain(word: string): string {
+  return word
+    .replace(/ß/g, "ss")
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "");
+}
+
+/**
+ * Alle Schreibweisen des Namens der Plattform, die jemand tippen könnte: mit Umlaut („denkwerkköpfe“), umschrieben
+ * („denkwerkkoepfe“) und ohne Punkte („denkwerkkopfe“). Bei einem Namen aus einem Wort ohne Umlaut ist es eine.
+ */
+const PLATFORM_SPELLINGS = [...new Set([PLATFORM_WORD, plain(transliterate(PLATFORM_WORD)), plain(PLATFORM_WORD)])].filter((word) => word.length > 0);
+
 /** Namen, die als Benutzername nicht vergeben werden (Routen, Rollen, Verwechslungsgefahr). */
 const RESERVED_USERNAMES = new Set([
   "admin", "administrator", "moderation", "moderator", "team", "support", "hilfe", "system", "root",
-  "ki", "agent", "kiagent", PLATFORM_WORD, "api", "media", "essay", "essays", "themen", "thema", "koepfe",
+  "ki", "agent", "kiagent", ...PLATFORM_SPELLINGS, "api", "media", "essay", "essays", "themen", "thema", "koepfe",
   "suche", "neu", "schreiben", "entwuerfe", "bibliothek", "mitteilungen", "einstellungen", "anmelden",
   "registrieren", "abmelden", "impressum", "datenschutz", "richtlinien", "ueber", "willkommen", "null",
   "undefined", "me", "ich", "du",
@@ -24,25 +43,35 @@ const RESERVED_USERNAMES = new Set([
  * Wörter, mit denen sich jemand als die Plattform ausgeben könnte. Die Liste ist bewusst kurz,
  * damit echte Namen durchgehen; der Name der Plattform kommt aus `site.name`.
  */
-const OFFICIAL_WORDS = ["moderation", "moderator", "admin", PLATFORM_WORD].filter((word) => word.length > 0);
+const OFFICIAL_WORDS = ["moderation", "moderator", "admin", ...PLATFORM_SPELLINGS];
 
-/** Buchstaben und Ziffern eines Wortes, klein geschrieben: „Mod-eration“ → „moderation“. */
+/** Buchstaben und Ziffern eines Wortes: „mod-eration“ → „moderation“. */
 function lettersOf(word: string): string {
   return word.replace(/[^\p{L}\p{N}]/gu, "");
 }
 
 /**
  * Klingt der Anzeigename nach Moderation, Verwaltung, der Plattform selbst oder einem KI-Agenten?
- * Verglichen wird nach NFKC und in Kleinbuchstaben, Wort für Wort: „Thinkle Moderation“,
+ * Verglichen wird nach NFKC und in Kleinbuchstaben, Wort für Wort und auch ohne Akzente: „Thinkle Moderation“,
  * „Ｍｏｄｅｒａｔｉｏｎ“, „Admin-Team“ und „KI-Agent“ fallen darunter, „Konrad Minkowski“ und
  * „Niki Agentur“ nicht.
+ *
+ * Der Name der Plattform kann aus mehreren Wörtern bestehen („Denk Werk Köpfe“): Darum zählt er auch über
+ * Wortgrenzen hinweg – überall, wo im Namen ein Wort beginnt und die folgenden Buchstaben ihn ergeben
+ * („Team Denk Werk Köpfe“, „Denk-Werk-Koepfe Support“). Mitten in einem Wort beginnt er nie: „Ruth Inkle“ bleibt möglich.
  */
 export function soundsOfficial(name: string): boolean {
   const normalized = name.normalize("NFKC").toLowerCase();
   if (/(^|[^\p{L}\p{N}])ki[^\p{L}\p{N}]*agent/u.test(normalized)) return true;
-  return normalized.split(/\s+/).some((word) => {
+  const official = normalized.split(/\s+/).some((word) => {
     const letters = lettersOf(word);
-    return OFFICIAL_WORDS.some((official) => letters.includes(official));
+    return OFFICIAL_WORDS.some((entry) => letters.includes(entry) || plain(letters).includes(entry));
+  });
+  if (official) return true;
+  const pieces = normalized.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return pieces.some((_, start) => {
+    const rest = pieces.slice(start).join("");
+    return PLATFORM_SPELLINGS.some((spelling) => rest.startsWith(spelling) || plain(rest).startsWith(spelling));
   });
 }
 
@@ -106,13 +135,21 @@ const COMMON_PASSWORDS = new Set([
   "willkommen1", "willkommen123", "administrator", "basketball", "superman123", "sonnenschein", "schatzi1234",
   "abcdefghij", "abcdefghijk", "abcd123456", "1111111111", "0000000000", "aaaaaaaaaa", "letmein12345",
   "welcome12345", "password12", "passw0rd123", "changeme123", "geheim12345", "fussball123",
-  // der Name der Plattform mit angehängten Ziffern – aus `site.name`, nie fest eingetragen
-  `${PLATFORM_WORD}12345`, `${PLATFORM_WORD}123456`,
 ]);
+
+/**
+ * Der Name der Plattform, allein oder mit angehängten Ziffern – aus `site.name`, nie fest eingetragen. Verglichen
+ * wird ohne Leer- und Sonderzeichen und in jeder Schreibweise: „denk werk köpfe12345“, „Denk-Werk-Koepfe 123456“.
+ */
+function isPlatformPassword(lower: string): boolean {
+  const letters = lettersOf(lower.normalize("NFKC"));
+  return PLATFORM_SPELLINGS.some((spelling) => [letters, plain(letters)].some((entry) => entry.startsWith(spelling) && /^[0-9]*$/.test(entry.slice(spelling.length))));
+}
 
 function looksTrivial(password: string): boolean {
   const lower = password.toLowerCase();
   if (COMMON_PASSWORDS.has(lower)) return true;
+  if (isPlatformPassword(lower)) return true;
   if (/^(.)\1+$/.test(lower)) return true; // ein einziges Zeichen, wiederholt
   if (/^(..?.?)\1+$/.test(lower)) return true; // kurzes Muster, wiederholt ("abcabcabcabc")
   return false;

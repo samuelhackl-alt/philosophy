@@ -12,14 +12,14 @@ import { describe, expect, it } from "vitest";
 const STYLES = path.resolve(import.meta.dirname, "../../src/styles");
 const SRC = path.resolve(import.meta.dirname, "../../src");
 
-type Rule = { file: string; selector: string; declarations: { property: string; value: string }[] };
+type Rule = { file: string; selector: string; declarations: { property: string; value: string }[]; /** die @-Regeln, in denen die Regel steht, von außen nach innen */ within: string[] };
 
-/** Zerlegt ein Stylesheet in seine Regeln; @media und @supports werden durchschritten. */
+/** Zerlegt ein Stylesheet in seine Regeln; @media, @supports und @container werden durchschritten und stehen in `within`. */
 function parseRules(file: string, css: string): Rule[] {
   const rules: Rule[] = [];
   const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
   let position = 0;
-  const walk = (end: number): void => {
+  const walk = (end: number, within: string[]): void => {
     while (position < end) {
       const open = text.indexOf("{", position);
       if (open === -1 || open >= end) {
@@ -38,7 +38,7 @@ function parseRules(file: string, css: string): Rule[] {
       const inner = text.slice(open + 1, close - 1);
       if (/^@(media|supports|layer|container)\b/.test(prelude)) {
         position = open + 1;
-        walk(close - 1);
+        walk(close - 1, [...within, prelude.replace(/\s+/g, " ")]);
       } else if (!prelude.startsWith("@")) {
         const declarations = inner
           .split(";")
@@ -48,12 +48,12 @@ function parseRules(file: string, css: string): Rule[] {
             const colon = part.indexOf(":");
             return { property: part.slice(0, colon).trim(), value: part.slice(colon + 1).trim().replace(/\s+/g, " ") };
           });
-        rules.push({ file, selector: prelude.replace(/\s+/g, " "), declarations });
+        rules.push({ file, selector: prelude.replace(/\s+/g, " "), declarations, within });
       }
       position = close;
     }
   };
-  walk(text.length);
+  walk(text.length, []);
   return rules;
 }
 
@@ -81,6 +81,7 @@ describe("Stylesheets lesen", () => {
   it("findet Regeln auch innerhalb von @media", () => {
     const rules = parseRules("probe.css", "/* a { color: red } */ .a, .b { color: var(--ink); font: 400 var(--t-s) / 1.3 var(--font-ui); } @media (min-width: 700px) { .c { margin: 0 } }");
     expect(rules.map((rule) => rule.selector)).toEqual([".a, .b", ".c"]);
+    expect(rules.map((rule) => rule.within)).toEqual([[], ["@media (min-width: 700px)"]]);
     expect(rules[0]?.declarations).toEqual([
       { property: "color", value: "var(--ink)" },
       { property: "font", value: "400 var(--t-s) / 1.3 var(--font-ui)" },
@@ -100,22 +101,32 @@ describe("Schrift auf gefüllter Fläche: --accent-ink und --danger-ink", () => 
       token: "--accent-ink",
       reason: "Der Haken der gewählten Themenblase: die Fläche (background: var(--accent)) legt die Grundregel .themabubble .themabubble__check auf dasselbe Element.",
     },
+    {
+      file: "forms.css",
+      selector: '.check input[type="checkbox"]:checked::after',
+      token: "--accent-ink",
+      reason: "Der Haken im angekreuzten Kästchen (zwei Rahmenlinien des ::after): die Fläche legt .check input:checked auf das Kästchen, in dem er steht.",
+    },
   ];
 
-  /** Eigenschaften, die eine Schrift- oder Zeichenfarbe setzen (auch die Knopf-Variable --btn-ink). */
-  const INK_PROPERTIES = new Set(["color", "fill", "stroke", "--btn-ink", "-webkit-text-fill-color"]);
+  /**
+   * Die Farbe darf überall stehen, wo sie auf ihrer Fläche liegt – als Schrift, Rahmen, Zeichen oder auf dem Umweg
+   * über eine eigene Variable (`--btn-ink`, `--x`). Geprüft wird darum jede Eigenschaft außer der Fläche selbst,
+   * und der Token auch mit Rückfallwert (`var(--danger-ink, #fff)`).
+   */
   const PAIRS = [
-    { token: "--accent-ink", fill: /var\(--accent\)/ },
-    { token: "--danger-ink", fill: /var\(--danger\)/ },
+    { token: "--accent-ink", use: /var\(\s*--accent-ink\s*[,)]/, fill: /var\(\s*--accent\s*[,)]/ },
+    { token: "--danger-ink", use: /var\(\s*--danger-ink\s*[,)]/, fill: /var\(\s*--danger\s*[,)]/ },
   ];
+  const isFill = (property: string): boolean => /^background(-color)?$/.test(property);
 
   function offenders(rules: Rule[]): string[] {
     const found: string[] = [];
     for (const rule of rules) {
-      for (const { token, fill } of PAIRS) {
-        const usesInk = rule.declarations.some((declaration) => INK_PROPERTIES.has(declaration.property) && declaration.value.includes(`var(${token})`));
+      for (const { token, use, fill } of PAIRS) {
+        const usesInk = rule.declarations.some((declaration) => !isFill(declaration.property) && use.test(declaration.value));
         if (!usesInk) continue;
-        const filled = rule.declarations.some((declaration) => /^background(-color)?$/.test(declaration.property) && fill.test(declaration.value));
+        const filled = rule.declarations.some((declaration) => isFill(declaration.property) && fill.test(declaration.value));
         if (filled) continue;
         if (EXCEPTIONS.some((exception) => exception.file === rule.file && exception.selector === rule.selector && exception.token === token)) continue;
         found.push(`${rule.file}: ${rule.selector} benutzt ${token} ohne die gefüllte Fläche dazu`);
@@ -127,6 +138,17 @@ describe("Schrift auf gefüllter Fläche: --accent-ink und --danger-ink", () => 
   it("erkennt den Fehler, den es verhindern soll", () => {
     const wrong = parseRules("probe.css", ".msg { color: var(--danger-ink); } .btn { background: var(--danger); color: var(--danger-ink); } .soft { background: var(--danger-soft); color: var(--danger-ink); }");
     expect(offenders(wrong)).toEqual(["probe.css: .msg benutzt --danger-ink ohne die gefüllte Fläche dazu", "probe.css: .soft benutzt --danger-ink ohne die gefüllte Fläche dazu"]);
+  });
+
+  it("lässt keine Umwege durch: Rückfallwert, Rahmen, eigene Variable", () => {
+    const detours = parseRules(
+      "probe.css",
+      ".a { color: var(--danger-ink, #fff); } .b:hover { border-color: var(--danger-ink); } .c { --x: var( --accent-ink ); color: var(--x); } .d { outline: 2px solid var(--accent-ink); background: var(--accent-soft); }",
+    );
+    expect(offenders(detours).map((line) => line.replace(/ ohne .*$/, ""))).toEqual(["probe.css: .a benutzt --danger-ink", "probe.css: .b:hover benutzt --danger-ink", "probe.css: .c benutzt --accent-ink", "probe.css: .d benutzt --accent-ink"]);
+    // … und was richtig ist, bleibt richtig – auch mit Rückfallwert an der Fläche
+    const fine = parseRules("probe.css", ".e { background: var(--danger, red); border-color: var(--danger-ink); --btn-ink: var(--danger-ink); } .f { background: var(--accent-ink); }");
+    expect(offenders(fine)).toEqual([]);
   });
 
   it("steht als Schriftfarbe nur in Regeln, die auch die passende Fläche füllen", () => {
@@ -192,29 +214,96 @@ describe("Farben für Meldungen sind auf jedem Hintergrund lesbar", () => {
 });
 
 describe("Schriftgrößen kommen aus den Tokens", () => {
-  /** Eine feste Größe in px: als font-size oder als Größe in der Kurzform font (nicht die Zeilenhöhe hinter „/“). */
-  function fixedSize(declaration: { property: string; value: string }): string | null {
-    if (declaration.property === "font-size") return /^[0-9.]+px/.exec(declaration.value)?.[0] ?? null;
-    if (declaration.property === "font") return /(?:^|\s)([0-9.]+px)(?=\s*\/|\s)/.exec(declaration.value.split("/")[0] + " ")?.[1] ?? null;
-    return null;
+  /** Die Größe einer Angabe: der Wert von font-size oder die Größe in der Kurzform font (vor der Zeilenhöhe hinter „/“). */
+  function sizeOf(declaration: { property: string; value: string }): string | null {
+    if (declaration.property === "font-size") return declaration.value;
+    if (declaration.property !== "font") return null;
+    // in Stücke teilen: Leerzeichen und „/“ trennen, aber nicht innerhalb von Klammern (calc, max, var mit Rückfallwert)
+    const pieces: string[] = [];
+    let piece = "";
+    let depth = 0;
+    for (const char of `${declaration.value} `) {
+      if (char === "(") depth += 1;
+      if (char === ")") depth -= 1;
+      if (depth === 0 && (char === " " || char === "/")) {
+        if (piece) pieces.push(piece);
+        if (char === "/") pieces.push("/");
+        piece = "";
+      } else piece += char;
+    }
+    if (pieces.length === 1) return pieces[0] ?? null; // „inherit“ und Verwandte
+    const slash = pieces.indexOf("/");
+    if (slash > 0) return pieces[slash - 1] ?? null;
+    // ohne Zeilenhöhe: das erste Stück nach Schnitt und Stärke
+    return pieces.find((piece) => !/^(normal|italic|oblique|bold|bolder|lighter|small-caps|[1-9][0-9]{0,3})$/.test(piece)) ?? null;
   }
 
-  it("erkennt feste Größen in beiden Schreibweisen", () => {
-    expect(fixedSize({ property: "font-size", value: "13.5px" })).toBe("13.5px");
-    expect(fixedSize({ property: "font", value: "600 14.5px/1.2 var(--font-ui)" })).toBe("14.5px");
-    expect(fixedSize({ property: "font", value: "400 12px var(--font-ui)" })).toBe("12px");
-    expect(fixedSize({ property: "font", value: "600 var(--t-xs) / 20px var(--font-ui)" })).toBeNull();
-    expect(fixedSize({ property: "font-size", value: "var(--t-s)" })).toBeNull();
-    expect(fixedSize({ property: "font-size", value: "0.85em" })).toBeNull();
+  /**
+   * Erlaubt ist eine Stufe aus den Tokens, „inherit“ und eine Größe im Verhältnis zur umgebenden Schrift (em, %:
+   * Hochstellung, Code im Fließtext). Alles andere fällt auf – auch calc(), max(), rem, pt und PX; nur für den
+   * Druck (@media print) gelten Punkt.
+   */
+  /** Begründete Ausnahmen – jede mit Grund, wie bei den Farben. */
+  const SIZE_EXCEPTIONS: { file: string; selector: string; size: string; reason: string }[] = [
+    {
+      file: "parts.css",
+      selector: ".avatar",
+      size: "max(var(--t-xs), calc(var(--as) * 0.36))",
+      reason: "Die Initialen wachsen mit dem Profilbild (--as), nie unter die kleinste Stufe.",
+    },
+  ];
+
+  function allowedSize(size: string, within: string[]): boolean {
+    if (/^var\(--th?-[a-z0-9]+\)$/.test(size)) return true;
+    if (size === "inherit") return true;
+    if (/^[0-9.]+(em|%)$/.test(size)) return true;
+    return /^[0-9.]+pt$/.test(size) && within.some((rule) => /^@media\b.*\bprint\b/.test(rule));
+  }
+
+  function wrongSizes(rules: Rule[]): string[] {
+    return rules
+      .flatMap((rule) => rule.declarations.map((declaration) => ({ rule, size: sizeOf(declaration) })))
+      .filter((entry): entry is { rule: Rule; size: string } => entry.size !== null && !allowedSize(entry.size, entry.rule.within))
+      .filter((entry) => !SIZE_EXCEPTIONS.some((exception) => exception.file === entry.rule.file && exception.selector === entry.rule.selector && exception.size === entry.size))
+      .map((entry) => `${entry.rule.file}: ${entry.rule.selector} → ${entry.size}`);
+  }
+
+  it("findet die Größe in beiden Schreibweisen", () => {
+    expect(sizeOf({ property: "font-size", value: "13.5px" })).toBe("13.5px");
+    expect(sizeOf({ property: "font", value: "600 14.5px/1.2 var(--font-ui)" })).toBe("14.5px");
+    expect(sizeOf({ property: "font", value: "400 12px var(--font-ui)" })).toBe("12px");
+    expect(sizeOf({ property: "font", value: "600 var(--t-xs) / 20px var(--font-ui)" })).toBe("var(--t-xs)");
+    expect(sizeOf({ property: "font", value: "italic 300 calc(1rem + 2px) / 1.2 var(--font-thought)" })).toBe("calc(1rem + 2px)");
+    expect(sizeOf({ property: "font", value: "600 max(var(--t-xs), calc(var(--as) * 0.36)) / 1 var(--font-ui)" })).toBe("max(var(--t-xs), calc(var(--as) * 0.36))");
+    expect(sizeOf({ property: "font", value: "inherit" })).toBe("inherit");
+    expect(sizeOf({ property: "line-height", value: "20px" })).toBeNull();
   });
 
-  it("kein Stylesheet außer tokens.css setzt eine Schriftgröße in festen Pixeln", () => {
-    const found = allRules()
-      .filter((rule) => rule.file !== "tokens.css")
-      .flatMap((rule) => rule.declarations.map((declaration) => ({ rule, size: fixedSize(declaration) })))
-      .filter((entry) => entry.size !== null)
-      .map((entry) => `${entry.rule.file}: ${entry.rule.selector} → ${entry.size}`);
-    expect(found).toEqual([]);
+  it("erkennt jede Größe, die nicht aus den Tokens kommt – auch auf Umwegen", () => {
+    const wrong = parseRules(
+      "probe.css",
+      ".a { font-size: 9px; } .b { font-size: calc(14px); } .c { font-size: 14PX; } .d { font-size: 11pt; } .e { font-size: max(11px, 1vw); } .f { font-size: 0.9rem; } .g { font: 600 14.5px/1.2 var(--font-ui); } .h { font: 400 12px var(--font-ui); } .i { font-size: var(--t-s, 11px); } .j { font-size: calc(var(--t-s) * 0.8); }",
+    );
+    expect(wrongSizes(wrong).map((line) => line.replace(/^probe\.css: /, ""))).toEqual([".a → 9px", ".b → calc(14px)", ".c → 14PX", ".d → 11pt", ".e → max(11px, 1vw)", ".f → 0.9rem", ".g → 14.5px", ".h → 12px", ".i → var(--t-s, 11px)", ".j → calc(var(--t-s) * 0.8)"]);
+    const fine = parseRules(
+      "probe.css",
+      ".a { font-size: var(--t-s); } .b { font: 600 var(--t-xs) / 20px var(--font-ui); } .c { font: inherit; } .d { font-size: 0.85em; } .e { font-size: 100%; } .f { font: 400 var(--th-m)/1.42 var(--font-thought); } @media print { .g { font-size: 11.5pt; } }",
+    );
+    expect(wrongSizes(fine)).toEqual([]);
+  });
+
+  it("kein Stylesheet außer tokens.css setzt eine Schriftgröße an den Tokens vorbei", () => {
+    expect(wrongSizes(allRules().filter((rule) => rule.file !== "tokens.css"))).toEqual([]);
+  });
+
+  it("jede Ausnahme gibt es noch", () => {
+    const rules = allRules();
+    for (const exception of SIZE_EXCEPTIONS) {
+      expect(
+        rules.some((rule) => rule.file === exception.file && rule.selector === exception.selector && rule.declarations.some((declaration) => sizeOf(declaration) === exception.size)),
+        `${exception.file}: ${exception.selector}`,
+      ).toBe(true);
+    }
   });
 
   it("jede Stufe in tokens.css hat einen eigenen Wert und liegt nicht unter 12 px", () => {
@@ -282,8 +371,55 @@ describe("Wortwahl: ein Wort je Sache", () => {
     expect(filesWith(/(Strg|⌘)[^"`\n]*\+ Eingabe\b[^"`\n]*["`]/)).toEqual([]);
   });
 
+  /**
+   * Der Quelltext ohne Kommentare (`// …` und `/* … *\/`), Zeilen bleiben Zeilen. Zeichenketten werden dabei
+   * mitgelesen: „https://…“ ist kein Kommentar. Eine Zeichenkette in ' oder " endet spätestens am Zeilenende –
+   * ein Apostroph im Text einer Seite verschluckt so nicht den Rest der Datei.
+   */
+  function withoutComments(text: string): string {
+    let out = "";
+    let quote: string | null = null;
+    for (let index = 0; index < text.length; index++) {
+      const char = text[index] ?? "";
+      const next = text[index + 1] ?? "";
+      if (quote) {
+        out += char;
+        if (char === "\\" && next) {
+          out += next;
+          index += 1;
+        } else if (char === quote || (char === "\n" && quote !== "`")) quote = null;
+      } else if (char === "/" && next === "/") {
+        while (index < text.length && text[index] !== "\n") index += 1;
+        out += "\n";
+      } else if (char === "/" && next === "*") {
+        const end = text.indexOf("*/", index + 2);
+        const stop = end === -1 ? text.length : end + 2;
+        out += text.slice(index, stop).replace(/[^\n]/g, " ");
+        index = stop - 1;
+      } else {
+        if (char === '"' || char === "'" || char === "`") quote = char;
+        out += char;
+      }
+    }
+    return out;
+  }
+
+  /** Stellen (Datei:Zeile), an denen die Befehlsform „Prüfe“ in einem Text für Menschen steht – nicht in Kommentaren, nicht „ich prüfe“. */
+  function imperativePruefe(file: string, text: string): string[] {
+    return withoutComments(text)
+      .split("\n")
+      .flatMap((line, index) => (/(?<!\bich )(?<![A-Za-zÄÖÜäöüß])[Pp]rüfe(?![A-Za-zÄÖÜäöüß])(?! ich\b)/.test(line) ? [`${file}:${index + 1}`] : []));
+  }
+
+  it("Kommentare zählen bei der Wortwahl nicht mit, Zeichenketten schon", () => {
+    const source = ['const a = "https://example.org"; // Hier prüfe ich später noch etwas.', "/* Prüfe das", "   und prüfe jenes */", 'const b = "Prüfe deine Eingabe.";', "const c = `Bitte prüfe ${a}`; // prüfe", "<p>Das prüfe ich gern, geht's?</p>", "<p>Überprüfe nichts; ich prüfe selbst.</p>"].join("\n");
+    expect(withoutComments(source).split("\n")).toHaveLength(7);
+    expect(withoutComments(source)).toContain('"https://example.org";');
+    expect(imperativePruefe("probe.tsx", source)).toEqual(["probe.tsx:4", "probe.tsx:5"]);
+  });
+
   it("die Befehlsform heißt überall „Prüf“", () => {
-    expect(filesWith(/\b[Pp]rüfe\b/)).toEqual([]);
+    expect(sources.flatMap((source) => imperativePruefe(source.file, source.text))).toEqual([]);
   });
 
   it("der Satz der Moderation zu einem ausgeblendeten Beitrag heißt überall „Grund“", () => {

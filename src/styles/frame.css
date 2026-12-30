@@ -599,6 +599,20 @@ body:has(.page--bare) .topbar--app,
   .pagehead__tools .search {
     width: 304px;
   }
+  /* Neben Titel und Anwesenheit gibt das Feld bis 264 px nach, bevor es in eine eigene Zeile rutscht – bei
+     1366 px Fensterbreite stand es sonst unter dem Titel. Unter 302 px weicht das Kürzel: Den Platz braucht
+     der Platzhalter (sammlung.css, @container pagesearch). Browser ohne diese Abfragen behalten 304 px. */
+  @supports (container-type: inline-size) {
+    .pagehead__tools:has(> .search) {
+      flex: 1 1 264px;
+      max-width: 304px;
+    }
+    .pagehead__tools:has(> .search) > .search {
+      flex: 1 1 auto;
+      width: auto;
+      container: pagesearch / inline-size;
+    }
+  }
   .pagehead__tools .search input {
     height: 40px;
   }

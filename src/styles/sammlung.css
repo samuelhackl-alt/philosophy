@@ -32,6 +32,15 @@
   .search[data-palette] input:focus-visible {
     cursor: text;
   }
+  /* Im Seitenkopf darf das Feld schmaler werden (frame.css): Dann steht der Platzhalter allein, ohne Kürzel. */
+  @container pagesearch (max-width: 301.98px) {
+    .search[data-palette] .search__key {
+      display: none;
+    }
+    .search[data-palette] input {
+      padding-right: 14px;
+    }
+  }
 }
 
 /* ---------- Schnellsuche (⌘K) ----------
@@ -319,6 +328,11 @@
 }
 .hit .post__kind .ki__badge {
   margin-right: 2px;
+}
+/* Am Telefon bleibt vom Kennzeichen mindestens das Symbol (strom.css): hier ist es das Zeichen „KI“. */
+.hit--ki .post__head {
+  --kind-room: 32px;
+  --kind-height: 20px;
 }
 .hit mark,
 .hit__title mark {

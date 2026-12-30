@@ -107,7 +107,7 @@ function checkDatabase(file, inspect) {
     const check = db.pragma("quick_check", { simple: true });
     if (check !== "ok") throw new BackupError(`Die Datenbank in der Sicherung ist beschädigt (${String(check)}).`);
     const users = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
-    if (!users) throw new BackupError("Die Datei ist keine Datenbank von Thinkle (die Tabelle der Konten fehlt).");
+    if (!users) throw new BackupError("Die Datei ist keine Datenbank dieser Plattform (die Tabelle der Konten fehlt).");
     inspect?.(db);
   } catch (error) {
     if (error instanceof BackupError) throw error;
@@ -276,7 +276,7 @@ function restore(data, fill, origin, { flag, force }) {
   try {
     fill(staging);
     const staged = path.join(staging, DB_FILE);
-    if (!existsSync(staged)) throw new BackupError(`In der Sicherung fehlt die Datei ${DB_FILE}. Ist es eine Sicherung von Thinkle, und ist sie vollständig?`);
+    if (!existsSync(staged)) throw new BackupError(`In der Sicherung fehlt die Datei ${DB_FILE}. Ist es eine Sicherung dieser Plattform, und ist sie vollständig?`);
     let recordings = { missing: 0, total: 0 };
     checkDatabase(staged, (db) => {
       recordings = missingRecordings(db, path.join(staging, MEDIA_DIR));
@@ -345,7 +345,7 @@ function restoreFromTar(data, force) {
     (staging) => {
       const result = spawnSync("tar", ["-xf", "-", "-C", staging], { stdio: ["inherit", "ignore", "inherit"] });
       if (result.error || result.status !== 0) {
-        throw new BackupError("Das Archiv lässt sich nicht entpacken. Ist es eine Sicherung von Thinkle, und ist die Datei vollständig?");
+        throw new BackupError("Das Archiv lässt sich nicht entpacken. Ist es eine Sicherung dieser Plattform, und ist die Datei vollständig?");
       }
     },
     "dem Archiv",

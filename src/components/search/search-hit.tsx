@@ -49,11 +49,11 @@ export function SearchHit({ hit }: { hit: PostHit }) {
         </Link>
         {post.author.isDemo ? <DemoBadge className="post__demo" /> : null}
         <span className="post__age">
-          <RelativeTime timestamp={post.publishedAt} />
+          <RelativeTime timestamp={post.publishedAt} card />
         </span>
-        <span className="post__kind">
+        <span className="post__kind" role="img" aria-label={mark.label}>
           {post.agentRole ? <KiBadge /> : <Icon name={mark.icon} />}
-          {mark.label}
+          <span className="post__kindtext">{mark.label}</span>
         </span>
       </header>
       <Link className="hit__body" href={post.href}>

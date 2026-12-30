@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { calendarDaysBetween, formatDuration, plural, relativeTime, spokenDuration } from "@/lib/format";
+import { calendarDaysBetween, cardTime, formatDateTime, formatDuration, plural, relativeTime, spokenDuration } from "@/lib/format";
 import { cleanLine, cleanName, cleanPieces, cleanText, countChars, hasLetterOrDigit, hasVisibleText, splitLinks, unwantedSpans } from "@/lib/text";
 
 /** Zeitpunkt in Berliner Winterzeit (UTC+1), z. B. at("2026-12-16", "01:00") */
@@ -62,6 +62,34 @@ describe("relativeTime", () => {
     expect(relativeTime(Date.parse("2026-03-29T00:30:00+01:00"), shortSunday)).toBe("vor 22\u00a0Std.");
     expect(relativeTime(shortSunday, Date.parse("2026-03-30T08:00:00+02:00"))).toBe("gestern");
     expect(relativeTime(before, Date.parse("2026-03-30T00:30:00+02:00"))).toBe("vor 2\u00a0Tagen");
+  });
+});
+
+describe("cardTime – die Zeitangabe im Kopf einer Karte", () => {
+  const now = at("2026-12-16", "10:00");
+
+  it("schreibt ein früheres Jahr kurz: „23.11.2025“ – das lange Datum bleibt für den title", () => {
+    const earlier = at("2025-11-23", "09:00");
+    expect(cardTime(earlier, now)).toBe("23.11.2025");
+    expect(cardTime(at("2025-11-03", "09:00"), now)).toBe("03.11.2025");
+    expect(cardTime(at("2019-01-09", "09:00"), now)).toBe("09.01.2019");
+    expect(relativeTime(earlier, now)).toBe("23. November 2025");
+    expect(formatDateTime(earlier)).toBe("23. November 2025 um 09:00");
+  });
+
+  it("rechnet das Jahr in der Zeitzone der Plattform: Silvester kurz nach Mitternacht ist schon das neue Jahr", () => {
+    const newYear = Date.parse("2026-01-01T00:20:00+01:00"); // in UTC noch der 31. Dezember 2025
+    expect(cardTime(newYear, now)).toBe("1. Jan.");
+    expect(cardTime(Date.parse("2025-12-31T23:40:00+01:00"), now)).toBe("31.12.2025");
+    // am 2. Januar ist der 20. Dezember ein früheres Jahr – nach einer Woche steht das Datum kurz da
+    expect(cardTime(at("2026-12-20", "09:00"), at("2027-01-02", "10:00"))).toBe("20.12.2026");
+    expect(cardTime(at("2026-12-30", "09:00"), at("2027-01-02", "10:00"))).toBe("vor 3\u00a0Tagen");
+  });
+
+  it("ist sonst dasselbe wie relativeTime", () => {
+    for (const then of [now - 20_000, now - 12 * 60_000, at("2026-12-16", "07:00"), at("2026-12-15", "08:00"), at("2026-12-10", "23:00"), at("2026-12-09", "09:00"), at("2026-01-02", "09:00"), now + 60_000]) {
+      expect(cardTime(then, now)).toBe(relativeTime(then, now));
+    }
   });
 });
 

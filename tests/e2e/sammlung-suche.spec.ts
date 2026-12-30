@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { actionAnswered, openPage, reloadPage, seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
+import { actionAnswered, cardHeads, insertCardHeads, openPage, reloadPage, seedDemoContent, signInAs, uniqueName, watchForProblems } from "./support";
 
 /**
  * Bibliothek, Mitteilungen, Suche und Schnellsuche: einen Beitrag merken, wiederfinden und
@@ -177,29 +177,79 @@ test("die Suche findet einen Essay an einem Wort, ein Thema und einen Kopf", asy
   expectNoProblems(problems);
 });
 
+test("Treffer der Suche am Telefon: im Kopf liegt nichts übereinander – auch nicht bei „KI-Agent · Gegenrede“", async ({ page, isMobile }) => {
+  // Treffer haben kein Menü „Mehr“: Das Kennzeichen lag dort über der Zeitangabe, bei „KI-Agent · Gegenrede“ um 58 px.
+  const name = "Maximiliane Hofstett";
+  const made = insertCardHeads(name);
+  const labels = ["Antwort", "Antwort", "Antwort · Audio", "KI-Agent · Gegenrede", "Thinkle"];
+  for (const width of [320, 375, 393]) {
+    await page.setViewportSize({ width, height: 700 });
+    for (const query of [made.word, "nicht"]) {
+      await openPage(page, `/suche?q=${query}`);
+      const heads = await cardHeads(page, ".hit > .post__head");
+      // Der ganze Name ab 375 px gilt für das Telefon: Im Fenster am Mac nimmt die Rollleiste 15 px weg.
+      const whole = isMobile && width >= 375;
+      if (query === made.word) expect(heads.map((head) => head.kind).sort(), `${width} px`).toEqual(labels);
+      else expect(heads.length, `${width} px „${query}“`).toBeGreaterThan(0);
+      for (const head of heads) {
+        const where = `${width} px „${query}“: ${JSON.stringify(head)}`;
+        expect(head.overlaps, where).toEqual([]);
+        // eine Zeile (mit „Beispielprofil“ darunter zwei), das Kennzeichen bündig am rechten Rand
+        expect(head.height, where).toBeLessThanOrEqual(head.demo ? 76 : 46);
+        expect(Math.abs(head.kindRight ?? 99), where).toBeLessThanOrEqual(1);
+        // das Symbol (bei der KI das Zeichen „KI“) bleibt; die Wörter stehen ganz da oder gar nicht
+        expect(head.kindIcon, where).toBe(true);
+        expect(head.kindText, where).not.toBe("cut");
+        expect(head.kindLabel, where).toBe(head.kind);
+        if (head.name === name) expect(head.nameShown, where).toBeGreaterThanOrEqual(whole ? name.length : 8);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width} px „${query}“: die Seite rollt seitwärts`).toBe(true);
+    }
+  }
+  // Wo Platz ist, steht jedes Kennzeichen ausgeschrieben da.
+  await page.setViewportSize({ width: 820, height: 900 });
+  await openPage(page, `/suche?q=${made.word}`);
+  const wide = await cardHeads(page, ".hit > .post__head");
+  expect(wide.map((head) => head.kind).sort()).toEqual(labels);
+  for (const head of wide) expect(head.kindText, JSON.stringify(head)).toBe("whole");
+});
+
 test("das Suchfeld im Kopf des Denkraums zeigt seinen Platzhalter ganz – neben dem Kürzel", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "Das Feld mit Kürzel gibt es nur am Mac.");
-  await openPage(page, "/");
-  const form = page.locator(".pagehead__tools .search");
-  const key = form.locator(".search__key");
-  await expect(key).toBeVisible();
-  await page.evaluate(() => document.fonts.ready);
-  const fit = await form.locator("input").evaluate((input: HTMLInputElement) => {
-    const style = getComputedStyle(input);
-    const pen = document.createElement("canvas").getContext("2d");
-    if (!pen) return null;
-    pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-    const text = pen.measureText(input.placeholder).width;
-    const box = input.getBoundingClientRect();
-    const start = box.left + Number.parseFloat(style.borderLeftWidth) + Number.parseFloat(style.paddingLeft);
-    const room = box.width - 2 * Number.parseFloat(style.borderLeftWidth) - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
-    const hint = input.form?.querySelector(".search__key")?.getBoundingClientRect();
-    return { placeholder: input.placeholder, text, room, gap: hint ? hint.left - (start + text) : null };
-  });
-  expect(fit?.placeholder).toBe("Gedanken, Köpfe, Themen");
-  expect(fit && fit.text <= fit.room, JSON.stringify(fit)).toBe(true);
-  // … und das Kürzel („Strg K“ ist das breitere) liegt hinter dem Text, nicht darauf
-  expect(fit?.gap ?? -1, JSON.stringify(fit)).toBeGreaterThanOrEqual(4);
+  // 1366 px ist eine häufige Breite am Laptop: Dort rutschte das Feld (fest 304 px) in eine eigene Zeile unter den Titel.
+  for (const width of [1366, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await openPage(page, "/");
+    const form = page.locator(".pagehead__tools .search");
+    // erst mit der Anwesenheit („1 online“) ist die Zeile so voll, wie sie wird
+    await expect(page.locator(".pagehead .live")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const fit = await form.locator("input").evaluate((input: HTMLInputElement) => {
+      const style = getComputedStyle(input);
+      const pen = document.createElement("canvas").getContext("2d");
+      if (!pen) return null;
+      pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const text = pen.measureText(input.placeholder).width;
+      const box = input.getBoundingClientRect();
+      const start = box.left + Number.parseFloat(style.borderLeftWidth) + Number.parseFloat(style.paddingLeft);
+      const room = box.width - 2 * Number.parseFloat(style.borderLeftWidth) - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
+      const key = input.form?.querySelector(".search__key");
+      const hint = key && getComputedStyle(key).display !== "none" ? key.getBoundingClientRect() : null;
+      const title = input.closest(".pagehead")?.querySelector(".pagehead__title")?.getBoundingClientRect();
+      return { placeholder: input.placeholder, text, room, width: box.width, key: hint !== null, gap: hint ? hint.left - (start + text) : null, sameRow: title ? Math.abs(title.top + title.height / 2 - (box.top + box.height / 2)) < 12 : null };
+    });
+    const where = `${width} px: ${JSON.stringify(fit)}`;
+    expect(fit?.placeholder, where).toBe("Gedanken, Köpfe, Themen");
+    // Feld und Titel stehen in einer Zeile
+    expect(fit?.sameRow, where).toBe(true);
+    expect(fit && fit.text <= fit.room, where).toBe(true);
+    if (width >= 1440) {
+      // wo Platz ist, hat das Feld seine volle Breite – und das Kürzel („Strg K“ ist das breitere) liegt hinter dem Text, nicht darauf
+      await expect(form.locator(".search__key")).toBeVisible();
+      expect(fit?.width, where).toBe(304);
+    }
+    if (fit?.key) expect(fit.gap ?? -1, where).toBeGreaterThanOrEqual(4);
+  }
 });
 
 test("die Schnellsuche öffnet sich mit dem Kürzel und führt zu einem Treffer", async ({ page }, testInfo) => {

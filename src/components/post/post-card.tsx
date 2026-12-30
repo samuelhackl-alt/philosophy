@@ -9,7 +9,7 @@ import { cx } from "@/components/ui/cx";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { TopicList, topicHue } from "@/components/ui/topic";
 import { agentRoleLabels } from "@/config/site";
-import { formatDateTime, formatReadingTime, isoDate, relativeTime } from "@/lib/format";
+import { cardTime, formatDateTime, formatReadingTime, isoDate } from "@/lib/format";
 import { splitLinks } from "@/lib/text";
 import type { PostView } from "@/server/posts/types";
 
@@ -38,13 +38,14 @@ export function ThoughtText({ text }: { text: string }): ReactNode {
 }
 
 /**
- * Zeitangabe wie „vor 12 Min.“. Der Text entsteht auf dem Server; lädt der Browser später
- * Beiträge nach, darf seine Uhr ein paar Sekunden weiter sein – darum ohne Abgleich-Warnung.
+ * Zeitangabe im Kopf einer Karte, wie „vor 12 Min.“; ein früheres Jahr steht kurz da („23.11.2025“), das
+ * lange Datum im title. Der Text entsteht auf dem Server; lädt der Browser später Beiträge nach, darf
+ * seine Uhr ein paar Sekunden weiter sein – darum ohne Abgleich-Warnung.
  */
 export function PostTime({ timestamp }: { timestamp: number }) {
   return (
     <time dateTime={isoDate(timestamp)} title={formatDateTime(timestamp)} suppressHydrationWarning>
-      {relativeTime(timestamp)}
+      {cardTime(timestamp)}
     </time>
   );
 }
@@ -149,9 +150,10 @@ export function PostCard({ post, guest = false, className }: PostCardProps) {
           <PostTime timestamp={post.publishedAt} />
         </Link>
         {mark ? (
-          <span className="post__kind">
+          // Am Telefon weichen die Wörter dem Namen (strom.css); was das Symbol heißt, sagt das aria-label.
+          <span className="post__kind" role="img" aria-label={mark.label}>
             <Icon name={mark.icon} />
-            {mark.label}
+            <span className="post__kindtext">{mark.label}</span>
           </span>
         ) : null}
         <PostMenu post={post} guest={guest} className="post__more" />

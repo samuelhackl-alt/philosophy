@@ -575,9 +575,9 @@ export default async function Stilprobe({ searchParams }: StilprobeProps) {
                     Mira Varga
                   </span>
                   <RelativeTime timestamp={ago(47 * MINUTE)} className="post__age" />
-                  <span className="post__kind">
+                  <span className="post__kind" role="img" aria-label="Audio">
                     <Icon name="mic" />
-                    Audio
+                    <span className="post__kindtext">Audio</span>
                   </span>
                 </header>
                 <PlayerDemo />

@@ -68,15 +68,26 @@ a.post__age {
   white-space: nowrap;
 }
 /* Unter 1180 px ist der Kopf ein Raster in einer Zeile: Name · Zeit · Kennzeichen (rechts) · Menü in fester
-   letzter Spalte. Reicht der Platz nicht, schrumpft allein der Name (Auslassungspunkte) – nichts bricht um,
-   das Menü steht bei jeder Karte an derselben Stelle. „Beispielprofil“ steht in einer zweiten Zeile unter
-   dem Namen. Das Blatt des Menüs (absolut in .menu) und die Dialoge (<dialog>, oberste Ebene des Browsers)
-   liegen außerhalb des Flusses und belegen keine Zelle. Ab 1180 px gilt die Namensspalte ganz unten. */
+   letzter Spalte. Nichts bricht um, das Menü steht bei jeder Karte an derselben Stelle. Wird es eng, weicht
+   zuerst das Kennzeichen: Seine Spalte bekommt nur, was Name und Zeit übrig lassen, mindestens den Platz für
+   das Symbol. Erst danach schrumpft der Name (Auslassungspunkte). „Beispielprofil“ steht in einer zweiten
+   Zeile unter dem Namen. Das Blatt des Menüs (absolut in .menu) und die Dialoge (<dialog>, oberste Ebene des
+   Browsers) liegen außerhalb des Flusses und belegen keine Zelle. Ab 1180 px gilt die Namensspalte ganz unten. */
 @media (max-width: 1179.98px) {
   .post__head {
+    --kind-room: 15px;
+    --kind-height: 15px;
     display: grid;
-    grid-template-columns: minmax(0, auto) auto 1fr auto;
+    grid-template-columns: minmax(0, auto) auto minmax(var(--kind-room), 1fr) auto;
     row-gap: 0;
+  }
+  /* ohne Kennzeichen bleibt dem Namen auch der Platz des Symbols */
+  .post__head:not(:has(> .post__kind)) {
+    --kind-room: 0px;
+  }
+  /* ohne Menü (Treffer der Suche) reicht das Kennzeichen bis an den rechten Rand */
+  .post__head:not(:has(> .post__more)) {
+    grid-template-columns: minmax(0, auto) auto minmax(var(--kind-room), 1fr);
   }
   .post__head > .who {
     grid-area: 1 / 1;
@@ -84,15 +95,22 @@ a.post__age {
   .post__head > .post__age {
     grid-area: 1 / 2;
   }
+  /* Das Symbol bleibt immer. Die Wörter stehen daneben, solange sie ganz hineinpassen; sonst rutschen sie als
+     Ganzes in eine zweite Zeile, die es nicht zu sehen gibt (feste Höhe, overflow) – nie ein halbes Wort. */
   .post__head > .post__kind {
     grid-area: 1 / 3;
     justify-self: end;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-content: flex-start;
+    min-width: 0;
+    max-width: 100%;
+    height: var(--kind-height);
     margin-left: 0;
-    white-space: nowrap;
+    overflow: hidden;
   }
-  /* ohne Menü (Treffer der Suche) reicht das Kennzeichen bis an den rechten Rand */
-  .post__head > .post__kind:last-child {
-    grid-column: 3 / -1;
+  .post__kindtext {
+    white-space: nowrap;
   }
   .post__head > .post__more {
     grid-area: 1 / 4;

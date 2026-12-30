@@ -136,7 +136,7 @@ vor `motion.css`. Tokens in `tokens.css`: Farben `--space --space-2 --surface --
 --danger-soft` (`--accent-ink` / `--danger-ink` sind Schrift AUF der gefüllten Fläche: nur in Regeln, die auch `background: var(--accent)`
 bzw. `var(--danger)` setzen – Meldungen auf gewöhnlichem Grund nehmen `--danger`); Schrift `--font-thought` (Serif, für Gedanken), `--font-ui`, `--font-machine` (KI);
 Größen `--t-xs…--t-3xl`, `--th-s…--th-4xl` (12 px ist die Untergrenze: kürzen statt verkleinern; eine Ziffer am Namen ist eine
-Zwischenstufe, z. B. `--t-s2`; kein Stylesheet setzt eine Schriftgröße in px – `tests/unit/gestaltung.test.ts`); Abstände `--s-1…--s-16`; Radien `--r-pill | field |
+Zwischenstufe, z. B. `--t-s2`; kein Stylesheet setzt eine Schriftgröße an den Tokens vorbei – erlaubt sind daneben nur `inherit`, em und %, begründete Ausnahmen stehen in `tests/unit/gestaltung.test.ts`); Abstände `--s-1…--s-16`; Radien `--r-pill | field |
 media | pop | sheet | machine`; `--tap` (44 px), `--gutter`. Themenfarbe: `style={vars({ "--h":
 topic.hue })}`. Breiten: unter 700 Telefon, 700–1179 eine Spalte, ab 1180 mit Seitennavigation.
 Rund = Mensch, eckig = Maschine (KI). `/stilprobe` (nur Entwicklung) zeigt alle Bausteine.
@@ -152,7 +152,7 @@ darf im eigenen Effekt den Fokus setzen (`Sheet` und `Dialog` öffnen sich vor d
 `onClose` darf ablehnen (nichts tun oder eine Rückfrage öffnen): Schließt der Browser das Fenster dann doch von
 sich aus (Chromium nach mehrmals Escape ohne Klick dazwischen, „Zurück“ unter Android), zeigt es sich sofort wieder.
 
-**Beiträge.** `@/components/post/*`: `PostCard({ post, guest })` (mit Menü „Mehr“), `PostMenu({ post,
+**Beiträge.** `@/components/post/*`: `PostCard({ post, guest })` (mit Menü „Mehr“; im Kopf gewinnt am Telefon der Name: vom Kennzeichen `.post__kind` bleibt das Symbol, seine Wörter `.post__kindtext` weichen zuerst), `PostMenu({ post,
 guest })`, `PostActions` (`layout="row" | "grid"`, `anchor`), `PostList({ initial, loadMore, pageHref, guest,
 empty })` (merkt sich Nachgeladenes je `pageHref` im Arbeitsspeicher der Seite, `post-list-memory.ts`: nach
 „Zurück“ ist die Liste so lang wie zuvor, solange die erste Seite gleich beginnt; für Listen, die am Ende wachsen:
@@ -262,7 +262,7 @@ Eingabe von Mitgliedern: keine Steuer-, Richtungs- und Füllzeichen; `hasVisible
 in zod-Schemas steht `.max()` vor `.transform()`; Anzeigenamen nur über `displayNameSchema`; `cleanPieces` wendet dieselben Regeln auf
 Text in Stücken an – so reinigt `parseEssayDoc` jede Zeile eines Essays, Fußnoten über `cleanFootnoteText`; das Ergebnis ändert sich beim
 zweiten Durchlauf nicht, darauf baut das Speichern; `unwantedSpans` nennt dem Essay-Editor, was er schon beim Einfügen streicht),
-`format.ts` (Zahlen, Daten, „vor 12 Min.“; Tage zählt `calendarDaysBetween`), `share.ts`
+`format.ts` (Zahlen, Daten, „vor 12 Min.“; Tage zählt `calendarDaysBetween`; im Kopf einer Karte `cardTime` – ein früheres Jahr steht dort kurz, „23.11.2025“, das lange Datum im `title`), `share.ts`
 (`openGraphBase`: eine Seite mit eigenem `openGraph` nimmt es mit, sonst fehlt das Vorschaubild),
 `fetch.ts` (`discardBody(response)`: jede Antwort verwerfen, deren Inhalt nicht gelesen wird –
 sonst bleibt die Verbindung im Browser offen), `use-form-action.ts` (`useFormAction`, `useSubmitAction`,
@@ -286,7 +286,8 @@ Content-Security-Policy im Betrieb einen `eval`-Versuch).
 **Tests.** Je Bereich eine Datei in `tests/unit` und `tests/e2e`; gemeinsame Hilfen der
 Browser-Tests in `tests/e2e/support.ts` (`signInAs`, `seedDemoContent`, `uniqueName`,
 `watchForProblems`, `makeActionsStale`, `slowActions`, `accountMenu` – der sichtbare Auslöser des Kontomenüs;
-`insertConversation`, `insertFollows` – lange Gespräche und Listen direkt in der Datenbank, über `tests/e2e/fixtures.ts`).
+`insertConversation`, `insertFollows` – lange Gespräche und Listen direkt in der Datenbank, über `tests/e2e/fixtures.ts`;
+`insertCardHeads` + `cardHeads(page, selector)` – Antworten mit langem Namen, als Audio und aus dem Vorjahr, und was vom Kopf einer Karte zu sehen ist).
 Eine Seite laden oder neu laden heißt im Test `openPage(page, pfad)` bzw. `reloadPage(page)` (für Eigenes `whenAlive(page, () => …)`):
 Sie warten auf den ersten Herzschlag der neuen Seite – erst dann reagieren Menüeinträge, Blätter, Dialoge und Schalter. Nie
 feste Wartezeiten, nie Klicks wiederholen. `page.goto` direkt nur ohne JavaScript, für einen Sprung zu einem `#anker` derselben

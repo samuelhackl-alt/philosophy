@@ -130,6 +130,115 @@ export function insertFollows(username: string, side: "folgende" | "folgt", coun
 }
 
 /**
+ * Legt ein Gespräch für die Köpfe der Karten an: Antworten eines Kontos mit dem Anzeigenamen `displayName` als
+ * Text und als Audio (fünf Tage alt), eine aus dem Vorjahr und einen freigegebenen KI-Beitrag (Gegenrede).
+ * Jeder Beitrag trägt das Wort `word` – darüber findet ihn die Suche.
+ */
+export function insertCardHeads(displayName: string): { rootId: string; word: string; username: string; replies: { text: string; audio: string; lastYear: string; agent: string } } {
+  return JSON.parse(runScript("tests/e2e/fixtures.ts", ["heads", displayName])) as ReturnType<typeof insertCardHeads>;
+}
+
+/** Was vom Kopf einer Karte (`.post__head`) zu sehen ist – gemessen im Browser, siehe `cardHeads()`. */
+export type CardHead = {
+  /** Kennung des Beitrags (aus `id="beitrag-…"`), bei Treffern der Suche leer */
+  postId: string;
+  name: string;
+  /** wie viele Zeichen des Namens ganz zu sehen sind */
+  nameShown: number;
+  time: string;
+  timeTitle: string | null;
+  /** die Wörter des Kennzeichens (auch wenn sie gerade nicht zu sehen sind) */
+  kind: string | null;
+  kindLabel: string | null;
+  /** „whole“: die Wörter stehen ganz da, „gone“: gar nicht, „cut“: angeschnitten (das darf nie sein) */
+  kindText: "whole" | "gone" | "cut" | null;
+  /** das Symbol des Kennzeichens liegt ganz im Kennzeichen */
+  kindIcon: boolean | null;
+  /** Abstand des Kennzeichens zum rechten Rand des Kopfes */
+  kindRight: number | null;
+  height: number;
+  demo: boolean;
+  moreTop: number | null;
+  moreRight: number | null;
+  /** Teile, die übereinander liegen, z. B. „zeit×kennzeichen 58px“ */
+  overlaps: string[];
+};
+
+/** Misst die Köpfe der Karten, auf die `selector` passt (Name, Zeit, Kennzeichen, „Mehr“). */
+export async function cardHeads(page: Page, selector: string): Promise<CardHead[]> {
+  await page.evaluate(() => document.fonts.ready);
+  return page.locator(selector).evaluateAll((nodes) =>
+    nodes.map((head) => {
+      const box = head.getBoundingClientRect();
+      const who = head.querySelector(".who");
+      const name = head.querySelector(".who__name");
+      const age = head.querySelector(".post__age");
+      const time = head.querySelector(".post__age time, time.post__age");
+      const kind = head.querySelector(".post__kind");
+      const more = head.querySelector(".post__more");
+      const inside = (inner: DOMRect, outer: DOMRect) => inner.left >= outer.left - 0.5 && inner.right <= outer.right + 0.5 && inner.top >= outer.top - 0.5 && inner.bottom <= outer.bottom + 0.5;
+      // Zeichen des Namens, die links vom rechten Rand seines Kastens enden
+      let nameShown = 0;
+      const letters = name?.firstChild;
+      if (name && letters && letters.nodeType === Node.TEXT_NODE) {
+        const edge = name.getBoundingClientRect().right + 0.5;
+        const range = document.createRange();
+        for (let index = 1; index <= (letters.textContent ?? "").length; index++) {
+          range.setStart(letters, 0);
+          range.setEnd(letters, index);
+          if (range.getBoundingClientRect().right > edge) break;
+          nameShown = index;
+        }
+      }
+      let kindText: "whole" | "gone" | "cut" | null = null;
+      let kindIcon: boolean | null = null;
+      if (kind) {
+        const kindBox = kind.getBoundingClientRect();
+        const icon = kind.querySelector(".ico, .badge");
+        kindIcon = icon ? inside(icon.getBoundingClientRect(), kindBox) : null;
+        const words = kind.querySelector(".post__kindtext");
+        if (words) {
+          const wordsBox = words.getBoundingClientRect();
+          const apart = wordsBox.width === 0 || wordsBox.right <= kindBox.left + 0.5 || wordsBox.left >= kindBox.right - 0.5 || wordsBox.bottom <= kindBox.top + 0.5 || wordsBox.top >= kindBox.bottom - 0.5;
+          kindText = apart ? "gone" : inside(wordsBox, kindBox) ? "whole" : "cut";
+        }
+      }
+      const parts: [string, DOMRect][] = [];
+      if (who) parts.push(["name", who.getBoundingClientRect()]);
+      if (age) parts.push(["zeit", age.getBoundingClientRect()]);
+      if (kind) parts.push(["kennzeichen", kind.getBoundingClientRect()]);
+      if (more) parts.push(["mehr", more.getBoundingClientRect()]);
+      const overlaps: string[] = [];
+      parts.forEach(([firstName, a], first) => {
+        for (const [secondName, b] of parts.slice(first + 1)) {
+          const across = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+          const down = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+          if (across > 0.5 && down > 0.5) overlaps.push(`${firstName}×${secondName} ${Math.round(across)}px`);
+        }
+      });
+      const moreBox = more?.getBoundingClientRect();
+      return {
+        postId: (head.closest("article")?.id ?? "").replace(/^beitrag-/, ""),
+        name: name?.textContent ?? "",
+        nameShown,
+        time: time?.textContent ?? "",
+        timeTitle: time?.getAttribute("title") ?? null,
+        kind: kind ? (kind.querySelector(".post__kindtext")?.textContent ?? kind.textContent ?? "").trim() : null,
+        kindLabel: kind?.getAttribute("aria-label") ?? null,
+        kindText,
+        kindIcon,
+        kindRight: kind ? Math.round(box.right - kind.getBoundingClientRect().right) : null,
+        height: Math.round(box.height),
+        demo: head.querySelector(".post__demo") !== null,
+        moreTop: moreBox ? Math.round(moreBox.top - box.top) : null,
+        moreRight: moreBox ? Math.round(moreBox.right - box.right) : null,
+        overlaps,
+      };
+    }),
+  );
+}
+
+/**
  * Der Pfad des Links aus einer E-Mail der Plattform. Beim Entwickeln zeigt die Seite den Link als
  * Hilfe an (`data-testid="dev-link"`). Im Betrieb erscheint er dort nie; ohne Mailversand steht die
  * Nachricht dann nur im Protokoll des Servers. Läuft der Test gegen ein fertiges Paket, liest er

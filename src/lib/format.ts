@@ -10,6 +10,7 @@ const dateFormat = new Intl.DateTimeFormat(site.locale, {
   timeZone: site.timeZone,
 });
 const shortDateFormat = new Intl.DateTimeFormat(site.locale, { day: "numeric", month: "short", timeZone: site.timeZone });
+const numericDateFormat = new Intl.DateTimeFormat(site.locale, { day: "2-digit", month: "2-digit", year: "numeric", timeZone: site.timeZone });
 const monthYearFormat = new Intl.DateTimeFormat(site.locale, { month: "long", year: "numeric", timeZone: site.timeZone });
 const dateTimeFormat = new Intl.DateTimeFormat(site.locale, {
   day: "numeric",
@@ -73,8 +74,8 @@ export function calendarDaysBetween(earlier: number, later: number): number {
   return Math.round((to - from) / (24 * 60 * 60 * 1000));
 }
 
-/** „gerade eben“, „vor 12 Min.“, „vor 3 Std.“, „gestern“, „vor 4 Tagen“, danach das Datum. */
-export function relativeTime(timestamp: number, now: number = Date.now()): string {
+/** Bis sechs Tage zurück in Worten („vor 12 Min.“, „gestern“), im selben Jahr „9. Dez.“ – ein früheres Jahr schreibt `earlierYear`. */
+function timeAgo(timestamp: number, now: number, earlierYear: Intl.DateTimeFormat): string {
   const seconds = Math.max(0, Math.round((now - timestamp) / 1000));
   if (seconds < 60) return "gerade eben";
   const minutes = Math.round(seconds / 60);
@@ -86,7 +87,21 @@ export function relativeTime(timestamp: number, now: number = Date.now()): strin
   if (days === 1) return "gestern";
   if (days < 7) return `vor ${days}${NBSP}Tagen`;
   if (dayKey(timestamp).slice(0, 4) === dayKey(now).slice(0, 4)) return shortDateFormat.format(timestamp);
-  return dateFormat.format(timestamp);
+  return earlierYear.format(timestamp);
+}
+
+/** „gerade eben“, „vor 12 Min.“, „vor 3 Std.“, „gestern“, „vor 4 Tagen“, danach das Datum. */
+export function relativeTime(timestamp: number, now: number = Date.now()): string {
+  return timeAgo(timestamp, now, dateFormat);
+}
+
+/**
+ * Die Zeitangabe im Kopf einer Karte: wie `relativeTime`, nur steht ein Beitrag aus einem früheren
+ * Jahr als „23.11.2025“ da statt als „23. November 2025“ – am Telefon teilt sich die Zeile den Platz
+ * mit dem Namen. Das lange Datum gehört daneben in den `title` (`formatDateTime`).
+ */
+export function cardTime(timestamp: number, now: number = Date.now()): string {
+  return timeAgo(timestamp, now, numericDateFormat);
 }
 
 /** 102000 ms → „1:42“ */

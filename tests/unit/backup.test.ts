@@ -342,7 +342,7 @@ describe("Sicherung (scripts/backup.mjs)", () => {
     writeFileSync(path.join(broken, "thinkle.db"), "keine Datenbank");
     const wrong = run(["--restore", broken], { dataDir: data.dir });
     expect(wrong.status).toBe(1);
-    expect(wrong.stderr).toMatch(/lässt sich nicht lesen|beschädigt|keine Datenbank von Thinkle/);
+    expect(wrong.stderr).toMatch(/lässt sich nicht lesen|beschädigt|keine Datenbank dieser Plattform/);
 
     const empty = run(["--restore", scratch()], { dataDir: data.dir });
     expect(empty.status).toBe(1);
