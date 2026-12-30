@@ -133,7 +133,8 @@ a.post__age {
   display: block;
 }
 .thought {
-  max-width: 34em;
+  /* 34em Text – dazu links und rechts die 6 px, die das Netz unten braucht */
+  max-width: calc(34em + 12px);
   font: 400 var(--th-m) / 1.42 var(--font-thought);
   color: var(--ink);
   letter-spacing: -.003em;
@@ -141,6 +142,14 @@ a.post__age {
   overflow-wrap: break-word;
   -webkit-hyphens: manual;
   hyphens: manual;
+  /* Netz für Gespeichertes: Eine Kette, die der Browser als EIN Zeichen liest (koreanische Anlaute, Hauttöne,
+     verbundene Emoji), bricht nirgends um. Neue Texte kürzt der Reiniger (`limitClusters` in src/lib/text.ts);
+     was schon gespeichert ist, endet hier am Rand des Absatzes, statt über Karte und Seite zu laufen.
+     Abgeschnitten wird 6 px neben dem Text: Der Fokusrahmen eines Links (5 px) und Buchstaben, die über den
+     Rand hängen, bleiben ganz. Wer `margin` setzt, setzt deshalb `margin-block` – oder beides bewusst neu. */
+  overflow-x: clip;
+  padding-inline: 6px;
+  margin-inline: -6px;
 }
 .thought a {
   color: var(--accent);
@@ -150,7 +159,7 @@ a.post__age {
   text-decoration-color: var(--accent-glow);
 }
 .post .thought {
-  margin: 2px 0 8px;
+  margin-block: 2px 8px;
   white-space: pre-line;
 }
 .thought a {
@@ -521,7 +530,7 @@ a.post__age {
     grid-column: 2;
   }
   .post .thought {
-    margin: 8px 0 8px;
+    margin-block: 8px;
     font-size: var(--th-m2);
     line-height: 1.42;
   }

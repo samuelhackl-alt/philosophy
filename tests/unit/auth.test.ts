@@ -237,6 +237,16 @@ describe("Registrierung und Anmeldung", () => {
     for (const name of ["jana", "j_1", "dustin", "kim", "kira_agentin", "teamgeist", "nadmin", "der_moderator", "7_7", "a__"]) {
       expect(usernameSchema.safeParse(name).success, name).toBe(true);
     }
+    // Über Unterstriche hinweg buchstabiert, allein oder mit Ziffern dahinter, bleibt es gesperrt …
+    for (const name of ["a_d_m_i_n", "ad_min_team", "ad_min1", "_admin", "admin_istrator", "administrator", "mod_erator", "moderat_or_7", "ki_agent_2", "k_i_agent"]) {
+      expect(usernameSchema.safeParse(name).success, name).toBe(false);
+    }
+    // … echte Namen, die nur zusammengeschoben so beginnen, sind frei – und der Vorschlag beim Registrieren nennt sie.
+    for (const [displayName, username] of [["Admi Nguyen", "admi_nguyen"], ["Ad Minh", "ad_minh"], ["Thin Kleber", "thin_kleber"], ["Moderato Rossi", "moderato_rossi"], ["Ki Agenturow", "ki_agenturow"]] as const) {
+      expect(usernameFromName(displayName)).toBe(username);
+      expect(usernameSchema.safeParse(username).success, username).toBe(true);
+      expect(suggestUsername(displayName), displayName).toBe(username);
+    }
     expect(isUsernameAvailable("admin_")).toBe(false);
     expect(suggestUsername("Admin")).toBe("");
     expect(registerSchema.safeParse({ ...person, consent: "on", displayName: `${site.name} Moderation`, username: "admin_" }).success).toBe(false);
@@ -408,7 +418,15 @@ describe("Schutzfunktionen", () => {
       expect(response.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
       expect(response.headers.get("Content-Security-Policy")).toContain("default-src 'none'");
       expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
-      expect(await response.text()).toContain("Diese Adresse gibt es nicht");
+      const html = await response.text();
+      expect(html).toContain("Diese Adresse gibt es nicht");
+      // Im dunklen Modus zeichnet der Browser die Seite dunkel; ihr kleines Stylesheet (44 px Tippfläche am Link) ist
+      // das Einzige, was die Policy erlaubt – über einen Zufallswert, der in keiner zweiten Antwort wieder vorkommt.
+      expect(html).toContain('<meta name="color-scheme" content="light dark">');
+      const nonce = /<style nonce="([A-Za-z0-9+/=]{24})">a\{display:inline-block;min-height:44px;line-height:44px\}<\/style>/.exec(html)?.[1];
+      expect(nonce, path).toBeTruthy();
+      expect(response.headers.get("Content-Security-Policy")).toBe(`default-src 'none'; style-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
+      expect(proxy(new NextRequest(`https://thinkle.example${path}`)).headers.get("Content-Security-Policy")).not.toContain(nonce!);
     }
     // Gültige Adressen laufen weiter: Seiten mit Nonce, Route Handler ohne.
     const page = proxy(new NextRequest("https://thinkle.example/koepfe/J%C3%B6rg"));

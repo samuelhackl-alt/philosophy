@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 
 import { actionAnswered, cardHeads, CONNECTION_FAILED, dataDir, insertCardHeads, insertConversation, makeActionsStale, openPage, reloadPage, seedDemoContent, sidewaysOverflow, signInAs, uniqueName, watchForProblems, whenAlive, withoutConnectionNoise } from "./support";
 
@@ -40,6 +40,31 @@ let thinkleId = "";
 test.beforeAll(() => {
   seedDemoContent();
   thinkleId = seededThinkleId();
+});
+
+test("Melden: lehnt der Server ab, bleiben Grund und Erläuterung gewählt – der zweite Versuch scheitert nicht am Grund", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  const { rootId } = insertConversation({ author: uniqueName("gemeldet"), replier: uniqueName("dabei"), replies: 1 });
+  await signInAs(context, uniqueName("melderin"));
+  await openPage(page, `/t/${rootId}`);
+  await page.locator(".topbar--sub summary").click();
+  await page.getByRole("button", { name: "Melden" }).click();
+  const report = page.getByRole("dialog", { name: "Beitrag melden" });
+  await report.getByRole("radio", { name: "Etwas anderes" }).check();
+  await report.getByRole("textbox", { name: /Erläuterung/ }).fill("Das gehört hier nicht hin.");
+  // Die Sitzung endet, während der Dialog offen ist: Der Server lehnt ab.
+  const cookies = await context.cookies();
+  await context.clearCookies();
+  await report.getByRole("button", { name: "Meldung absenden" }).click();
+  await expect(report.getByRole("alert").filter({ hasText: "Melde dich an, um etwas zu melden." })).toBeVisible();
+  await expect(report.getByRole("radio", { name: "Etwas anderes" })).toBeChecked();
+  await expect(report.getByRole("radio", { checked: true })).toHaveCount(1);
+  await expect(report.getByRole("textbox", { name: /Erläuterung/ })).toHaveValue("Das gehört hier nicht hin.");
+  // Wieder angemeldet (in einem anderen Tab): derselbe Dialog, nichts angefasst – die Meldung geht durch.
+  await context.addCookies(cookies);
+  await report.getByRole("button", { name: "Meldung absenden" }).click();
+  await expect(report.getByText("Deine Meldung ist bei der Moderation angekommen.")).toBeVisible();
+  expectNoProblems(problems);
 });
 
 test("Anwesenheit: ein Gast, den der Server gerade nicht mitzählt, sieht kein „0 hier“ neben dem grünen Punkt", async ({ browser, request, baseURL, viewport, userAgent, isMobile, hasTouch, deviceScaleFactor }) => {
@@ -457,6 +482,42 @@ test("ein langes Gespräch: die Überschrift zählt alle Antworten, „Mehr lade
   expectNoProblems(problems);
 });
 
+test("Knöpfe ohne Formular auf einer veralteten Seite: Resonanz, Folgen und Löschen sagen „Lade die Seite neu“, nicht „Prüf deine Verbindung“", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  const me = uniqueName("altseite");
+  const { rootId, replyIds } = insertConversation({ author: uniqueName("gastgeber"), replier: me, replies: 1 });
+  await signInAs(context, me);
+  await openPage(page, `/t/${rootId}`);
+  const STALE = "Thinkle wurde gerade aktualisiert. Lade die Seite neu und versuch es dann noch einmal.";
+  const toasts = page.locator(".toast");
+
+  // Die Seite ist älter als der Server (neue Version eingespielt): Kein zweiter Versuch hilft, nur Neuladen.
+  const fresh = await makeActionsStale(page);
+  const root = page.locator(`#beitrag-${rootId}`);
+  await root.getByRole("button", { name: /Resonanz geben/ }).click();
+  await expect(toasts.filter({ hasText: STALE })).toBeVisible();
+  // … und der Umschalter springt zurück.
+  await expect(root.getByRole("button", { name: /Resonanz geben/ })).toBeVisible();
+  await expect(page.getByText(CONNECTION_FAILED)).toHaveCount(0);
+
+  await root.getByRole("button", { name: /folgen$/i }).first().click();
+  await expect(toasts.filter({ hasText: STALE }).first()).toBeVisible();
+
+  const own = page.locator(`#beitrag-${replyIds[0]}`);
+  await own.locator("summary").click();
+  await own.getByRole("button", { name: "Löschen" }).click();
+  const confirm = page.getByRole("dialog", { name: "Die Antwort löschen?" });
+  await confirm.getByRole("button", { name: "Löschen" }).click();
+  await expect(confirm.getByText(STALE)).toBeVisible();
+  await expect(confirm.getByText(CONNECTION_FAILED)).toHaveCount(0);
+  await fresh();
+
+  // Mit der Seite von heute geht derselbe Klick durch.
+  await confirm.getByRole("button", { name: "Löschen" }).click();
+  await expect(toasts.filter({ hasText: "Die Antwort ist gelöscht." })).toBeVisible();
+  expectNoProblems(withoutConnectionNoise(problems));
+});
+
 test("Antwortleiste im Funkloch, nach einer neuen Version und ohne Sitzung: der Text bleibt", async ({ page, context }) => {
   const problems = watchForProblems(page);
   const member = uniqueName("funkloch");
@@ -484,6 +545,18 @@ test("Antwortleiste im Funkloch, nach einer neuen Version und ohne Sitzung: der 
   await expect(field).toHaveValue(text);
   await fresh();
 
+  // Der Server antwortet, aber mit einem Fehler (hier wie die Fehlerseite eines Proxys, 502): Der Satz macht
+  // nicht die Verbindung des Menschen verantwortlich, und der Text bleibt.
+  const failing = async (route: Route) => {
+    if (route.request().method() !== "POST" || !route.request().headers()["next-action"]) return route.continue();
+    return route.fulfill({ status: 502, contentType: "text/html", body: "<h1>502 Bad Gateway</h1>" });
+  };
+  await page.route("**/*", failing);
+  await send.click();
+  await expect(message).toHaveText("Das hat bei uns gerade nicht geklappt. Dein Text bleibt hier stehen – versuch es gleich noch einmal.");
+  await expect(field).toHaveValue(text);
+  await page.unroute("**/*", failing);
+
   // Die Sitzung ist weg: der Hinweis spricht vom Antworten und führt zur Anmeldung.
   await context.clearCookies();
   await send.click();
@@ -491,6 +564,14 @@ test("Antwortleiste im Funkloch, nach einer neuen Version und ohne Sitzung: der 
   const login = message.getByRole("link", { name: "Anmelden" });
   await expect(login).toHaveAttribute("href", `/anmelden?weiter=${encodeURIComponent(`/t/${thinkleId}#antworten-feld`)}`);
   await expect(field).toHaveValue(text);
+  // Der Link ist eine Tippfläche von 44 px, und auf ganzer Höhe trifft der Tipp ihn – nicht das Feld darunter.
+  const loginBox = (await login.boundingBox())!;
+  expect(loginBox.height).toBeGreaterThanOrEqual(44);
+  for (const offset of [2, loginBox.height / 2, loginBox.height - 2]) {
+    const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("a")?.textContent ?? null, { x: loginBox.x + loginBox.width / 2, y: loginBox.y + offset });
+    expect(hit, `${Math.round(offset)} px unter der Oberkante`).toBe("Anmelden");
+  }
+  expect(await sidewaysOverflow(page)).toBe(0);
   await login.click();
   await expect(page).toHaveURL(/\/anmelden\?weiter=/);
 
@@ -501,7 +582,8 @@ test("Antwortleiste im Funkloch, nach einer neuen Version und ohne Sitzung: der 
   await page.getByRole("button", { name: "Antwort teilen" }).click();
   await expect(page.locator("#antworten article").filter({ hasText: text })).toBeVisible();
   await expect(page.getByRole("textbox", { name: /als Text schreiben/ })).toHaveValue("");
-  expectNoProblems(withoutConnectionNoise(problems));
+  // Die Antwort 502 hat der Test selbst gegeben; der Browser vermerkt sie in der Konsole.
+  expectNoProblems(withoutConnectionNoise(problems).filter((problem) => !problem.includes("status of 502")));
 });
 
 test("KI-Agent: Rückfrage anfordern, Entwurf lesen, freigeben", async ({ page, context }) => {

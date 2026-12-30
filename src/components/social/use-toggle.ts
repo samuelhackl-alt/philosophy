@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { useLoginPrompt } from "@/components/ui/login-prompt-dialog";
 import { useToast } from "@/components/ui/toast";
 import type { ActionResult } from "@/lib/action-result";
+import { actionFailureMessage } from "@/lib/submit-failure";
 
 import { type ToggleKind, type ToggleState, learnToggle, readToggle, rememberToggle, seenAt, subscribeToggles, toggleEpoch } from "./toggle-memory";
 
@@ -33,8 +34,6 @@ type ToggleOptions<T> = {
   /** Merkt jeden bestätigten Stand, damit ihn auch eine gemerkte Seite und eine zweite Karte zeigen. */
   memory?: ToggleMemory<T>;
 };
-
-const OFFLINE = "Das hat gerade nicht geklappt. Prüf deine Verbindung und versuch es noch einmal.";
 
 /**
  * Ein Umschalter, der sofort reagiert und im Hintergrund den Server fragt (Resonanz,
@@ -96,10 +95,11 @@ export function useToggle<T>({ initial, send, read, onResult, guest = false, log
             setState((current) => ({ ...current, on: confirmed.current }));
           }
         }
-      } catch {
+      } catch (error) {
         wanted.current = confirmed.current;
         setState((current) => ({ ...current, on: confirmed.current }));
-        toast(OFFLINE, { tone: "error" });
+        // Funkloch, veraltete Seite (neue Version eingespielt) oder ein Fehler des Servers: je der passende Satz.
+        toast(actionFailureMessage(error), { tone: "error" });
       } finally {
         busy.current = false;
         setPending(false);

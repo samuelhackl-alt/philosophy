@@ -21,16 +21,19 @@ const MINUTE = 60_000;
 
 /* ─────────────────────────────── Profil ─────────────────────────────── */
 
-/** Felder: `displayName`, `tagline`, `bio`, `website`. */
+/**
+ * Felder: `displayName`, `tagline`, `bio`, `website`. Jede Ablehnung trägt das Abgeschickte in `values` –
+ * auch die ohne Sitzung: Das Formular nimmt nach der Antwort deren Stand an, ohne `values` wäre das Getippte fort.
+ */
 export async function updateProfileAction(_previous: FormState<ProfileField>, formData: FormData): Promise<FormState<ProfileField>> {
-  const viewer = await getViewer();
-  if (!viewer) return { ok: false, message: SIGNED_OUT };
   const values = {
     displayName: formText(formData, "displayName").slice(0, 200),
     tagline: formText(formData, "tagline").slice(0, 1000),
     bio: formText(formData, "bio").slice(0, 5000),
     website: formText(formData, "website").slice(0, 500),
   };
+  const viewer = await getViewer();
+  if (!viewer) return { ok: false, message: SIGNED_OUT, values };
   const parsed = profileSchema.safeParse(values);
   if (!parsed.success) return { ok: false, errors: fieldErrors(parsed.error), values };
   const limit = rateLimit(`profil:${viewer.id}`, RATE.profilePerUser.limit, RATE.profilePerUser.windowMs);

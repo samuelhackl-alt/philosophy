@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 import { type MailFormState, resendVerificationAction } from "@/app/_actions/auth";
 import { Button } from "@/components/ui/button";
 import { FormMessage } from "@/components/ui/notice";
+import { actionFailureMessage } from "@/lib/submit-failure";
 
 import { DevLink } from "./dev-link";
 
@@ -18,8 +19,8 @@ export function ResendVerification({ size = "s" }: { size?: "s" | "m" }) {
     startTransition(async () => {
       try {
         setState(await resendVerificationAction());
-      } catch {
-        setState({ ok: false, message: "Das hat nicht geklappt. Prüf deine Verbindung und versuch es noch einmal." });
+      } catch (error) {
+        setState({ ok: false, message: actionFailureMessage(error, "Das hat nicht geklappt. Prüf deine Verbindung und versuch es noch einmal.") });
       }
     });
   }

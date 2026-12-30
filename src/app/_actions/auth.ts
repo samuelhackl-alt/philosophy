@@ -100,18 +100,20 @@ type RegisterField = "displayName" | "username" | "email" | "password" | "consen
 /**
  * Felder: `displayName`, `username`, `email`, `password`, `consent` (Kästchen). Das unsichtbare
  * Feld `homepage` füllen nur automatische Programme aus; dann wird nichts angelegt.
+ * Jede Ablehnung trägt in `values`, was im Formular stand – auch das Häkchen („on“ oder leer), nie das Passwort.
  */
 export async function registerAction(_previous: FormState<RegisterField>, formData: FormData): Promise<FormState<RegisterField>> {
   const values = {
     displayName: formText(formData, "displayName").slice(0, 80),
     username: formText(formData, "username").trim().toLowerCase().replace(/^@/, "").slice(0, 40),
     email: formText(formData, "email").slice(0, 254),
+    consent: formText(formData, "consent") === "on" ? "on" : "",
   };
   if (formText(formData, "homepage") !== "") {
     return { ok: false, message: "Das Konto konnte nicht erstellt werden. Bitte versuch es noch einmal.", values };
   }
 
-  const parsed = registerSchema.safeParse({ ...values, password: formText(formData, "password"), consent: formText(formData, "consent") });
+  const parsed = registerSchema.safeParse({ ...values, password: formText(formData, "password") });
   if (!parsed.success) return { ok: false, errors: fieldErrors(parsed.error), values };
 
   const limit = rateLimit(`registrieren:${await clientKey()}`, RATE.registerPerClient.limit, RATE.registerPerClient.windowMs);

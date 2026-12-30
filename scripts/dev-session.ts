@@ -25,6 +25,9 @@ function main(): void {
   const admin = args.includes("--admin");
   const username = usernameSchema.safeParse(args.find((arg) => !arg.startsWith("--")) ?? "");
   if (!username.success) {
+    // Warum der Name nicht geht, sagt dieselbe Regel wie beim Registrieren („Dieser Benutzername ist nicht verfügbar.“ …).
+    const given = args.find((arg) => !arg.startsWith("--"));
+    if (given) console.error(`„${given}“ geht nicht: ${username.error.issues[0]?.message ?? "kein gültiger Benutzername."}`);
     console.error("Aufruf: scripts/dev-session.ts <benutzername> [--admin]");
     process.exit(1);
   }

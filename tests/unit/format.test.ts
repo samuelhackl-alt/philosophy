@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { calendarDaysBetween, cardTime, formatDateTime, formatDuration, plural, relativeTime, spokenDuration } from "@/lib/format";
-import { cleanLine, cleanName, cleanPieces, cleanText, countChars, hasLetterOrDigit, hasVisibleText, splitLinks, unwantedSpans } from "@/lib/text";
+import { cleanLine, cleanName, cleanPieces, cleanText, countChars, countWords, hasLetterOrDigit, hasVisibleText, splitLinks, unwantedSpans } from "@/lib/text";
 
 /** Zeitpunkt in Berliner Winterzeit (UTC+1), z. B. at("2026-12-16", "01:00") */
 function at(day: string, time: string): number {
@@ -212,6 +212,148 @@ describe("Texte aufräumen", () => {
     expect(cleanText("Vie\u0302\u0323t")).toBe("Việt");
   });
 
+  it("zählt aufgesetzte Zeichen erst nach den Verbindern und nach dem Zusammensetzen – ein Verbinder ist kein Buchstabe", () => {
+    const m = "\u0301";
+    // Sechs Akzente, Verbinder, sechs Akzente: ein Turm aus zwölf, nicht zwei aus sechs.
+    expect(cleanText("q" + m.repeat(6) + "\u200c" + m.repeat(6) + "x")).toBe("q" + m.repeat(6) + "x");
+    // Zwei Verbinder fallen weg – die Türme links und rechts davon sind danach einer.
+    expect(cleanText("q" + m.repeat(6) + "\u200d\u200d" + m.repeat(6) + "x")).toBe("q" + m.repeat(6) + "x");
+    // 500-mal „sechs Akzente + Verbinder“ auf einem Buchstaben: früher 3 000 Akzente und ein Zeichen im Zähler.
+    expect(cleanText("q" + (m.repeat(6) + "\u200d").repeat(500))).toBe("q" + m.repeat(6));
+    expect(cleanText("q" + (m.repeat(6) + "\u200d").repeat(500) + "a")).toBe("q" + m.repeat(6) + "\u200da");
+    // „Z“ und der erste Akut werden „Ź“: gezählt wird, was danach noch aufgesetzt ist.
+    const tower = cleanText("Z" + (m.repeat(6) + "\u200d").repeat(500));
+    expect(tower).toBe("Ź" + m.repeat(5) + "\u200d" + m);
+    expect(countChars(tower)).toBe(1);
+    // Was zwischen Buchstabe und Akzent wegfällt, hindert sie nicht am Zusammenfinden (NFC kommt nach dem Streichen).
+    expect(cleanText("a\u202e\u0308")).toBe("ä");
+    expect(cleanText("e\u200b" + m + " e\u200d\u200d" + m)).toBe("é é");
+    // In Namen fallen alle Verbinder weg – auch das, bevor gezählt wird: 47 Akzente auf einem Buchstaben bleiben nicht.
+    const name = cleanName("Q" + (m.repeat(6) + "\u200d").repeat(7) + m.repeat(5) + " Guyen");
+    expect(name).toBe("Q" + m.repeat(6) + " Guyen");
+    expect(cleanLine("Titel q" + (m.repeat(6) + "\u200c").repeat(8) + "\n zwei")).toBe("Titel q" + m.repeat(6) + " zwei");
+  });
+
+  it("begrenzt, was als ein einziges Zeichen zählt: Ketten aus Anlauten, Hauttönen, verbundenen Emoji", () => {
+    const graphemes = new Intl.Segmenter("de", { granularity: "grapheme" });
+    const units = (text: string) => Array.from(graphemes.segment(text), (part) => part.segment);
+    const longest = (text: string) => Math.max(0, ...units(text).map((unit) => unit.length));
+    // Zeichen, die selbst Platz brauchen: alles außer aufgesetzten Zeichen, Verbindern und den Kennzeichen der Flaggen
+    const widest = (text: string) => Math.max(0, ...units(text).map((unit) => Array.from(unit.replace(/[\p{M}\u200c\u200d\u{e0020}-\u{e007f}]/gu, "")).length));
+    const chains: Record<string, string> = {
+      "9 999 koreanische Anlaute": "\u1100".repeat(9999),
+      "4 999 Hauttöne": "x" + "\u{1f3fb}".repeat(4999),
+      "3 333 verbundene Emoji": Array<string>(3333).fill("😀").join("\u200d"),
+      "Konsonanten mit Bindezeichen (Hindi)": "\u0915\u094d".repeat(4999) + "\u0915",
+      "Konsonanten mit Bindezeichen (Khmer)": "\u1780\u17d2".repeat(4999) + "\u1780",
+      "Vorsatzzeichen": "\u0600".repeat(9998) + "a",
+      "Kennzeichen einer Flagge": "\u{1f3f4}" + "\u{e0067}".repeat(4999),
+      "Thai mit angehängtem Vokal": "\u0e01" + "\u0e33".repeat(9998),
+    };
+    for (const [name, chain] of Object.entries(chains)) {
+      for (const clean of [cleanText, cleanLine, cleanName]) {
+        const once = clean(`vorher ${chain} nachher`);
+        expect(longest(once), name).toBeLessThanOrEqual(30);
+        // Höchstens zehn Zeichen, die Platz brauchen, je Einheit: so viel passt am Telefon in jede Karte.
+        expect(widest(once), name).toBeLessThanOrEqual(10);
+        // Im Text bleibt von der Kette eine Einheit (ein Name hat keine Verbinder: dort sind es 3 333 einzelne Emoji, und die zählen).
+        if (clean !== cleanName) expect(countChars(once), name).toBeLessThanOrEqual("vorher  nachher".length + 1);
+        expect(once.startsWith("vorher"), name).toBe(true);
+        expect(once.endsWith("nachher"), name).toBe(true);
+        expect(clean(once), name).toBe(once);
+      }
+    }
+    expect(cleanText("\u1100".repeat(9999))).toBe("\u1100".repeat(10));
+    // Was es wirklich gibt, bleibt, wie es ist.
+    const real = [
+      "\u{1f468}\u{1f3fb}\u200d\u{1f469}\u{1f3fc}\u200d\u{1f467}\u{1f3fd}\u200d\u{1f466}\u{1f3fe}", // Familie mit Hauttönen
+      "\u{1f468}\u{1f3fb}\u200d\u2764\ufe0f\u200d\u{1f48b}\u200d\u{1f468}\u{1f3fc}", // Kuss mit Hauttönen
+      "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}", // Flagge von England
+      "\u{1f1e9}\u{1f1ea}\u{1f1e6}\u{1f1f9}", // zwei Flaggen
+      "한글 \u1112\u1161\u11ab\u1100\u1173\u11af \u1107\u1109\u1100\u1161\u11a8", // Koreanisch, auch zerlegt eingegeben
+      "कार्त्स्न्य क्षत्रिय हिंदी", // Hindi mit langen Ligaturen
+      "ខ្ញុំស្រឡាញ់ភាសាខ្មែរ", // Khmer
+      "ภาษาไทยทำน้ำ", // Thai
+      "བོད་སྐད་ བསྒྲུབས", // Tibetisch
+      "می\u200cخواهم مُحَمَّد שָׁלוֹם", // Persisch, Arabisch und Hebräisch mit Vokalzeichen
+      "Việt Nam, ελληνικά, 日本語のテキスト, ｶﾞｷﾞｸﾞ",
+    ];
+    for (const text of real) {
+      expect(cleanText(text)).toBe(text.normalize("NFC"));
+      expect(cleanLine(text)).toBe(text.normalize("NFC"));
+    }
+  });
+
+  it("liefert beim zweiten Durchlauf dasselbe – für jede Eingabe (Text, Zeile, Name)", () => {
+    const m = "\u0301";
+    const cases = [
+      "q" + m.repeat(6) + "\u200c" + m.repeat(6),
+      "q" + m.repeat(6) + "\u200d\u200d" + m.repeat(6) + "b",
+      "Z" + (m.repeat(6) + "\u200d").repeat(500),
+      "a\u202e\u0308 e\u200b" + m + "\u0344".repeat(6) + "\u0958\u093c".repeat(4),
+      "\u01d6\u200b\u0323" + m.repeat(9) + "\u200c" + m.repeat(9) + " \u200c",
+      "\u200d \u200c a\u200d\n\u200d\u202e\u200db",
+      "\u0f73".repeat(5) + "\u200d\u200d" + "\u0f73".repeat(5),
+      "\ud83d\ude00 lose Hälften \ud83d x\udc00",
+      // Fällt eine überlange Einheit ganz weg, rücken ihre Nachbarn zusammen (Anlaut + Vokal werden eine Silbe).
+      "\u1100" + "\u0600".repeat(40) + "x\u1161\u11a8 danach",
+      ("\u1100".repeat(31) + "\u0600".repeat(31) + "😀\u200d").repeat(150),
+      ("😀\u200d" + "\u0600".repeat(31)).repeat(300) + "😀",
+      "Zeile\r" + "\ufe0f\uff9e".repeat(38) + "\u200d\u0995".repeat(7) + " Ende",
+    ];
+    // Zufall mit festem Anfang: jeder Lauf prüft dieselben Texte.
+    const alphabet = [" ", "\t", "\n", "\r", "a", "ä", ".", "\u00a0", "x", "é", "e", "🙂", "\u0000", "\u200b", "\u200d", "\u200c", m, "\u0323", "\u3164", "\u202e", "👨", "ک", "\u1100", "\u1161", "\u11a8", "\uac00", "\uac01", "\u{1f3fb}", "\u0600", "\u{110bd}", "\u0915", "\u094d", "\u093c", "\u0958", "\u0e01", "\u0e33", "\u{e0067}", "\u{e007f}", "\u{1f3f4}", "\u{1f1e9}", "\ufe0f", "\u20e3", "1", "\u1780", "\u17d2", "\u0f73", "\u0344", "\u09c7", "\u09be", "\u0995", "\u09cd", "\ud83d", "\u2764", "\uff9e", "\uff76", "\u034f", "©"];
+    let seed = 4711;
+    const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const pick = () => alphabet[Math.floor(random() * alphabet.length)]!;
+    for (let round = 0; round < 6000; round++) {
+      let text = "";
+      for (let part = 1 + Math.floor(random() * 12); part > 0; part--) {
+        const piece = pick() + (random() < 0.5 ? pick() : "");
+        text += piece.repeat(random() < 0.3 ? 1 + Math.floor(random() * 45) : 1);
+      }
+      cases.push(text);
+    }
+    const graphemes = new Intl.Segmenter("de", { granularity: "grapheme" });
+    const unstable: string[] = [];
+    for (const input of cases) {
+      for (const clean of [cleanText, cleanLine, cleanName]) {
+        const once = clean(input);
+        if (clean(once) !== once) unstable.push(JSON.stringify(input));
+        for (const { segment } of graphemes.segment(once)) if (segment.length > 30) unstable.push(`zu lang: ${JSON.stringify(input)}`);
+      }
+    }
+    expect(unstable).toStrictEqual([]);
+    // Eine Zeile bleibt auch im Reiniger für Text dieselbe, ein Name auch in dem für Zeilen.
+    for (const input of cases.slice(0, 300)) {
+      const line = cleanLine(input);
+      expect(cleanText(line)).toBe(line);
+      const name = cleanName(input);
+      expect(cleanLine(name)).toBe(name);
+    }
+  });
+
+  it("zählt Wörter, ohne sie an aufgesetzten Zeichen oder Verbindern zu teilen", () => {
+    expect(countWords("Ein Satz mit fünf Wörtern.")).toBe(5);
+    expect(countWords("  ")).toBe(0);
+    expect(countWords("Rock’n’Roll und Müller-Lüdenscheidt, 3 Uhr")).toBe(5);
+    // Hindi: Vokalzeichen und Bindezeichen sind aufgesetzte Zeichen mitten im Wort.
+    expect(countWords("हिंदी भाषा")).toBe(2);
+    expect(countWords("मैं हिंदी में सोचता हूँ")).toBe(5);
+    // Arabisch und Hebräisch mit Vokalzeichen
+    expect(countWords("مُحَمَّد يَكْتُبُ")).toBe(2);
+    expect(countWords("שָׁלוֹם עוֹלָם")).toBe(2);
+    // Persisch: der breitenlose Nichtverbinder steht im Wort.
+    expect(countWords("می\u200cخواهم بنویسم")).toBe(2);
+    // zerlegt eingegebene Umlaute (vor dem Reinigen) und Vietnamesisch
+    expect(countWords("Ma\u0308dchen o\u0308ffnen Tu\u0308ren")).toBe(3);
+    expect(countWords("Tiê\u0301ng Viê\u0323t")).toBe(2);
+    // Ein Emoji aus mehreren Teilen ist kein Wort, ein Akzent allein auch nicht.
+    expect(countWords("\u{1f468}\u200d\u{1f469}\u200d\u{1f467} \u0301 ja")).toBe(1);
+    // Ohne Leerzeichen zwischen den Wörtern (Thai, Chinesisch) bleibt die Zahl eine Näherung: ein Satz, ein Wort.
+    expect(countWords("ภาษาไทยไม่มีช่องว่าง")).toBe(1);
+  });
+
   it("reinigt Text in Stücken nach denselben Regeln, über die Grenzen der Stücke hinweg", () => {
     // Für sich genommen wie cleanText – nur der Leerraum am Rand bleibt, er gehört zum Satz.
     expect(cleanPieces([" Ada\u202e nitsuA\u200b ", "\tund\r\ndie\u2060 Maschine  "])).toStrictEqual([" Ada nitsuA ", "\tund\ndie Maschine  "]);
@@ -271,6 +413,16 @@ describe("Texte aufräumen", () => {
     expect(hasVisibleText(" \u00a0\u3000\n")).toBe(false);
     expect(hasVisibleText("\ufe0f\u0301")).toBe(false);
     expect(hasVisibleText("\u{e0041}\u{e007f}")).toBe(false);
+    // Plätze, an denen (noch) kein Zeichen steht und die kein Browser zeichnet – und solche, an denen nie eines stehen wird.
+    for (const blank of ["\ufff0", "\ufff8\ufff1", "\u{e0000}", "\u{e0080}\u{e0fff}", "\u2065", "\ufdd0\ufdef", "\u{1fffe}", "\ufff0 \u0301\u{e0000}"]) {
+      expect(hasVisibleText(blank), JSON.stringify(blank)).toBe(false);
+      expect(hasVisibleText(cleanText(blank)), JSON.stringify(blank)).toBe(false);
+      expect(hasVisibleText(cleanName(blank)), JSON.stringify(blank)).toBe(false);
+    }
+    // Ein Platz ohne Zeichen, den der Browser als Kästchen zeichnet, und ein Zeichen aus dem privaten Bereich sind zu sehen.
+    expect(hasVisibleText("\u0378")).toBe(true);
+    expect(hasVisibleText("\ue000")).toBe(true);
+    expect(hasVisibleText("\ufffd")).toBe(true);
     for (const invisible of ["\u3164\u3164", "\u200b", "\u2060\u2800", "\u202e\u202c", "\u200d", "\u00ad"]) {
       expect(hasVisibleText(cleanText(invisible))).toBe(false);
     }

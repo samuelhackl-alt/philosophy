@@ -176,7 +176,7 @@
 /* Ein längerer Gedanke steht ohne Blase: groß, in der Serife, linksbündig. */
 .root__thought {
   max-width: none;
-  margin: 14px 0 4px;
+  margin-block: 14px 4px;
   font-size: var(--th-l2);
   line-height: 1.4;
   letter-spacing: -.008em;
@@ -234,6 +234,8 @@
 }
 .root__bubble[data-fit] .thought {
   padding: 0;
+  /* Die Linse setzt jede Zeile selbst und trennt notfalls zwischen zwei beliebigen Zeichen: Hier schneidet nichts ab. */
+  overflow-x: visible;
 }
 .lens__ln {
   display: block;
@@ -432,7 +434,7 @@ a.action {
 .reply .thought {
   font-size: var(--t-xl);
   line-height: 1.45;
-  margin: 0 0 2px;
+  margin-block: 0 2px;
 }
 .reply .player {
   margin: 2px 0 4px;
@@ -938,6 +940,20 @@ a.action {
   width: 18px;
   height: 18px;
   margin-top: 1px;
+}
+/* Mit dem Weg zur Anmeldung im Satz: Der Link ist eine Tippfläche von 44 px (im Fließtext wären es 18 px,
+   direkt über dem Textfeld). Die Zeile wird dafür so hoch wie der Link; der Abstand zum Feld steckt dann in ihr. */
+.replybar__msg--login {
+  align-items: center;
+  margin-bottom: 0;
+}
+.replybar__msg--login .link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+}
+.replybar__msg--login .ico {
+  margin-top: 0;
 }
 /* Platz am unteren Rand freihalten, solange die Antwortleiste angedockt ist */
 body:has(.replybar) {

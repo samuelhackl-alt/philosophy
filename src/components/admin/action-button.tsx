@@ -6,6 +6,7 @@ import type { AdminResult } from "@/app/admin/actions";
 import { Button, type ButtonSize, type ButtonVariant } from "@/components/ui/button";
 import type { IconName } from "@/components/ui/icon";
 import { useToast } from "@/components/ui/toast";
+import { actionFailureMessage } from "@/lib/submit-failure";
 
 type ActionButtonProps = {
   label: string;
@@ -29,8 +30,8 @@ export function ActionButton({ label, context, variant = "secondary", size = "s"
     let result: AdminResult;
     try {
       result = await action();
-    } catch {
-      result = { ok: false, error: "Das hat gerade nicht geklappt. Prüf deine Verbindung und versuch es noch einmal." };
+    } catch (error) {
+      result = { ok: false, error: actionFailureMessage(error) };
     }
     setBusy(false);
     if (result.ok) toast(result.message, { tone: "success" });

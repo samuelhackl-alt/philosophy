@@ -12,20 +12,31 @@ function isReadablePath(pathname: string): boolean {
   }
 }
 
+/** Zufallswert für die Content-Security-Policy einer Antwort */
+function newNonce(): string {
+  return Buffer.from(crypto.getRandomValues(new Uint8Array(18))).toString("base64");
+}
+
 /**
  * Antwort auf eine Adresse mit kaputter Prozentkodierung: ein gewöhnliches „400“ mit einer
  * kurzen Seite. Ohne diese Antwort scheitert Next.js später beim Lesen der Adresse und meldet
  * im Betrieb einen nackten Serverfehler (500), der im Protokoll wie ein Ausfall aussieht.
- * Die Seite lädt nichts nach – deshalb genügt die strengste Content-Security-Policy.
+ * Die Seite lädt nichts nach – deshalb genügt die strengste Content-Security-Policy; erlaubt ist allein
+ * ihr eigenes kleines Stylesheet (über einen Zufallswert je Antwort).
+ * `color-scheme`: Im dunklen Modus zeichnet der Browser die Seite dunkel statt grellweiß – mit seinen eigenen
+ * Farben, die Seite kennt unsere nicht. Der einzige Link ist 44 px hoch (Tippfläche am Telefon).
  */
 function badAddress(): NextResponse {
+  const nonce = newNonce();
   const page = [
     "<!doctype html>",
     `<html lang="${site.language}">`,
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<meta name="color-scheme" content="light dark">',
     '<meta name="robots" content="noindex">',
     `<title>Ungültige Adresse – ${site.name}</title>`,
+    `<style nonce="${nonce}">a{display:inline-block;min-height:44px;line-height:44px}</style>`,
     "<h1>Diese Adresse gibt es nicht</h1>",
     "<p>Die Adresse enthält Zeichen, die sich nicht lesen lassen. Prüf den Link noch einmal.</p>",
     '<p><a href="/">Zum Denkraum</a></p>',
@@ -36,7 +47,7 @@ function badAddress(): NextResponse {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
-      "Content-Security-Policy": "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "Content-Security-Policy": `default-src 'none'; style-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
       "X-Content-Type-Options": "nosniff",
     },
   });
@@ -54,7 +65,7 @@ export function proxy(request: NextRequest) {
   // sie liefern keine Dokumente und brauchen keine Nonce.
   if (pathname.startsWith("/api/") || pathname.startsWith("/media/")) return NextResponse.next();
 
-  const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(18))).toString("base64");
+  const nonce = newNonce();
   const isDev = process.env.NODE_ENV === "development";
 
   const csp = [

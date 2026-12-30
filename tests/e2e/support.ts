@@ -146,7 +146,18 @@ export function insertCardHeads(displayName: string): { rootId: string; word: st
  * Grund ohne Leerzeichen (`hiddenId`) und eine Meldung gegen das Konto. `admin` muss schon als Moderation angemeldet
  * worden sein (`signInAs(…, { admin: true })`).
  */
-export function insertLongWords(options: { viewer: string; admin: string }): { username: string; name: string; topicSlug: string; topicName: string; bubbleId: string; replyId: string; hiddenId: string; fieldIds: string[] } {
+export function insertLongWords(options: { viewer: string; admin: string }): {
+  username: string;
+  name: string;
+  topicSlug: string;
+  topicName: string;
+  bubbleId: string;
+  replyId: string;
+  hiddenId: string;
+  fieldIds: string[];
+  /** eine Thinkle und eine Antwort (unter `bubbleId`) mit 60 koreanischen Anlauten am Stück, am Reiniger vorbei gespeichert */
+  chainIds: string[];
+} {
   return JSON.parse(runScript("tests/e2e/fixtures.ts", ["longwords", options.viewer, options.admin])) as ReturnType<typeof insertLongWords>;
 }
 

@@ -230,7 +230,8 @@ describe("Ohne Sitzung: jede Action lehnt ab, und die Datenbank bleibt, wie sie 
     ["unpublishEssayAction", () => unpublishEssayAction(annaEssay), NEEDS_LOGIN],
     ["discardEssayChangesAction", () => discardEssayChangesAction(annaEssay), NEEDS_LOGIN],
     ["setEssayFeaturedAction", () => setEssayFeaturedAction(annaEssay, true), NEEDS_LOGIN],
-    ["updateProfileAction", () => updateProfileAction(initialFormState, form({ displayName: "Niemand", tagline: "", bio: "", website: "" })), { ok: false, message: "Deine Sitzung ist abgelaufen. Bitte melde dich neu an." }],
+    // Die Sitzung endete, während jemand schrieb: Was im Formular stand, kommt zurück – sonst setzte die Antwort die Felder auf den alten Stand.
+    ["updateProfileAction", () => updateProfileAction(initialFormState, form({ displayName: "Niemand", tagline: "Eine neue Kurzzeile", bio: "Lange getippt, nie gespeichert.", website: "" })), { ok: false, message: "Deine Sitzung ist abgelaufen. Bitte melde dich neu an.", values: { displayName: "Niemand", tagline: "Eine neue Kurzzeile", bio: "Lange getippt, nie gespeichert.", website: "" } }],
     ["setAvatarAction", () => setAvatarAction(initialFormState, form({ avatar: PNG })), { ok: false, message: "Deine Sitzung ist abgelaufen. Bitte melde dich neu an." }],
     ["removeAvatarAction", () => removeAvatarAction(), NEEDS_LOGIN],
     ["changePasswordAction", () => changePasswordAction(initialFormState, form({ current: PASSWORD.anna, password: "ein-ganz-neues-passwort" })), { ok: false, message: "Deine Sitzung ist abgelaufen. Bitte melde dich neu an." }],
@@ -588,6 +589,28 @@ describe("Unsinnige Eingaben: abgelehnt, bevor etwas geschieht", () => {
         expect(written).toEqual([]);
       });
     }
+
+    it("registerAction: nach jeder Ablehnung kommen Namen, Adresse und das Häkchen zurück – nie das Passwort", async () => {
+      const kept = { displayName: "Clara Neu", username: "clara_neu", email: "clara@example.org", consent: "on" };
+      const refusals: Array<Record<string, string>> = [
+        { ...registration, email: "clara@firma" },
+        { ...registration, username: "anna" },
+        { ...registration, homepage: "https://werbung.example" },
+        { ...registration, password: "kurz" },
+      ];
+      for (const fields of refusals) {
+        asGuest({ client: "198.51.100.9" });
+        const result = await withoutTrace(() => registerAction(initialFormState, form(fields)));
+        expect(result.ok).toBe(false);
+        expect(result.values).toEqual({ ...kept, email: fields.email, username: fields.username });
+      }
+      // Ohne Häkchen abgeschickt: es kommt auch ohne zurück.
+      asGuest({ client: "198.51.100.9" });
+      expect((await registerAction(initialFormState, form({ ...registration, consent: "" }))).values).toEqual({ ...kept, consent: "" });
+      // Irgendein anderer Wert im Feld ist kein Häkchen.
+      asGuest({ client: "198.51.100.9" });
+      expect((await registerAction(initialFormState, form({ ...registration, consent: "ja" }))).values?.consent).toBe("");
+    });
 
     it("resetPasswordAction: ein zu schwaches Passwort verbraucht den Link nicht", async () => {
       const token = createAuthToken(bert.id, "reset_password");

@@ -11,6 +11,7 @@ import { SubmitButton } from "@/components/ui/submit-button";
 import { limits } from "@/config/site";
 import type { ActionResult } from "@/lib/action-result";
 import { type FormState, initialFormState } from "@/lib/form-state";
+import { actionFailureMessage } from "@/lib/submit-failure";
 import { useFormAction } from "@/lib/use-form-action";
 
 import { PasswordField } from "./password-field";
@@ -70,8 +71,8 @@ export function SessionList({ sessions }: { sessions: SessionItem[] }) {
       try {
         const result = await task();
         setMessage(result.ok ? { tone: "success", text: done } : { tone: "error", text: result.error });
-      } catch {
-        setMessage({ tone: "error", text: FAILED });
+      } catch (error) {
+        setMessage({ tone: "error", text: actionFailureMessage(error, FAILED) });
       } finally {
         setBusy(null);
       }

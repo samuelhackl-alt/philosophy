@@ -9,6 +9,7 @@ import { Icon } from "@/components/ui/icon";
 import { useLoginPrompt } from "@/components/ui/login-prompt-dialog";
 import { Menu, MenuButton, MenuLink, MenuSeparator } from "@/components/ui/menu";
 import { useToast } from "@/components/ui/toast";
+import { actionFailureMessage } from "@/lib/submit-failure";
 
 type EssayMenuProps = {
   postId: string;
@@ -25,7 +26,6 @@ type EssayMenuProps = {
   guest: boolean;
 };
 
-const OFFLINE = "Das hat gerade nicht geklappt. Prüf deine Verbindung und versuch es noch einmal.";
 
 /**
  * Das Menü „Mehr“ der Leseansicht: Link kopieren, für die Verfasserin oder den Verfasser
@@ -86,9 +86,9 @@ export function EssayMenu({ postId, href, title, authorName, isAuthor, isAdmin, 
         setShown((current) => ({ ...current, value: result.featured }));
         toast(result.featured ? "Dieser Essay ist jetzt der Essay der Woche." : "Dieser Essay ist nicht mehr der Essay der Woche.", { tone: "success" });
         router.refresh();
-      } catch {
+      } catch (error) {
         setShown((current) => ({ ...current, value: !next }));
-        toast(OFFLINE, { tone: "error" });
+        toast(actionFailureMessage(error), { tone: "error" });
       }
     });
   }

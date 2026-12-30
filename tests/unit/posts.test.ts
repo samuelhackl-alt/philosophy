@@ -86,7 +86,7 @@ describe("Thinkles", () => {
   });
 
   it("nimmt nichts an, das nur aus unsichtbaren Zeichen besteht", () => {
-    for (const invisible of ["\u3164", "\u3164\u3164", "\u200b\u2060", "\u2800 \u00ad", "\u202e\u202c", "\u200d", "\ufe0f\u0301", "\uffa0\u115f\u1160\u180e"]) {
+    for (const invisible of ["\u3164", "\u3164\u3164", "\u200b\u2060", "\u2800 \u00ad", "\u202e\u202c", "\u200d", "\ufe0f\u0301", "\uffa0\u115f\u1160\u180e", "\ufff0", "\u{e0000}", "\u{e0080} \ufff8", "\ufdd0"]) {
       expect(createThinkle({ authorId: helene.id, kind: "text", body: invisible })).toEqual({ ok: false, error: "Schreib zuerst einen Gedanken." });
       const recording = makeMedia(helene.id);
       expect(createThinkle({ authorId: helene.id, kind: "audio", body: invisible, mediaId: recording })).toEqual({
@@ -107,6 +107,11 @@ describe("Thinkles", () => {
     expect(getPost(flipped.id, null)?.body).toBe("Hinweis der Moderation !");
     const zalgo = must(createThinkle({ authorId: helene.id, kind: "text", body: `Z${"\u0335".repeat(3000)}` }));
     expect(Array.from(getPost(zalgo.id, null)!.body).length).toBeLessThanOrEqual(7);
+    // Ketten, die als ein einziges Zeichen zählen: gespeichert wird nur ihr Anfang – nicht 9 999 Zeichen in einer Zeile, die nicht umbricht.
+    for (const chain of ["\u1100".repeat(9999), "x" + "\u{1f3fb}".repeat(4999), Array<string>(3333).fill("\u{1f600}").join("\u200d"), "q" + ("\u0301".repeat(6) + "\u200d").repeat(1400) + "a"]) {
+      const stored = getPost(must(createThinkle({ authorId: helene.id, kind: "text", body: chain })).id, null)!.body;
+      expect(stored.length).toBeLessThanOrEqual(30);
+    }
     const started = performance.now();
     expect(createThinkle({ authorId: helene.id, kind: "text", body: `${" ".repeat(200_000)}x` })).toMatchObject({ ok: false });
     expect(createThinkle({ authorId: helene.id, kind: "audio", body: "ä".repeat(1_000_000), mediaId: makeMedia(helene.id) })).toMatchObject({ ok: false });

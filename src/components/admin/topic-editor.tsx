@@ -130,6 +130,8 @@ function TopicForm({ topic, nameMax, descriptionMax, onDone }: TopicEditorProps 
               name="hue"
               aria-label="Farbton als Zahl"
               aria-invalid={state.errors?.hue ? true : undefined}
+              // Das Feld bekommt bei einem Fehler den Fokus: Hinweis und Fehlertext aus <Field> gehören auch zu ihm.
+              aria-describedby={state.errors?.hue ? `${hueId}-help ${hueId}-error` : `${hueId}-help`}
               value={hueText}
               onChange={(event) => {
                 const text = event.target.value.replace(/\D/g, "").slice(0, 3);

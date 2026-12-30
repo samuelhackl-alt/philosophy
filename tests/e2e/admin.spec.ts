@@ -290,6 +290,14 @@ test("ein Thema anlegen, umbenennen und entfernen", async ({ page, context }) =>
   await expect(sheet.getByRole("textbox", { name: /Position/ })).toBeFocused();
   await expect(sheet.getByRole("textbox", { name: /Position/ })).toHaveValue("-1");
   await sheet.getByRole("textbox", { name: /Position/ }).fill("");
+  // ein leerer Farbton: der Fokus geht ins Zahlenfeld, und der Fehlertext gehört zu ihm (ein Screenreader liest ihn dort vor)
+  const hueNumber = sheet.getByRole("textbox", { name: "Farbton als Zahl" });
+  await expect(hueNumber).toHaveAccessibleDescription("0 bis 359 auf dem Farbkreis. Jedes Thema hat seinen eigenen Ton.");
+  await hueNumber.fill("");
+  await sheet.getByRole("button", { name: "Thema anlegen" }).click();
+  await expect(hueNumber).toBeFocused();
+  await expect(hueNumber).toHaveAttribute("aria-invalid", "true");
+  await expect(hueNumber).toHaveAccessibleDescription(/Der Farbton ist eine ganze Zahl von 0 bis 359\.$/);
 
   await sheet.getByRole("textbox", { name: "Name" }).fill(name);
   await sheet.getByRole("textbox", { name: "Beschreibung" }).fill("Ein Thema nur für den Test. Es verschwindet gleich wieder.");

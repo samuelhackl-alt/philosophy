@@ -212,7 +212,7 @@ export function ReplyBar({ postId, toName, viewer, toEssay = false }: ReplyBarPr
   return (
     <div ref={barRef} className={cx("replybar", !empty && "replybar--typing")} id="antworten-feld">
       {error ? (
-        <p className="replybar__msg" id={messageId} role="alert">
+        <p className={cx("replybar__msg", needsLogin && "replybar__msg--login")} id={messageId} role="alert">
           <Icon name="warnung" />
           <span>
             {error}

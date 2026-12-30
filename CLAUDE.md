@@ -100,6 +100,8 @@ Leerzeichen ( – ), geschütztes Leerzeichen in „9 Min.“; Zahlen und Daten 
 - Text von Mitgliedern (Name, Thema, Gedanke, Grund) kann ein einziges langes Wort sein: Eine Rasterspalte, die ihn trägt, ist
   `minmax(0, 1fr)`, ein Flex-Kind bekommt `min-width: 0`, ein `inline-flex` `max-width: 100%` – sonst richtet sich die Breite
   nach dem Wort und die Seite rollt am Telefon seitwärts. In einer Blase bricht ein solches Wort um (`lensLines(…, breakAnywhere)`).
+  `.thought` schneidet waagrecht ab, 6 px neben dem Text (Netz für gespeicherte Ketten, die der Browser als ein Zeichen liest und nie umbricht):
+  Eine Regel für `.thought` setzt `margin-block`, nicht `margin`.
 - Barrierefrei: per Tastatur bedienbar, sichtbarer Fokus, beschriftete Bedienelemente, Überschriften
   in Reihenfolge; Audio und Video tragen immer eine Textbeschreibung.
 - Wenig JavaScript im Browser: Server Components als Standard, `"use client"` nur wo nötig.
@@ -109,6 +111,11 @@ Leerzeichen ( – ), geschütztes Leerzeichen in „9 Min.“; Zahlen und Daten 
   Funkloch und veraltete Seite (neue Version eingespielt) ab – Text, Aufnahme und offenes Blatt bleiben, eine
   Meldung aus `@/lib/submit-failure` steht im Formular – und setzt den Fokus ins erste Feld mit
   `aria-invalid`. `<FormMessage state={state} />` sagt Feldfehler zusätzlich als eine Meldung an.
+  Nach jeder Antwort setzt der Hook das Formular zurück: Was getippt oder angekreuzt war, kommt aus `state.values` zurück –
+  die Action gibt es bei JEDER Ablehnung mit (auch ohne Sitzung; nie ein Passwort), Textfelder nehmen es als `defaultValue`,
+  Häkchen und Auswahlknöpfe als `defaultChecked` (nie `checked`: ein gesteuertes Häkchen ist nach dem Zurücksetzen leer).
+  Ein solches Formular mit `required`, `pattern`, `type="email|url|number"` trägt `noValidate` (Regel in `tests/unit/formulare.test.ts`).
+  Ein Knopf ohne Formular, der eine Action ruft, meldet im `catch` `actionFailureMessage(error)` aus `@/lib/submit-failure`.
   Einzige Ausnahme: die Umschalter (Resonanz, Bibliothek, Folgen) stehen in `<ToggleForm>` – siehe Beiträge.
 - Keine Anfragen an fremde Server (Schriften liegen im Paket), kein Tracking, nur notwendige Cookies.
 
@@ -264,13 +271,16 @@ unter /admin; Arbeiten beim Start des Servers: `register()` in `src/instrumentat
 Eingabe von Mitgliedern: keine Steuer-, Richtungs- und Füllzeichen; `hasVisibleText` statt „Länge 0“;
 in zod-Schemas steht `.max()` vor `.transform()`; Anzeigenamen nur über `displayNameSchema`; `cleanPieces` wendet dieselben Regeln auf
 Text in Stücken an – so reinigt `parseEssayDoc` jede Zeile eines Essays, Fußnoten über `cleanFootnoteText`; das Ergebnis ändert sich beim
-zweiten Durchlauf nicht, darauf baut das Speichern; `unwantedSpans` nennt dem Essay-Editor, was er schon beim Einfügen streicht),
+zweiten Durchlauf nicht, darauf baut das Speichern; `unwantedSpans` nennt dem Essay-Editor, was er schon beim Einfügen streicht; die Reihenfolge ist überall: streichen, Verbinder, NFC, dann aufgesetzte
+Zeichen zählen – ein Verbinder ist kein Buchstabe –, und `cleanText` / `cleanLine` / `cleanName` kürzen jede Einheit, die als EIN Zeichen zählt, auf 30 Code-Einheiten
+und zehn breite Zeichen (`limitClusters`); auch dort gilt `clean(clean(x)) === clean(x)` für jede Eingabe; `countWords` teilt kein Wort an aufgesetzten Zeichen
+oder Verbindern und nutzt bewusst keinen `Intl.Segmenter` – Browser und Server zählen gleich, Schriften ohne Leerzeichen bleiben eine Näherung),
 `format.ts` (Zahlen, Daten, „vor 12 Min.“; Tage zählt `calendarDaysBetween`; im Kopf einer Karte `cardTime` – ein früheres Jahr steht dort kurz, „23.11.2025“, das lange Datum im `title`), `share.ts`
 (`openGraphBase`: eine Seite mit eigenem `openGraph` nimmt es mit, sonst fehlt das Vorschaubild),
 `fetch.ts` (`discardBody(response)`: jede Antwort verwerfen, deren Inhalt nicht gelesen wird –
 sonst bleibt die Verbindung im Browser offen), `use-form-action.ts` (`useFormAction`, `useSubmitAction`,
-`useFocusFirstError`), `submit-failure.ts` (Meldungen für Funkloch und veraltete Seite, auch für die
-Fehlerseiten), `use-online.ts` (`useOnline()`). `zod-config.ts`: jedes Modul unter `src/lib`, das zod-Schemas
+`useFocusFirstError`), `submit-failure.ts` (`submitFailureKind(error)`: Funkloch, veraltete Seite oder – dritte Art – „bei uns hat es nicht geklappt“
+(Fehler auf dem Server, Wartung); die Meldungen dazu, auch für die Fehlerseiten; `actionFailureMessage(error, eigenerSatzFürsFunkloch?)` für Knöpfe ohne Formular), `use-online.ts` (`useOnline()`). `zod-config.ts`: jedes Modul unter `src/lib`, das zod-Schemas
 anlegt und auch im Browser läuft, importiert `@/lib/zod-config` (sonst meldet die strenge
 Content-Security-Policy im Betrieb einen `eval`-Versuch).
 
@@ -291,7 +301,7 @@ Browser-Tests in `tests/e2e/support.ts` (`signInAs`, `seedDemoContent`, `uniqueN
 `watchForProblems`, `makeActionsStale`, `slowActions`, `accountMenu` – der sichtbare Auslöser des Kontomenüs;
 `insertConversation`, `insertFollows` – lange Gespräche und Listen direkt in der Datenbank, über `tests/e2e/fixtures.ts`;
 `insertCardHeads` + `cardHeads(page, selector)` – Antworten mit langem Namen, als Audio und aus dem Vorjahr, und was vom Kopf einer Karte zu sehen ist;
-`insertLongWords` – Name, Thema, Thinkles, Grund der Moderation und Meldung aus Wörtern ohne Leerzeichen; `sidewaysOverflow(page)` – um wie viele Pixel
+`insertLongWords` – Name, Thema, Thinkles, Grund der Moderation und Meldung aus Wörtern ohne Leerzeichen, dazu `chainIds`: zwei Beiträge mit einer Kette, die als ein Zeichen zählt, am Reiniger vorbei gespeichert; `sidewaysOverflow(page)` – um wie viele Pixel
 die Seite breiter ist als das Fenster: nie `scrollWidth` mit `window.innerWidth` vergleichen, im Telefon-Profil wächst `innerWidth` mit dem Inhalt mit).
 Eine Seite laden oder neu laden heißt im Test `openPage(page, pfad)` bzw. `reloadPage(page)` (für Eigenes `whenAlive(page, () => …)`):
 Sie warten auf den ersten Herzschlag der neuen Seite – erst dann reagieren Menüeinträge, Blätter, Dialoge und Schalter. Nie

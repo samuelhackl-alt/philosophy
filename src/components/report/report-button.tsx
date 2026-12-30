@@ -129,7 +129,9 @@ function ReportSheet({ open, onClose, targetType, targetId, subject }: ReportDia
                 name="reason"
                 value={value}
                 label={reportReasonLabels[value]}
-                checked={reason === value}
+                // Nicht `checked`: Nach einer Ablehnung des Servers nimmt das Formular den Stand der Antwort an
+                // (`state.values`); ein gesteuerter Auswahlpunkt wäre danach leer, obwohl `reason` ihn noch kennt.
+                defaultChecked={(state.values?.reason ?? "") === value}
                 onChange={() => {
                   setReason(value);
                   setReasonMissing(null);

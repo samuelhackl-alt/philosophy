@@ -115,6 +115,8 @@ test("Konto erstellen, Themen wählen, anmelden, Passwort zurücksetzen, Profil 
   // Im Funkloch: keine Fehlerseite, eine ruhige Meldung – und nichts muss neu getippt werden.
   await page.getByLabel("E-Mail-Adresse oder Benutzername").fill(email);
   await page.getByLabel("Passwort", { exact: true }).fill(firstPassword);
+  // Bis hierher war die Konsole sauber. Nur was der Browser im Funkloch selbst meldet, zählt gleich nicht mit.
+  expect(relevant(problems)).toEqual([]);
   await page.context().setOffline(true);
   await page.getByRole("button", { name: "Anmelden" }).click();
   await expect(page.getByRole("alert").filter({ hasText: CONNECTION_FAILED })).toBeVisible();
@@ -122,6 +124,9 @@ test("Konto erstellen, Themen wählen, anmelden, Passwort zurücksetzen, Profil 
   await expect(page.getByLabel("E-Mail-Adresse oder Benutzername")).toHaveValue(email);
   await expect(page.getByLabel("Passwort", { exact: true })).toHaveValue(firstPassword);
   await page.context().setOffline(false);
+  // Der Filter gilt nur für diesen Abschnitt: Ein gescheiterter Abruf an anderer Stelle des Tests fiele sonst nicht auf.
+  expect(withoutConnectionNoise(relevant(problems))).toEqual([]);
+  problems.length = 0;
 
   // Mit dem richtigen Passwort geht es weiter zum Ziel aus „weiter“.
   await page.getByRole("button", { name: "Anmelden" }).click();
@@ -187,7 +192,7 @@ test("Konto erstellen, Themen wählen, anmelden, Passwort zurücksetzen, Profil 
   await page.getByRole("button", { name: "Anmelden" }).click();
   await expect(page.getByRole("alert").filter({ hasText: generic })).toBeVisible();
 
-  expect(withoutConnectionNoise(relevant(problems))).toEqual([]);
+  expect(relevant(problems)).toEqual([]);
 });
 
 test.describe("ohne JavaScript", () => {
@@ -235,6 +240,75 @@ test.describe("ohne JavaScript", () => {
     await expect(page).toHaveURL(/\/themen$/);
     await expect(page.locator("summary[aria-label='Konto von Ole Ohneskript']").first()).toBeAttached();
   });
+
+  test("Konto erstellen: das Häkchen der Zustimmung bleibt nach einem Fehler gesetzt", async ({ page }) => {
+    const username = uniqueName("hakenohne");
+    await page.goto("/registrieren");
+    await page.getByLabel("Anzeigename").fill("Hanna Haken");
+    await page.getByLabel("Benutzername").fill(username);
+    await page.getByLabel("E-Mail-Adresse").fill(`${username}@firma`);
+    await page.getByLabel("Passwort", { exact: true }).fill("ein-stiller-gedanke-42");
+    await page.getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Konto erstellen" }).click();
+    await expect(page.getByText("Das sieht nicht nach einer E-Mail-Adresse aus.")).toBeVisible();
+    await expect(page.getByRole("checkbox")).toBeChecked();
+    // Nur das Beanstandete beheben (und das Passwort, das nie zurückkommt): dann entsteht das Konto.
+    await page.getByLabel("E-Mail-Adresse").fill(`${username}@example.org`);
+    await page.getByLabel("Passwort", { exact: true }).fill("ein-stiller-gedanke-42");
+    await page.getByRole("button", { name: "Konto erstellen" }).click();
+    await expect(page).toHaveURL(/\/willkommen$/);
+  });
+});
+
+test("Was getippt und angekreuzt ist, bleibt nach einer Ablehnung des Servers: Häkchen bei „Konto erstellen“, Profil nach beendeter Sitzung", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  const username = uniqueName("haken");
+
+  // Konto erstellen: Der Server beanstandet nur die E-Mail-Adresse. Das Häkchen bleibt gesetzt – auch nachdem
+  // es einmal wieder herausgenommen und neu gesetzt wurde, und ein herausgenommenes bleibt herausgenommen.
+  await openPage(page, "/registrieren");
+  await page.getByLabel("Anzeigename").fill("Hanna Haken");
+  await page.getByLabel("Benutzername").fill(username);
+  await expect(page.locator("#register-username-status")).toHaveText("Dieser Benutzername ist frei.");
+  await page.getByLabel("E-Mail-Adresse").fill(`${username}@firma`);
+  await page.getByLabel("Passwort", { exact: true }).fill("ein-ruhiger-gedanke-17");
+  const consent = page.getByRole("checkbox");
+  await consent.check();
+  await page.getByRole("button", { name: "Konto erstellen" }).click();
+  await expect(page.getByText("Das sieht nicht nach einer E-Mail-Adresse aus.")).toBeVisible();
+  await expect(consent).toBeChecked();
+  await consent.uncheck();
+  await page.getByLabel("Passwort", { exact: true }).fill("ein-ruhiger-gedanke-17");
+  await page.getByRole("button", { name: "Konto erstellen" }).click();
+  await expect(page.getByText("Bitte stimme den Richtlinien und der Datenschutzerklärung zu.")).toBeVisible();
+  await expect(consent).not.toBeChecked();
+  // Jetzt nur noch beheben, was beanstandet ist.
+  await consent.check();
+  await page.getByLabel("Passwort", { exact: true }).fill("ein-ruhiger-gedanke-17");
+  await page.getByRole("button", { name: "Konto erstellen" }).click();
+  await expect(page.getByText("Das sieht nicht nach einer E-Mail-Adresse aus.")).toBeVisible();
+  await expect(consent).toBeChecked();
+  await page.getByLabel("E-Mail-Adresse").fill(`${username}@example.org`);
+  await page.getByLabel("Passwort", { exact: true }).fill("ein-ruhiger-gedanke-17");
+  await page.getByRole("button", { name: "Konto erstellen" }).click();
+  await expect(page).toHaveURL(/\/willkommen$/);
+
+  // Profil: Die Sitzung endet, während jemand schreibt (woanders abgemeldet, abgelaufen). „Profil speichern“
+  // sagt das – und alle vier Felder zeigen weiter, was getippt wurde, nicht den Stand von vorher.
+  await openPage(page, "/einstellungen");
+  await page.getByLabel("Anzeigename").fill("Hanna H. Haken");
+  await page.getByLabel(/^Kurzzeile/).fill("Eine neue Kurzzeile");
+  await page.getByLabel(/^Biografie/).fill("Eine lange Biografie, gerade mühsam getippt.");
+  await page.getByLabel(/^Website/).fill("https://beispiel.org/hanna");
+  await context.clearCookies();
+  await page.getByRole("button", { name: "Profil speichern" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Deine Sitzung ist abgelaufen. Bitte melde dich neu an." })).toBeVisible();
+  await expect(page.getByLabel("Anzeigename")).toHaveValue("Hanna H. Haken");
+  await expect(page.getByLabel(/^Kurzzeile/)).toHaveValue("Eine neue Kurzzeile");
+  await expect(page.getByLabel(/^Biografie/)).toHaveValue("Eine lange Biografie, gerade mühsam getippt.");
+  await expect(page.getByLabel(/^Website/)).toHaveValue("https://beispiel.org/hanna");
+
+  expect(relevant(problems)).toEqual([]);
 });
 
 test("Einstellungen: Profilbild, Passwort anzeigen, Geräte abmelden, Bestätigungslink", async ({ page, context, browser }) => {
@@ -446,6 +520,33 @@ test("Lange Wörter ohne Leerzeichen verbreitern am Telefon keine Seite: Mitteil
   await expect(page.locator(".veto")).toContainText("GrundOhneLeerzeichen");
   // das eigene Kontomenü nennt den Namen der Leserin – hier einen kurzen; das Menü des langen Namens prüft der Test darüber nicht mit
 
+  // Gespeichertes aus der Zeit vor der Grenze für lange Einheiten: 60 koreanische Anlaute liest der Browser als EIN
+  // Zeichen, die Zeile bricht nirgends um. Sie endet am Rand des Absatzes (6 px daneben) – als Thinkle für sich, als
+  // Karte im Profil und als Antwort unter der großen Blase – statt über Karte und Seite zu laufen (früher: 1 153 px auf 393).
+  await check([`/t/${made.chainIds[0]}`, `/t/${made.chainIds[1]}`]);
+  // (Auf ihrer eigenen Seite stehen beide in der Blase: Die Linse setzt jede Zeile selbst und trennt die Kette.)
+  for (const path of [`/koepfe/${made.username}`, `/t/${made.bubbleId}`]) {
+    await openPage(page, path);
+    const chains = await page.locator("p.thought", { hasText: "\u1100\u1100" }).evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const box = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        // Was rechts neben dem Absatz liegt, auf der Höhe seiner Zeilen: nie mehr der Absatz selbst.
+        const beside = [0.25, 0.5, 0.75].map((part) => document.elementFromPoint(Math.min(box.right + 14, document.documentElement.clientWidth - 1), box.top + box.height * part));
+        return { left: box.left, right: box.right, clip: style.overflowX, covers: beside.some((hit) => hit !== null && node.contains(hit)), inside: node.scrollWidth - node.clientWidth };
+      }),
+    );
+    expect(chains.length, `${path}: der Beitrag mit der Kette steht da`).toBeGreaterThan(0);
+    for (const chain of chains) {
+      // die Kette ist wirklich breiter als ihr Absatz – und der schneidet sie ab
+      expect(chain.inside, path).toBeGreaterThan(100);
+      expect(chain.clip, path).toBe("clip");
+      expect(chain.left, path).toBeGreaterThanOrEqual(0);
+      expect(chain.right, path).toBeLessThanOrEqual(375);
+      expect(chain.covers, `${path}: die Kette liegt neben ihrem Absatz`).toBe(false);
+    }
+  }
+
   // Die große Blase setzt das Wort in ihre Rundung: jede Zeile bleibt im Kreis.
   await openPage(page, `/t/${made.bubbleId}`);
   const bubble = page.locator(".root__bubble");
@@ -474,7 +575,8 @@ test("Ohne JavaScript bricht ein Wort, das breiter ist als die große Blase, um 
   await signInAs(context, admin, { admin: true });
   const made = insertLongWords({ viewer: uniqueName("leserin"), admin });
   const page = await context.newPage();
-  for (const path of [`/t/${made.bubbleId}`, `/themen/${made.topicSlug}`, "/themen"]) {
+  // … und gespeicherte Ketten, die der Browser als ein Zeichen liest (`chainIds`): als Antwort unter der Blase, in der Blase und im Profil
+  for (const path of [`/t/${made.bubbleId}`, `/themen/${made.topicSlug}`, "/themen", `/t/${made.chainIds[0]}`, `/koepfe/${made.username}`]) {
     await page.goto(path);
     await expect(page.locator("h1")).toHaveCount(1);
     expect(await sidewaysOverflow(page), `${path} ist ohne JavaScript breiter als das Telefon`).toBe(0);

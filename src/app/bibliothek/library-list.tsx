@@ -11,6 +11,7 @@ import { Icon } from "@/components/ui/icon";
 import { useLoginPrompt } from "@/components/ui/login-prompt-dialog";
 import { useToast } from "@/components/ui/toast";
 import type { ActionResult } from "@/lib/action-result";
+import { actionFailureMessage } from "@/lib/submit-failure";
 import type { PostPage, PostView } from "@/server/posts/types";
 
 type LibraryListProps = {
@@ -24,7 +25,6 @@ type LibraryListProps = {
 
 type Removed = { post: PostView; index: number };
 
-const OFFLINE = "Das hat gerade nicht geklappt. Prüf deine Verbindung und versuch es noch einmal.";
 
 /** Adresse der Liste – unter ihr merkt sich <PostList>, was nachgeladen wurde. */
 const LIBRARY_HREF = "/bibliothek";
@@ -125,9 +125,9 @@ export function LibraryList({ initial, loadMore, empty }: LibraryListProps) {
           // Auch die Karte desselben Beitrags auf einer gemerkten Seite weiß damit Bescheid.
           rememberToggle("bookmark", post.id, { on: result.bookmarked }, asked);
         }
-      } catch {
+      } catch (error) {
         restore(entry);
-        toast(OFFLINE, { tone: "error" });
+        toast(actionFailureMessage(error), { tone: "error" });
       }
     });
   }
@@ -148,8 +148,8 @@ export function LibraryList({ initial, loadMore, empty }: LibraryListProps) {
         } else {
           fail(result);
         }
-      } catch {
-        toast(OFFLINE, { tone: "error" });
+      } catch (error) {
+        toast(actionFailureMessage(error), { tone: "error" });
       } finally {
         setUndoing(false);
       }

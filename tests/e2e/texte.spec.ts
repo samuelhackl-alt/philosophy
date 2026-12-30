@@ -107,6 +107,39 @@ test("eine Adresse mit kaputter Prozentkodierung ergibt eine gewöhnliche Fehler
   expect((await request.get("/koepfe/J%C3%B6rg")).status()).toBe(404);
 });
 
+test("die Seite zu einer kaputten Adresse: im dunklen Modus dunkel, der Link „Zum Denkraum“ 44 px hoch, nichts wird blockiert", async ({ page }) => {
+  const problems = watchForProblems(page);
+  const luminance = () =>
+    page.evaluate(() => {
+      // Die Farbe, die der Browser für den Grund der Seite nimmt (`Canvas`), als Helligkeit von 0 bis 255
+      const probe = document.createElement("div");
+      probe.style.cssText = "position:fixed;inset:0 auto auto 0;width:1px;height:1px;background:Canvas";
+      document.body.append(probe);
+      const [r = 0, g = 0, b = 0] = (getComputedStyle(probe).backgroundColor.match(/\d+/g) ?? []).map(Number);
+      probe.remove();
+      return Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b);
+    });
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const response = await page.goto("/t/%ff");
+    expect(response?.status()).toBe(400);
+    await expect(page.getByRole("heading", { level: 1, name: "Diese Adresse gibt es nicht" })).toBeVisible();
+    const link = page.getByRole("link", { name: "Zum Denkraum" });
+    const box = (await link.boundingBox())!;
+    expect(box.height, scheme).toBeGreaterThanOrEqual(44);
+    // Der Text sitzt in der Mitte der Tippfläche, und ein Tipp an ihrem oberen und unteren Rand trifft den Link.
+    for (const y of [box.y + 2, box.y + box.height - 2]) {
+      expect(await page.evaluate(([x, top]) => document.elementFromPoint(x!, top!)?.closest("a")?.getAttribute("href") ?? null, [box.x + box.width / 2, y]), scheme).toBe("/");
+    }
+    if (scheme === "dark") expect(await luminance(), "dunkler Modus: der Grund der Seite ist dunkel").toBeLessThan(60);
+    else expect(await luminance(), "heller Modus: der Grund der Seite ist hell").toBeGreaterThan(200);
+  }
+  await page.getByRole("link", { name: "Zum Denkraum" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  // Die 400 selbst meldet der Browser in der Konsole; die Content-Security-Policy hat nichts abgewiesen.
+  expect(problems.filter((line) => !/status of 400/.test(line))).toEqual([]);
+});
+
 test("Datenschutz, Anwesenheit: „online“ zählt Menschen, nicht Seitenaufrufe – Neuladen ändert die Zahl nicht", async ({ browser, baseURL, viewport, userAgent, isMobile, hasTouch, deviceScaleFactor }) => {
   // Ein Gast an einem eigenen Anschluss: neue Gastwerte zählen je Anschluss nur begrenzt mit.
   const context = await browser.newContext({ baseURL, viewport, userAgent, isMobile, hasTouch, deviceScaleFactor, extraHTTPHeaders: { "x-forwarded-for": "203.0.113.77" } });

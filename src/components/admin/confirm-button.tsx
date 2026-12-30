@@ -9,6 +9,7 @@ import { Checkbox, Textarea } from "@/components/ui/field";
 import type { IconName } from "@/components/ui/icon";
 import { Notice } from "@/components/ui/notice";
 import { useToast } from "@/components/ui/toast";
+import { actionFailureMessage } from "@/lib/submit-failure";
 
 type ConfirmButtonProps = {
   /** Beschriftung des Knopfes auf der Seite */
@@ -35,7 +36,6 @@ type ConfirmButtonProps = {
   onResult?: (result: AdminResult) => void;
 };
 
-const OFFLINE = "Das hat gerade nicht geklappt. Prüf deine Verbindung und versuch es noch einmal.";
 
 /**
  * Ein Knopf, der vor einem folgenreichen Schritt nachfragt. Die Rückfrage sagt, was passiert;
@@ -65,8 +65,8 @@ export function ConfirmButton({ label, context, variant = "secondary", size = "s
     let result: AdminResult;
     try {
       result = await action({ reason: reason ? reasonText : undefined, all: option ? checked : undefined });
-    } catch {
-      result = { ok: false, error: OFFLINE };
+    } catch (error) {
+      result = { ok: false, error: actionFailureMessage(error) };
     }
     setBusy(false);
     if (!result.ok && !onResult) {

@@ -7,6 +7,7 @@ import { deletePostAction } from "@/app/_actions/posts";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
+import { actionFailureMessage } from "@/lib/submit-failure";
 
 type DeleteEssayButtonProps = { postId: string; title: string; published: boolean };
 
@@ -31,8 +32,8 @@ export function DeleteEssayButton({ postId, title, published }: DeleteEssayButto
       setOpen(false);
       toast(published ? "Der Essay ist gelöscht." : "Der Entwurf ist gelöscht.");
       router.refresh();
-    } catch {
-      setError("Keine Verbindung zum Server. Prüf deine Verbindung und versuch es noch einmal.");
+    } catch (error) {
+      setError(actionFailureMessage(error, "Keine Verbindung zum Server. Prüf deine Verbindung und versuch es noch einmal."));
     } finally {
       setBusy(false);
     }

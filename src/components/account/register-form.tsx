@@ -31,7 +31,6 @@ export function RegisterForm({ next }: { next: string }) {
   // Antwort der Action und füllen die Felder wieder (das Passwort nie).
   const [displayName, setDisplayName] = useState(state.values?.displayName ?? "");
   const [username, setUsername] = useState(state.values?.username ?? "");
-  const [consent, setConsent] = useState(false);
   const [availability, setAvailability] = useState<Availability>(IDLE);
   /** Hat das Mitglied den Benutzernamen selbst angefasst? Dann schlagen wir nichts mehr vor. */
   const edited = useRef(Boolean(state.values?.username));
@@ -158,11 +157,12 @@ export function RegisterForm({ next }: { next: string }) {
         <label htmlFor="register-homepage">Homepage (bitte leer lassen)</label>
         <input id="register-homepage" type="text" name="homepage" tabIndex={-1} autoComplete="off" defaultValue="" />
       </div>
+      {/* Ohne eigenen Zustand: Nach jeder Antwort nimmt das Formular deren Stand an – das Häkchen steht dann in
+          `state.values` (auch ohne Skript). Ein von React gesteuertes Häkchen ginge dabei verloren. */}
       <Checkbox
         name="consent"
         required
-        checked={consent}
-        onChange={(event) => setConsent(event.target.checked)}
+        defaultChecked={state.values?.consent === "on"}
         label="Ich bin mit den Richtlinien und der Datenschutzerklärung einverstanden."
         error={state.errors?.consent}
       />

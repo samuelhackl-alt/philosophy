@@ -118,7 +118,11 @@ type CheckboxProps = Omit<ComponentProps<"input">, "type"> & {
   type?: "checkbox" | "radio";
 };
 
-/** Kästchen (oder Auswahlpunkt) mit Text. Die ganze Zeile ist die Tippfläche. */
+/**
+ * Kästchen (oder Auswahlpunkt) mit Text. Die ganze Zeile ist die Tippfläche.
+ * In einem Formular mit `useFormAction`: `defaultChecked` (aus `state.values`), nicht `checked` – nach jeder
+ * Antwort des Servers nimmt das Formular deren Stand an, und ein gesteuertes Häkchen verlöre dabei den Haken.
+ */
 export function Checkbox({ label, help, error, type = "checkbox", id, className, ...rest }: CheckboxProps) {
   const autoId = useId();
   const fieldId = id ?? autoId;

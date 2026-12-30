@@ -14,7 +14,7 @@ import { Menu, MenuButton } from "@/components/ui/menu";
 import { Notice } from "@/components/ui/notice";
 import { useToast } from "@/components/ui/toast";
 import { initialFormState } from "@/lib/form-state";
-import { CONNECTION_FAILED } from "@/lib/submit-failure";
+import { actionFailureMessage } from "@/lib/submit-failure";
 import { useFormAction } from "@/lib/use-form-action";
 import type { PostView } from "@/server/posts/types";
 
@@ -103,8 +103,8 @@ export function PostMenu({ post, guest = false, className }: PostMenuProps) {
         const next = afterDeleteHref(post, pathname);
         if (next) router.replace(next);
         else router.refresh();
-      } catch {
-        setDeleteError(CONNECTION_FAILED);
+      } catch (error) {
+        setDeleteError(actionFailureMessage(error));
       }
     });
   }

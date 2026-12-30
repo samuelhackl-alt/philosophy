@@ -131,8 +131,10 @@ const LONG = {
  * mit langem Namen und langer Beschreibung, darin Thinkles, die mit einer Adresse oder einem sehr langen Wort
  * beginnen (Blasen), eine Thinkle aus einem einzigen Wort (große Blase), ein ausgeblendeter Beitrag von `viewer`
  * mit einem Grund ohne Leerzeichen, eine Meldung gegen das Konto und eine von ihm. `admin` muss es als Moderation schon geben.
+ * Dazu zwei Beiträge, wie sie vor der Grenze für lange Einheiten gespeichert werden konnten (`chainIds`: eine Thinkle
+ * und eine Antwort unter der großen Blase): 60 koreanische Anlaute, die der Browser als EIN Zeichen liest.
  */
-function longWords(viewer: string, admin: string): { username: string; name: string; topicSlug: string; topicName: string; bubbleId: string; replyId: string; hiddenId: string; fieldIds: string[] } {
+function longWords(viewer: string, admin: string): { username: string; name: string; topicSlug: string; topicName: string; bubbleId: string; replyId: string; hiddenId: string; fieldIds: string[]; chainIds: string[] } {
   const tag = newId(6).replace(/[^a-z]/gi, "x").toLowerCase();
   const now = Date.now();
   const viewerId = userId(viewer);
@@ -166,7 +168,13 @@ function longWords(viewer: string, admin: string): { username: string; name: str
   must(createReport({ reporterId: viewerId, targetType: "user", targetId: authorId, reason: "spam", details: LONG.word.repeat(3) }), "Meldung gegen das Konto");
   // … und eine Meldung von diesem Konto: Dort steht sein Name als „gemeldet von“.
   must(createReport({ reporterId: authorId, targetType: "post", targetId: mine.id, reason: "sonstiges", details: LONG.word }), "Meldung von dem Konto");
-  return { username, name: LONG.name, topicSlug: topic.slug, topicName, bubbleId: bubble.id, replyId: reply.id, hiddenId: gone.id, fieldIds };
+  // Am Reiniger vorbei, direkt in die Datenbank: So sah ein Beitrag aus, bevor der Reiniger solche Ketten kürzte.
+  const chainIds = [undefined, bubble.id].map((replyToId, index) => {
+    const made = must(createThinkle({ authorId, kind: "text", body: `Kette ${index + 1} (${tag})`, replyToId }), `Kette ${index + 1}`);
+    db.update(schema.posts).set({ body: `Davor ${"\u1100".repeat(60)} danach, und der Satz geht noch ein Stück weiter (${tag}).` }).where(eq(schema.posts.id, made.id)).run();
+    return made.id;
+  });
+  return { username, name: LONG.name, topicSlug: topic.slug, topicName, bubbleId: bubble.id, replyId: reply.id, hiddenId: gone.id, fieldIds, chainIds };
 }
 
 function main(): void {

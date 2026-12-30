@@ -21,6 +21,7 @@ import { useLoginPrompt } from "@/components/ui/login-prompt-dialog";
 import { AGENT_ROLES, type AgentRole, agentRoleLabels } from "@/config/site";
 import type { ActionResult } from "@/lib/action-result";
 import { plural } from "@/lib/format";
+import { actionFailureMessage } from "@/lib/submit-failure";
 import type { AgentDraftView } from "@/server/ai";
 
 import { POLL_MS, quotaText, regenerationText } from "./agent-rules";
@@ -36,7 +37,6 @@ type AgentPanelProps = {
   approverName: string;
 };
 
-const OFFLINE = "Das hat gerade nicht geklappt. Prüf deine Verbindung und versuch es noch einmal.";
 type Busy = "request" | "approve" | "regenerate" | "discard" | null;
 
 /**
@@ -90,8 +90,8 @@ export function AgentPanel({ postId, initialDraft, initialQuota, approverName }:
       const result = await action();
       if (result.ok) onOk(result);
       else fail(result);
-    } catch {
-      setError(OFFLINE);
+    } catch (error) {
+      setError(actionFailureMessage(error));
     } finally {
       working.current = false;
       setBusy(null);
@@ -129,11 +129,11 @@ export function AgentPanel({ postId, initialDraft, initialQuota, approverName }:
           else if (result.draft?.status === "failed") setStatus("Der Entwurf des KI-Agenten ist nicht zustande gekommen.");
           return;
         }
-      } catch {
+      } catch (error) {
         if (stopped) return;
         failures += 1;
         if (failures >= 4) {
-          setPollError("Der Stand des Entwurfs ließ sich nicht abrufen. Prüf deine Verbindung.");
+          setPollError(actionFailureMessage(error, "Der Stand des Entwurfs ließ sich nicht abrufen. Prüf deine Verbindung."));
           return;
         }
       }

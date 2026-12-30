@@ -8,6 +8,7 @@ import { useLoginPrompt } from "@/components/ui/login-prompt-dialog";
 import { Notice } from "@/components/ui/notice";
 import type { ActionResult } from "@/lib/action-result";
 import { plural } from "@/lib/format";
+import { actionFailureMessage } from "@/lib/submit-failure";
 import type { PostPage, PostView } from "@/server/posts/types";
 
 import { PostCard } from "./post-card";
@@ -144,8 +145,8 @@ export function PostList({ initial, loadMore, pageHref, guest = false, label = "
       );
       setStatus(fresh.length > 0 ? `${plural(fresh.length, "weiterer Beitrag", "weitere Beiträge")} geladen.` : "Das war alles.");
       if (!page.nextCursor && fresh[0]) focusNext.current = fresh[0].id;
-    } catch {
-      setError(OFFLINE);
+    } catch (error) {
+      setError(actionFailureMessage(error, OFFLINE));
     } finally {
       loading.current = false;
       setBusy(false);

@@ -76,11 +76,24 @@ export function soundsOfficial(name: string): boolean {
 }
 
 /** Benutzernamen, die so beginnen, sehen nach einem Konto der Plattform aus („admin_“, „moderation1“). */
-const OFFICIAL_USERNAME_STARTS = [...OFFICIAL_WORDS.map(lettersOf), "kiagent"];
+const OFFICIAL_USERNAME_STARTS = [...OFFICIAL_WORDS.map(lettersOf), "kiagent"].filter((word) => word.length > 0);
 
+/**
+ * Beginnt der Benutzername wie ein Konto der Plattform? Gesperrt ist,
+ * – was im ersten Wort mit einem der Wörter anfängt („admin_“, „admin2“, „moderation1“, „moderator_x“) und
+ * – was es über Unterstriche hinweg buchstabiert, allein oder nur mit Ziffern dahinter („ad_min“, „ki_agent“,
+ *   „ad_min_team“, „ad_min1“; ein Name der Plattform aus mehreren Wörtern: „denk_werk_koepfe_fan“).
+ * Echte Namen, die erst zusammengeschoben so beginnen, bleiben frei: „admi_nguyen“ (Admi Nguyen), „ad_minh“,
+ * „thin_kleber“, „moderato_rossi“ – früher fielen die Unterstriche vor dem Vergleich weg, und der Vorschlag
+ * für solche Namen blieb leer.
+ */
 function startsOfficial(username: string): boolean {
-  const letters = username.replace(/_/g, "");
-  return OFFICIAL_USERNAME_STARTS.some((official) => official.length > 0 && letters.startsWith(official));
+  const words = username.split("_").filter((word) => word.length > 0);
+  let spelled = "";
+  return words.some((word, index) => {
+    spelled += word;
+    return OFFICIAL_USERNAME_STARTS.some((official) => (index === 0 ? word.startsWith(official) : spelled.startsWith(official) && /^\d*$/.test(spelled.slice(official.length))));
+  });
 }
 
 export const usernamePattern = /^[a-z0-9_]+$/;
