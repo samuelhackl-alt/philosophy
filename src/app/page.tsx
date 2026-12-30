@@ -86,6 +86,11 @@ export default async function HomePage({ searchParams }: HomeProps) {
   // weiter die Auswahl ohne Eigenes, damit ein neues Mitglied die Einladung behält.
   const mine = viewer && tab === "fuer-dich" && !cursor ? listOwnRecent({ viewer }) : [];
   const page = withOwnFirst(quietHome ? listStream({ tab: "resonanz", viewer }) : own, mine);
+  // Im stillen Denkraum steht Eigenes in einer eigenen kleinen Liste: Unter „Was gerade Resonanz
+  // findet“ gehört nur, was die Überschrift sagt. Das Blasenfeld zeigt weiter beides zusammen.
+  const ownQuiet = quietHome ? mine : [];
+  const ownQuietIds = ownQuiet.map((post) => post.id);
+  const listed = ownQuiet.length > 0 ? { posts: page.posts.filter((post) => !ownQuietIds.includes(post.id)), nextCursor: page.nextCursor } : page;
 
   const topics = listTopics(viewer?.id ?? null);
   const activeTopics = [...topics]
@@ -230,18 +235,25 @@ export default async function HomePage({ searchParams }: HomeProps) {
               </LinkButton>
               <LinkButton href="/koepfe">Köpfe entdecken</LinkButton>
             </EmptyState>
-            {page.posts.length > 0 ? <h2 className="sectionlabel quiet__label">Was gerade Resonanz findet</h2> : null}
+            {ownQuiet.length > 0 ? (
+              <>
+                <h2 className="sectionlabel quiet__label">Gerade von dir geteilt</h2>
+                <PostList key="eigenes" initial={{ posts: ownQuiet, nextCursor: null }} guest={guest} label="Gerade von dir geteilt" />
+              </>
+            ) : null}
+            {listed.posts.length > 0 ? <h2 className="sectionlabel quiet__label">Was gerade Resonanz findet</h2> : null}
           </>
         ) : null}
 
         <PostList
           key={`${shownTab}:${cursor ?? ""}`}
-          initial={page}
+          initial={listed}
           loadMore={loadStreamPage.bind(null, shownTab)}
           pageHref={homeHref({ tab: shownTab === defaultTab ? null : shownTab, view: queryView })}
           guest={guest}
           label={quietHome ? "Was gerade Resonanz findet" : `Strom: ${TAB_LABELS[shownTab]}`}
           empty={quietHome ? null : emptyStream}
+          without={ownQuietIds}
         />
       </Page>
     </DenkraumViewProvider>

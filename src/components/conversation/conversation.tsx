@@ -82,6 +82,7 @@ export function Conversation({ post, viewer, thread }: ConversationProps) {
           className="conv__list"
           cardClassName="post--answer"
           keepLoaded
+          total={total}
           tail={own.length > 0 ? { label: "Zuletzt von dir", posts: own } : undefined}
         />
       ) : (

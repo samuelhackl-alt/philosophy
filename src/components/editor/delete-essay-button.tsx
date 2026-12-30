@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { deletePostAction } from "@/app/_actions/posts";
+import { forgetPost } from "@/components/post/post-list-memory";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
@@ -30,6 +31,8 @@ export function DeleteEssayButton({ postId, title, published }: DeleteEssayButto
         return;
       }
       setOpen(false);
+      // Eine gemerkte Liste (Denkraum, Profil) zeigt den Essay nach „Zurück“ nicht wieder.
+      forgetPost(postId);
       toast(published ? "Der Essay ist gelöscht." : "Der Entwurf ist gelöscht.");
       router.refresh();
     } catch (error) {

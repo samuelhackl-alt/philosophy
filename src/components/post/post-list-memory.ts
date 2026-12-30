@@ -58,7 +58,11 @@ export function recallPosts(key: string, first: PostPage, now = Date.now()): Pos
  */
 const removed = new Set<string>();
 
-/** Nach dem Löschen eines Beitrags: Er steht in keiner gemerkten und keiner behaltenen Liste mehr. */
+/**
+ * Nach dem Löschen eines Beitrags – oder wenn er auf andere Weise nicht mehr öffentlich ist (Essay
+ * zurückgezogen, von der Moderation ausgeblendet): Er steht in keiner gemerkten und keiner
+ * behaltenen Liste mehr.
+ */
 export function forgetPost(id: string): void {
   if (typeof window === "undefined") return;
   removed.add(id);
@@ -68,16 +72,33 @@ export function forgetPost(id: string): void {
 }
 
 /**
+ * Ein Beitrag ist wieder zu sehen (ein zurückgezogener Essay wurde erneut veröffentlicht, eine
+ * Ausblendung aufgehoben): Listen, die Nachgeladenes behalten, lassen ihn nicht länger aus.
+ */
+export function restorePost(id: string): void {
+  removed.delete(id);
+}
+
+/**
  * Für Listen, die am Ende wachsen (Antworten im Verlauf): Kommt die erste Seite neu vom Server –
  * jemand hat geantwortet, etwas wurde gelöscht – und beginnt die Liste noch genauso, bleibt
  * Nachgeladenes stehen. Die erste Seite kommt frisch vom Server, der Rest aus dem, was zu sehen war
  * (ohne hier Gelöschtes). `null`: nichts zu behalten, die frische Seite gilt.
+ *
+ * Endet die Liste schon mit der ersten Seite, gilt immer die frische: Sie zeigt alles – auch, was
+ * andere inzwischen geschrieben oder gelöscht haben. War dagegen alles nachgeladen (`cursor` leer),
+ * bekommt die behaltene Liste wieder einen Cursor hinter ihrer letzten Karte
+ * („<Zeitpunkt>_<Kennung>“, die Form von `listReplies`): „Mehr laden“ holt dann, was seither am Ende
+ * dazugekommen ist – sonst liefen die Zahl über dem Gespräch und die Liste auseinander.
  */
-export function keepLoadedPosts(shown: PostView[], first: PostPage): PostView[] | null {
+export function keepLoadedPosts(shown: PostView[], cursor: string | null, first: PostPage): PostPage | null {
+  if (first.nextCursor === null) return null;
   const still = shown.filter((post) => !removed.has(post.id));
   if (first.posts.length === 0 || still.length <= first.posts.length) return null;
   if (!first.posts.every((post, index) => still[index]?.id === post.id)) return null;
-  return [...first.posts, ...still.slice(first.posts.length)];
+  const posts = [...first.posts, ...still.slice(first.posts.length)];
+  const last = posts[posts.length - 1]!;
+  return { posts, nextCursor: cursor ?? `${last.publishedAt}_${last.id}` };
 }
 
 /**

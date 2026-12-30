@@ -129,9 +129,17 @@ test("Konto erstellen, Themen wählen, anmelden, Passwort zurücksetzen, Profil 
   problems.length = 0;
 
   // Mit dem richtigen Passwort geht es weiter zum Ziel aus „weiter“.
+  const loginGuest = pulses.filter((pulse) => pulse.guest && !pulse.leave).at(-1)?.guest;
+  expect(loginGuest).toMatch(/^[a-z0-9]{24}$/);
+  expect(loginGuest).not.toBe(guestValue);
   await page.getByRole("button", { name: "Anmelden" }).click();
   await expect(page).toHaveURL(/\/einstellungen$/);
   await expect(page.getByRole("heading", { level: 1, name: "Einstellungen" })).toBeVisible();
+  // Anmelden ohne Neuladen: Die Seite verabschiedet den Gastwert, mit dem sie auf /anmelden mitgezählt wurde –
+  // sonst stünde derselbe Mensch bis zu 75 Sekunden lang zweimal in „n online“ – und meldet sich danach ohne ihn.
+  await expect.poll(() => pulses.filter((pulse) => pulse.leave).at(-1)).toEqual({ guest: loginGuest, leave: true });
+  await expect.poll(() => pulses.at(-1)).toEqual({});
+  expect(pulses.slice(pulses.findLastIndex((pulse) => pulse.leave) + 1).some((pulse) => pulse.guest)).toBe(false);
 
   // Passwort vergessen: dem Entwicklungslink folgen, neues Passwort festlegen, angemeldet.
   await signOut(page);

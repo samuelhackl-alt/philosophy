@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import type { ActionResult } from "@/lib/action-result";
 import { getViewer } from "@/server/auth/viewer";
-import { type AuthorTab, getPost, listBookmarks, listByAuthor, listByTopic, listReplies, listStream } from "@/server/posts/queries";
+import { type AuthorTab, getPost, listBookmarks, listByAuthor, listByTopic, listReplies, listStream, publicPostIds } from "@/server/posts/queries";
 import type { PostPage, StreamTab } from "@/server/posts/types";
 import { RATE, rateLimit, retryText } from "@/server/rate-limit";
 import { clientKey } from "@/server/request";
@@ -27,10 +27,12 @@ const streamTabSchema = z.enum(["fuer-dich", "neu", "resonanz"]);
 const authorTabSchema = z.enum(["thinkles", "essays", "antworten"]);
 const topicSortSchema = z.enum(["neu", "resonanz"]);
 
-const INVALID: LoadedPage = { ok: false, error: "Mehr ließ sich nicht laden. Bitte lade die Seite neu." };
+type Refused = { ok: false; error: string };
+
+const INVALID: Refused = { ok: false, error: "Mehr ließ sich nicht laden. Bitte lade die Seite neu." };
 
 /** Nachladen ist Lesen, aber kein Freibrief: dieselbe Grenze wie für die Suche. */
-async function tooFast(): Promise<LoadedPage | null> {
+async function tooFast(): Promise<Refused | null> {
   const limit = rateLimit(`stream:${await clientKey()}`, RATE.searchPerClient.limit, RATE.searchPerClient.windowMs);
   if (limit.ok) return null;
   return { ok: false, error: `Das war sehr schnell hintereinander. Versuch es ${retryText(limit.retryAfterSeconds)} noch einmal.` };
@@ -91,4 +93,21 @@ export async function loadRepliesPage(postId: string, withoutEssays: boolean, cu
   // Das Gespräch gehört zu einem Beitrag, den diese Person sehen darf – wie auf seiner Seite.
   if (!getPost(parsed.data[0], viewer)) return { ok: false, error: "Diesen Beitrag gibt es nicht mehr. Lade die Seite neu." };
   return { ok: true, ...listReplies({ postId: parsed.data[0], viewer, withoutEssays: parsed.data[1], cursor: parsed.data[2] }) };
+}
+
+/** So viele Beiträge einer gemerkten Liste prüft eine Anfrage höchstens. */
+const STILL_PUBLIC_MAX = 500;
+
+/**
+ * Zurück auf einer Liste, die der Browser sich gemerkt hatte (`post-list-memory.ts`): Welche dieser
+ * Beiträge sind noch öffentlich zu sehen? Die Antwort nennt nur Kennungen – dieselbe Auskunft gibt
+ * die Seite jedes Beitrags. Was fehlt, nimmt die Liste heraus (inzwischen ausgeblendet,
+ * zurückgezogen, gelöscht oder von einem gesperrten Konto).
+ */
+export async function stillPublicPosts(ids: string[]): Promise<ActionResult<{ ids: string[] }>> {
+  const parsed = z.array(idSchema).min(1).max(STILL_PUBLIC_MAX).safeParse(ids);
+  if (!parsed.success) return INVALID;
+  const limited = await tooFast();
+  if (limited) return limited;
+  return { ok: true, ids: publicPostIds(parsed.data) };
 }

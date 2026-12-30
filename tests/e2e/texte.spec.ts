@@ -141,8 +141,13 @@ test("die Seite zu einer kaputten Adresse: im dunklen Modus dunkel, der Link „
 });
 
 test("Datenschutz, Anwesenheit: „online“ zählt Menschen, nicht Seitenaufrufe – Neuladen ändert die Zahl nicht", async ({ browser, baseURL, viewport, userAgent, isMobile, hasTouch, deviceScaleFactor }) => {
-  // Ein Gast an einem eigenen Anschluss: neue Gastwerte zählen je Anschluss nur begrenzt mit.
-  const context = await browser.newContext({ baseURL, viewport, userAgent, isMobile, hasTouch, deviceScaleFactor, extraHTTPHeaders: { "x-forwarded-for": "203.0.113.77" } });
+  // Ein Gast an einem eigenen Anschluss: neue Gastwerte zählen je Anschluss nur begrenzt mit (fünf je Minute).
+  // Die Adresse ist in jedem Lauf eine andere, und es wird nur viermal neu geladen – fünf Gastwerte passen in
+  // die Grenze. Mehr ginge hier schief, obwohl die Plattform richtig zählt: Playwright gibt die Kopfzeile dem
+  // Abschied der alten Seite (sendBeacon bei „pagehide“) nicht mit, der Platz käme also an einem anderen
+  // Anschluss zurück. Dass der Abschied den Platz zurückgibt, prüft tests/unit/presence.test.ts („rechnet Neuladen nicht an“).
+  const part = () => 1 + Math.floor(Math.random() * 250);
+  const context = await browser.newContext({ baseURL, viewport, userAgent, isMobile, hasTouch, deviceScaleFactor, extraHTTPHeaders: { "x-forwarded-for": `10.${part()}.${part()}.${part()}` } });
   const page = await context.newPage();
   const problems = watchForProblems(page);
   const online = page.locator(".live").filter({ visible: true }).first();
@@ -154,7 +159,7 @@ test("Datenschutz, Anwesenheit: „online“ zählt Menschen, nicht Seitenaufruf
   // Wer sonst noch da ist (Tests davor), fällt mit der Zeit heraus – mehr werden es durch Neuladen nie.
   const first = await count();
   expect(first).toBeGreaterThanOrEqual(1);
-  for (let reload = 0; reload < 5; reload += 1) {
+  for (let reload = 0; reload < 4; reload += 1) {
     await reloadPage(page);
     await expect(online).toContainText(/\d+\sonline/);
     expect(await count()).toBeLessThanOrEqual(first);

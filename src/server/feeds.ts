@@ -71,6 +71,8 @@ export function listSitemapEntries(limitPerKind = 2000): SitemapEntry[] {
         exists(db.select({ id: posts.id }).from(posts).where(and(eq(posts.authorId, users.id), eq(posts.status, "published")))),
       ),
     )
+    // Die neuesten Köpfe zuerst – sonst nennte die Grenze, was zufällig vorn in der Tabelle steht.
+    .orderBy(desc(users.createdAt), desc(users.id))
     .limit(limitPerKind)
     .all();
   for (const person of people) entries.push({ path: `/koepfe/${person.username}`, priority: 0.5 });

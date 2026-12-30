@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { actionAnswered, cardHeads, insertCardHeads, openPage, reloadPage, seedDemoContent, sidewaysOverflow, signInAs, uniqueName, watchForProblems } from "./support";
+import { actionAnswered, cardHeads, insertCardHeads, insertStream, openPage, reloadPage, seedDemoContent, sidewaysOverflow, signInAs, uniqueName, watchForProblems } from "./support";
 
 /**
  * Bibliothek, Mitteilungen, Suche und Schnellsuche: einen Beitrag merken, wiederfinden und
@@ -74,6 +74,48 @@ test("einen Beitrag merken, in der Bibliothek finden und wieder entfernen", asyn
   await reloadPage(page);
   await expect(page.locator("article.post")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Deine Bibliothek ist noch leer." })).toBeVisible();
+  expectNoProblems(problems);
+});
+
+test("Bibliothek: einen Beitrag herausnehmen, „Mehr laden“, einen Beitrag öffnen, zurück – die Liste ist so lang wie zuvor, das Herausgenommene bleibt draußen", async ({ page, context }) => {
+  const problems = watchForProblems(page);
+  const reader = uniqueName("sammlerin");
+  await signInAs(context, reader);
+  // 28 Lesezeichen: eine volle Seite (20) und acht dahinter.
+  const { stayIds: saved } = insertStream({ stays: uniqueName("gemerkt"), leaves: uniqueName("andere"), reader });
+  await openPage(page, "/bibliothek");
+  const cards = page.getByRole("region", { name: "Deine Bibliothek" }).locator("article.post");
+  const shown = () => cards.evaluateAll((nodes) => nodes.map((node) => node.id.replace("beitrag-", "")));
+  await expect(cards).toHaveCount(20);
+  expect(await shown()).toEqual(saved.slice(0, 20));
+
+  // Einen Beitrag der ersten Seite herausnehmen (der Server bestätigt im Hintergrund), dann nachladen.
+  const out = saved[2]!;
+  const removed = actionAnswered(page);
+  await page.locator(`#beitrag-${out}`).getByRole("button", { name: "Aus der Bibliothek entfernen" }).click();
+  await expect(page.locator(`#beitrag-${out}`)).toHaveCount(0);
+  await removed;
+  await page.getByRole("link", { name: "Mehr laden" }).click();
+  const rest = saved.filter((id) => id !== out);
+  await expect(cards).toHaveCount(rest.length);
+  expect(await shown()).toEqual(rest);
+
+  // Einen nachgeladenen Beitrag öffnen und zurück: Alles Nachgeladene steht wieder da – ohne den herausgenommenen.
+  const opened = saved[25]!;
+  await page.locator(`#beitrag-${opened} a[href="/t/${opened}"]`).first().click();
+  await expect(page).toHaveURL(new RegExp(`/t/${opened}$`));
+  await expect(page.locator("article.root")).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/bibliothek$/);
+  await expect(cards).toHaveCount(rest.length);
+  expect(await shown()).toEqual(rest);
+  await expect(page.locator(`#beitrag-${out}`)).toHaveCount(0);
+  await expect(page.locator(`#beitrag-${opened}`)).toBeInViewport();
+
+  // Neu geladen sagt der Server dasselbe: 27 Lesezeichen, die erste Seite ohne den Beitrag.
+  await reloadPage(page);
+  await expect(cards).toHaveCount(20);
+  expect(await shown()).toEqual(rest.slice(0, 20));
   expectNoProblems(problems);
 });
 

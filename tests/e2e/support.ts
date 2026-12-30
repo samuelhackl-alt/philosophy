@@ -162,6 +162,21 @@ export function insertLongWords(options: { viewer: string; admin: string }): {
 }
 
 /**
+ * Legt den Anfang des Stroms „Neu“ für die Tests zur gemerkten Liste an (die neuesten Beiträge, in dieser Reihenfolge):
+ * 22 Thinkles von `stays`, ein Essay von `reader`, 3 Thinkles von `leaves`, 6 weitere von `stays`. Die erste Seite (20)
+ * gehört so ganz `stays`; der Essay und die Beiträge von `leaves` kommen erst mit „Mehr laden“. Die 28 Thinkles von
+ * `stays` (`stayIds`, in der Reihenfolge des Stroms) liegen außerdem in der Bibliothek von `reader`.
+ */
+export function insertStream(options: { stays: string; leaves: string; reader: string }): { stayIds: string[]; leaveIds: string[]; essay: { id: string; slug: string } } {
+  return JSON.parse(runScript("tests/e2e/fixtures.ts", ["stream", options.stays, options.leaves, options.reader])) as ReturnType<typeof insertStream>;
+}
+
+/** Die Moderation greift ein, während der Test läuft: blendet einen Beitrag aus (`hide`, Kennung) oder sperrt ein Konto (`suspend`, Benutzername). */
+export function moderate(what: "hide" | "suspend", target: string): void {
+  runScript("tests/e2e/fixtures.ts", ["moderate", what, target]);
+}
+
+/**
  * Um wie viele Pixel ist die Seite breiter als das Fenster? 0 heißt: nichts rollt seitwärts.
  *
  * Gemessen wird gegen die feste Breite des Layouts – die Breite von `<body>`, höchstens die gesetzte Breite des

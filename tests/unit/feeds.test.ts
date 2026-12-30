@@ -156,6 +156,23 @@ describe("Sitemap und Feed", () => {
     expect(unmarked).toContain("/essay/beispiel-essay");
   });
 
+  it("bei mehr Köpfen als die Grenze stehen die neuesten in der Sitemap – wie bei Essays und Thinkles", () => {
+    // Drei Köpfe mit Beiträgen: Der älteste wurde zuletzt angelegt (die Reihenfolge in der Tabelle sagt nichts).
+    const start = Date.now() + 3_600_000;
+    for (const [name, age] of [["kopf_mitte", 2_000], ["kopf_neu", 0], ["kopf_alt", 4_000]] as const) {
+      const person = makeUser(name, { createdAt: start - age });
+      const thought = createThinkle({ authorId: person.id, kind: "text", body: `Ein Gedanke von ${name}.` });
+      if (!thought.ok) throw new Error(thought.error);
+    }
+    const heads = (limit: number) =>
+      listSitemapEntries(limit)
+        .map((entry) => entry.path)
+        .filter((path) => path.startsWith("/koepfe/"));
+    expect(heads(2)).toEqual(["/koepfe/kopf_neu", "/koepfe/kopf_mitte"]);
+    expect(heads(1)).toEqual(["/koepfe/kopf_neu"]);
+    expect(heads(2000)).toContain("/koepfe/kopf_alt");
+  });
+
   it("wird ein Konto gesperrt, verschwinden seine Essays aus Feed und Sitemap – und kommen mit ihm zurück", async () => {
     const author = makeUser("spaetgesperrt");
     makeEssay(author.id, "vor-der-sperre", "Vor der Sperre", Date.now() - 30_000);

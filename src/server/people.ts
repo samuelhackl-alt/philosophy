@@ -215,6 +215,12 @@ const FOLLOW_PAGE_MAX = 100;
 /** Eine Seite einer Personenliste; mit `nextCursor` geht es weiter, `null` heißt: das war alles. */
 export type PeoplePage = { people: PersonView[]; nextCursor: string | null };
 
+/**
+ * Eine Seite von „Folgende“ / „Folgt“. `continued`: Die Seite beginnt nicht am Anfang der Liste – vor
+ * dem Cursor steht jemand. Ein Cursor vor dem Anfang zeigt die erste Seite und ist nicht „weiter hinten“.
+ */
+export type FollowPage = PeoplePage & { continued: boolean };
+
 type FollowPageOptions = { limit?: number; cursor?: string | null };
 
 /**
@@ -223,7 +229,7 @@ type FollowPageOptions = { limit?: number; cursor?: string | null };
  * Kennung entscheidet, wenn mehrere im selben Augenblick dazukamen. Ein Cursor in anderer Form
  * zählt als „von vorn“. Gesperrte Konten fehlen – wie in der Zahl, die das Profil nennt.
  */
-function followPage(side: "followers" | "following", userId: string, viewerId: string | null, options: FollowPageOptions): PeoplePage {
+function followPage(side: "followers" | "following", userId: string, viewerId: string | null, options: FollowPageOptions): FollowPage {
   const size = Math.min(Math.max(1, Math.floor(options.limit ?? FOLLOW_PAGE_SIZE)), FOLLOW_PAGE_MAX);
   // Die Seite der Beziehung, deren Liste es ist, und die andere, die gezeigt wird.
   const own = side === "followers" ? sql`rel.followee_id` : sql`rel.follower_id`;
@@ -242,19 +248,32 @@ function followPage(side: "followers" | "following", userId: string, viewerId: s
   `);
   const page = refs.slice(0, size);
   const last = page[page.length - 1];
+  // Steht vor dem Cursor (seine Stelle eingeschlossen) jemand? Dieselben Zeilen, derselbe Index, eine genügt.
+  const continued =
+    match !== null && match !== undefined
+      ? db.get<{ id: string }>(sql`
+          SELECT ${other} AS id
+            FROM follows rel
+            JOIN users u ON u.id = ${other}
+           WHERE ${own} = ${userId} AND u.status = 'active'
+             AND (rel.created_at > ${Number(match[1])} OR (rel.created_at = ${Number(match[1])} AND ${other} >= ${match[2]}))
+           LIMIT 1
+        `) !== undefined
+      : false;
   return {
     people: loadPeople(page.map((ref) => ref.id), viewerId).map((row) => toPerson(row, viewerId)),
     nextCursor: refs.length > size && last ? `${last.followedAt}_${last.id}` : null,
+    continued,
   };
 }
 
 /** Wer diesem Konto folgt – seitenweise, die Neuesten zuerst. */
-export function listFollowers(userId: string, viewerId: string | null, options: FollowPageOptions = {}): PeoplePage {
+export function listFollowers(userId: string, viewerId: string | null, options: FollowPageOptions = {}): FollowPage {
   return followPage("followers", userId, viewerId, options);
 }
 
 /** Wem dieses Konto folgt – seitenweise, die Neuesten zuerst. */
-export function listFollowing(userId: string, viewerId: string | null, options: FollowPageOptions = {}): PeoplePage {
+export function listFollowing(userId: string, viewerId: string | null, options: FollowPageOptions = {}): FollowPage {
   return followPage("following", userId, viewerId, options);
 }
 

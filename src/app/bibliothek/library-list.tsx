@@ -5,7 +5,7 @@ import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useSta
 import { setBookmarkAction } from "@/app/_actions/posts";
 import { PostList, useJumpToRestoredPosition } from "@/components/post/post-list";
 import { recallPosts } from "@/components/post/post-list-memory";
-import { rememberToggle, toggleEpoch } from "@/components/social/toggle-memory";
+import { knownToggle, rememberToggle, seenAt, toggleEpoch } from "@/components/social/toggle-memory";
 import { buttonClass } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { useLoginPrompt } from "@/components/ui/login-prompt-dialog";
@@ -25,6 +25,16 @@ type LibraryListProps = {
 
 type Removed = { post: PostView; index: number };
 
+/**
+ * Die erste Seite ohne Beiträge, deren Lesezeichen in dieser geöffneten Seite gelöst wurde. Beim
+ * Zurückgehen zeigt Next.js die erste Seite von damals – mit dem Beitrag, der inzwischen
+ * herausgenommen ist. Das Gedächtnis der Umschalter weiß es besser, wenn seine Bestätigung jünger
+ * ist als diese Daten (`knownToggle`); neu geladene Daten sind jünger und gelten unverändert.
+ */
+function withoutTakenOut(first: PostPage): PostPage {
+  const posts = first.posts.filter((post) => knownToggle("bookmark", post.id, seenAt(post))?.on !== false);
+  return posts.length === first.posts.length ? first : { posts, nextCursor: first.nextCursor };
+}
 
 /** Adresse der Liste – unter ihr merkt sich <PostList>, was nachgeladen wurde. */
 const LIBRARY_HREF = "/bibliothek";
@@ -42,13 +52,19 @@ const LIBRARY_HREF = "/bibliothek";
 export function LibraryList({ initial, loadMore, empty }: LibraryListProps) {
   // Zurück in der Bibliothek (nach „Mehr laden“ und dem Öffnen eines Beitrags): die Liste ist so
   // lang wie zuvor – und das Buch über alle geladenen Beiträge beginnt mit demselben Stand.
-  const [page, setPage] = useState<{ view: PostPage; from: PostPage }>(() => ({ view: recallPosts(LIBRARY_HREF, initial) ?? initial, from: initial }));
+  // Die erste Seite wird zuerst um Herausgenommenes bereinigt: Dann passt sie wieder zum Gemerkten,
+  // und die lange Liste steht da – ohne den Beitrag, der nicht mehr in der Bibliothek ist.
+  const [page, setPage] = useState<{ view: PostPage; from: PostPage; restored: boolean }>(() => {
+    const first = withoutTakenOut(initial);
+    const known = recallPosts(LIBRARY_HREF, first);
+    return { view: known ?? first, from: initial, restored: known !== null };
+  });
   const [removed, setRemoved] = useState<Removed | null>(null);
   const [undoing, setUndoing] = useState(false);
   // Entfernen und Zurückholen laufen nacheinander, nie durcheinander.
   const queue = useRef<Promise<void>>(Promise.resolve());
   const known = useRef<PostPage>(page.view);
-  const [restored] = useState(() => page.view !== initial);
+  const [restored] = useState(page.restored);
   useJumpToRestoredPosition(restored);
   const undoRef = useRef<HTMLButtonElement>(null);
   const focusUndo = useRef(false);
@@ -57,7 +73,7 @@ export function LibraryList({ initial, loadMore, empty }: LibraryListProps) {
 
   // Eine neue erste Seite vom Server ersetzt alles, auch das Angebot „Rückgängig“.
   if (page.from !== initial) {
-    setPage({ view: initial, from: initial });
+    setPage({ view: withoutTakenOut(initial), from: initial, restored: false });
     setRemoved(null);
   }
   useEffect(() => {

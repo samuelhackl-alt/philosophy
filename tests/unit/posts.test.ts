@@ -12,7 +12,7 @@ import { reinstateAccount, suspendAccount } from "@/server/moderation";
 import { listNotifications, unreadNotificationCount } from "@/server/notifications";
 import { getProfile, listFollowers, listPeople, setAvatar, setFollow, suggestPeople } from "@/server/people";
 import { createThinkle, deletePost, hidePost, setBookmark, setResonance, unhidePost } from "@/server/posts/mutations";
-import { getFeaturedEssay, getPost, getThread, listBookmarks, listByAuthor, listByTopic, listOwnRecent, listStream, withOwnFirst } from "@/server/posts/queries";
+import { getFeaturedEssay, getPost, getThread, listBookmarks, listByAuthor, listByTopic, listOwnRecent, listReplies, listStream, withOwnFirst } from "@/server/posts/queries";
 import { searchPeople } from "@/server/search/query";
 import { SHARED_TTL_MS, forgetShared, remember, setSharedMemory } from "@/server/shared-memory";
 import { getTopicBySlug, listTopicRefs, listTopics, mostActiveInTopic, relatedTopics, replaceTopicFollows, setTopicFollow, suggestTopicIds } from "@/server/topics";
@@ -625,25 +625,62 @@ describe("Gedächtnis der Listen: Mehr laden, Beitrag öffnen, zurück", () => {
 
     // Dieselbe erste Seite, frisch geladen (nach dem Senden einer Antwort): alles bleibt stehen.
     const again = listStream({ tab: "neu", viewer: null, limit: 3 });
-    const kept = keepLoadedPosts(shown, again)!;
-    expect(ids(kept)).toEqual(ids(shown));
-    again.posts.forEach((post, index) => expect(kept[index]).toBe(post));
+    const kept = keepLoadedPosts(shown, second.nextCursor, again)!;
+    expect(ids(kept.posts)).toEqual(ids(shown));
+    again.posts.forEach((post, index) => expect(kept.posts[index]).toBe(post));
+    // Es ging noch weiter: „Mehr laden“ setzt dort fort, wo es stand.
+    expect(kept.nextCursor).toBe(second.nextCursor);
     // Nichts nachgeladen, eine andere erste Seite, eine leere Liste: die frische Seite gilt.
-    expect(keepLoadedPosts(first.posts, again)).toBeNull();
-    expect(keepLoadedPosts(shown, { posts: [second.posts[0]!, ...first.posts.slice(1)], nextCursor: null })).toBeNull();
-    expect(keepLoadedPosts(shown, { posts: [], nextCursor: null })).toBeNull();
+    expect(keepLoadedPosts(first.posts, first.nextCursor, again)).toBeNull();
+    expect(keepLoadedPosts(shown, second.nextCursor, { posts: [second.posts[0]!, ...first.posts.slice(1)], nextCursor: "x" })).toBeNull();
+    expect(keepLoadedPosts(shown, second.nextCursor, { posts: [], nextCursor: null })).toBeNull();
 
     // Ein Beitrag weiter hinten wurde auf dieser Seite gelöscht: er verschwindet, der Rest bleibt.
     forgetPost(second.posts[1]!.id);
-    expect(ids(keepLoadedPosts(shown, again))).toEqual(ids(shown.filter((post) => post.id !== second.posts[1]!.id)));
+    expect(ids(keepLoadedPosts(shown, second.nextCursor, again)?.posts ?? null)).toEqual(ids(shown.filter((post) => post.id !== second.posts[1]!.id)));
     // Einer aus der ersten Seite wurde gelöscht: die neue erste Seite rückt auf, Nachgeladenes bleibt.
     forgetPost(first.posts[0]!.id);
     const moved = { posts: [first.posts[1]!, first.posts[2]!, second.posts[0]!], nextCursor: "x" };
-    expect(ids(keepLoadedPosts(shown, moved))).toEqual(ids([first.posts[1]!, first.posts[2]!, second.posts[0]!, second.posts[2]!]));
+    expect(ids(keepLoadedPosts(shown, second.nextCursor, moved)?.posts ?? null)).toEqual(ids([first.posts[1]!, first.posts[2]!, second.posts[0]!, second.posts[2]!]));
     // Auch das Gedächtnis für „Zurück“ zeigt Gelöschtes nicht wieder.
     rememberPosts(KEY, shown, second.nextCursor);
     forgetPost(second.posts[2]!.id);
     expect(ids(recallPosts(KEY, { posts: first.posts, nextCursor: first.nextCursor })?.posts ?? null)).toEqual(ids([...first.posts, second.posts[0]!, second.posts[1]!]));
+  });
+
+  it("eine Liste, die am Ende wächst: kurze nehmen die frische Seite, ganz geladene bekommen wieder „Mehr laden“", () => {
+    inBrowser();
+    const author = makeUser("verlaufschreiber");
+    const reader = makeUser("verlaufleserin");
+    const start = must(createThinkle({ authorId: author.id, kind: "text", body: "Womit beginnt ein langes Gespräch?" })).id;
+    const t0 = Date.now() + 120_000;
+    const answer = (index: number, by = author) => must(createThinkle({ authorId: by.id, kind: "text", body: `Antwort ${index}`, replyToId: start, publishedAt: t0 + index })).id;
+    for (let index = 0; index < 5; index += 1) answer(index);
+    const page = (cursor?: string | null) => listReplies({ postId: start, viewer: { id: reader.id, isAdmin: false }, limit: 3, cursor });
+    const ids = (posts: { id: string }[] | undefined) => posts?.map((post) => post.id);
+
+    // Alle fünf geladen: Die Liste endet, „Mehr laden“ ist fort.
+    const first = page();
+    const rest = page(first.nextCursor);
+    expect(rest.nextCursor).toBeNull();
+    const shown = [...first.posts, ...rest.posts];
+
+    // Jemand anderes antwortet, dann die Leserin selbst: Die erste Seite kommt neu vom Server.
+    const fromOther = answer(5);
+    const own = answer(6, reader);
+    const kept = keepLoadedPosts(shown, null, page())!;
+    // Nachgeladenes bleibt stehen – und es geht wieder weiter: hinter der letzten Karte, die zu sehen ist.
+    expect(ids(kept.posts)).toEqual(ids(shown));
+    expect(kept.nextCursor).not.toBeNull();
+    const more = page(kept.nextCursor);
+    expect(ids(more.posts)).toEqual([fromOther, own]);
+    expect(more.nextCursor).toBeNull();
+
+    // Ein kurzes Gespräch (alles auf der ersten Seite) nimmt immer die frische Liste: Was eine andere
+    // Person inzwischen gelöscht hat, bleibt nicht stehen, obwohl hier mehr zu sehen war.
+    const short = listReplies({ postId: start, viewer: null, limit: 20 });
+    expect(short.nextCursor).toBeNull();
+    expect(keepLoadedPosts([...short.posts, ...short.posts.slice(0, 1).map((post) => ({ ...post, id: "geloeschtvonanderen" }))], null, short)).toBeNull();
   });
 
   it("merkt sich auf dem Server nichts – dort teilen sich alle denselben Arbeitsspeicher", () => {

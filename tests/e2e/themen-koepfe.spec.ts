@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { actionAnswered, dataDir, insertFollows, insertLongWords, openPage, reloadPage, seedDemoContent, sidewaysOverflow, signInAs, slowActions, uniqueName, watchForProblems } from "./support";
+import { actionAnswered, dataDir, insertFollows, insertLongWords, insertStream, moderate, openPage, reloadPage, seedDemoContent, sidewaysOverflow, signInAs, slowActions, uniqueName, watchForProblems } from "./support";
 
 /**
  * Themen und Köpfe: einem Thema folgen und es zuerst finden, Beiträge nach Resonanz ordnen,
@@ -168,8 +168,9 @@ test("lange Listen „Folgende“ und „Folgt“ gehen mit „Mehr laden“ wei
   expect(await names()).toEqual(followers.slice(0, 50));
   await expect(page.getByText("Zu sehen sind die neuesten 50 von 60.")).toBeVisible();
 
-  // „Mehr laden“ führt zum nächsten Abschnitt – an dessen Anfang, nicht an sein Ende.
-  await page.getByRole("link", { name: "Mehr laden" }).click();
+  // „Mehr laden“ führt zum nächsten Abschnitt – an dessen Anfang, nicht an sein Ende. Hier mit der Tastatur.
+  await page.getByRole("link", { name: "Mehr laden" }).focus();
+  await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/koepfe/${me}/folgende\\?vor=\\d+_[a-z0-9]+#liste$`));
   await expect(page.locator(".koepfe__list .kopf")).toHaveCount(10);
   expect(await names()).toEqual(followers.slice(50));
@@ -177,9 +178,19 @@ test("lange Listen „Folgende“ und „Folgt“ gehen mit „Mehr laden“ wei
   await expect(page.getByRole("link", { name: "Mehr laden" })).toHaveCount(0);
   await expect(page.locator(".koepfe__list .kopf").first()).toBeInViewport();
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, follow");
-  await page.getByRole("link", { name: "Zum Anfang" }).click();
+  // Auch der Fokus steht am Anfang des neuen Abschnitts: Die Tab-Taste führt als Nächstes in die Liste, nicht in den Fuß.
+  await expect(page.locator("#liste")).toBeFocused();
+  const toStart = page.locator("#liste").getByRole("link", { name: "Zum Anfang" });
+  await page.keyboard.press("Tab");
+  await expect(toStart).toBeFocused();
+  // „Zum Anfang“ ist ein Wort im Satz – und trotzdem eine Tippfläche von 44 px Höhe.
+  expect((await toStart.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+  expect(await sidewaysOverflow(page)).toBe(0);
+  await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/koepfe/${me}/folgende$`));
   await expect(page.locator(".koepfe__list .kopf")).toHaveCount(50);
+  await expect(page.locator("#liste")).toBeFocused();
+  await expect(page.getByText("Du bist weiter hinten in der Liste.")).toHaveCount(0);
 
   // „Folgt“ genauso; jede Zeile sagt hier „Du folgst …“.
   await openPage(page, `/koepfe/${me}/folgt`);
@@ -189,6 +200,12 @@ test("lange Listen „Folgende“ und „Folgt“ gehen mit „Mehr laden“ wei
   await page.getByRole("link", { name: "Mehr laden" }).click();
   await expect(page.locator(".koepfe__list .kopf")).toHaveCount(5);
   expect(await names()).toEqual(following.slice(50));
+
+  // Ein Cursor vor dem Anfang (ausgedachter Link): die erste Seite – niemand ist „weiter hinten“.
+  await openPage(page, `/koepfe/${me}/folgt?vor=9999999999999999_zzzzzz`);
+  expect(await names()).toEqual(following.slice(0, 50));
+  await expect(page.getByText("Du bist weiter hinten in der Liste.")).toHaveCount(0);
+  await expect(page.getByText("Zu sehen sind die neuesten 50 von 55.")).toBeVisible();
 
   // Ein Cursor hinter dem Ende: ein Hinweis und der Weg zurück, kein Fehler.
   await openPage(page, `/koepfe/${me}/folgt?vor=1_aaaaaaaa`);
@@ -272,12 +289,22 @@ test("„Mehr laden“ bei den Köpfen", async ({ page, context }) => {
   await expect.poll(() => rows.count()).toBeGreaterThan(20);
   // Ab der zweiten Seite nicht mehr: Sie folgen den Links zu den Profilen, nehmen die längere Liste aber nicht auf.
   await expect(robots).toHaveAttribute("content", "noindex, follow");
-  // Die Adresse für Suchmaschinen prüfen wir am frisch geladenen Dokument – so, wie ein Suchroboter es bekommt.
-  // (Nach einem Wechsel im Browser lässt React die Angabe der vorigen Seite manchmal zusätzlich im Kopf stehen.)
+  // Die Adresse für Suchmaschinen, gleich nach dem Wechsel im Browser: Im fertigen Paket steht sie genau einmal
+  // im Kopf. Nur beim Entwickeln lässt React die Angabe der vorigen Seite manchmal zusätzlich stehen (zwei
+  // gleiche) – dort genügt, dass jede auf die Grundseite zeigt. Läufe gegen das Paket setzen E2E_BASE_URL.
+  const canonical = page.locator('head link[rel="canonical"]');
+  if (process.env.E2E_BASE_URL) {
+    await expect(canonical).toHaveCount(1);
+    await expect(canonical).toHaveAttribute("href", /\/koepfe$/);
+  } else {
+    const addresses = await canonical.evaluateAll((links) => links.map((link) => link.getAttribute("href") ?? ""));
+    expect(addresses.length).toBeGreaterThanOrEqual(1);
+    for (const address of addresses) expect(address).toMatch(/\/koepfe$/);
+  }
+  // Und am frisch geladenen Dokument – so, wie ein Suchroboter es bekommt: überall genau eine.
   await reloadPage(page);
   await expect(rows.nth(20)).toBeVisible();
   await expect(robots).toHaveAttribute("content", "noindex, follow");
-  const canonical = page.locator('head link[rel="canonical"]');
   await expect(canonical).toHaveCount(1);
   await expect(canonical).toHaveAttribute("href", /\/koepfe$/);
 
@@ -462,6 +489,87 @@ test("Strom: „Mehr laden“, einen Beitrag öffnen, zurück – die Liste ist 
   // Ein anderer Reiter beginnt mit seiner ersten Seite, nicht mit der gemerkten Liste.
   await openPage(page, "/?tab=resonanz&ansicht=strom");
   await expect(cards).toHaveCount(20);
+  expectNoProblems(problems);
+});
+
+test("Strom nach „Zurück“: was inzwischen ausgeblendet wurde, zu einem gesperrten Konto gehört, zurückgezogen oder im Editor gelöscht ist, steht nicht mehr in der gemerkten Liste", async ({ page, context, isMobile }) => {
+  test.slow();
+  const problems = watchForProblems(page);
+  const reader = uniqueName("leserin");
+  const leaves = uniqueName("geht");
+  await signInAs(context, reader);
+  // Die 32 neuesten Beiträge: 22 von einem Konto, ein Essay der Leserin, 3 von einem zweiten Konto, 6 vom ersten.
+  const made = insertStream({ stays: uniqueName("bleibt"), leaves, reader });
+  const expected = [...made.stayIds.slice(0, 22), made.essay.id, ...made.leaveIds, ...made.stayIds.slice(22)];
+
+  await openPage(page, "/?tab=neu&ansicht=strom");
+  const cards = page.locator(".stream > article");
+  const shown = () => cards.evaluateAll((nodes) => nodes.map((node) => node.id.replace("beitrag-", "")));
+  await expect(cards).toHaveCount(20);
+  await page.getByRole("link", { name: "Mehr laden" }).click();
+  await expect(cards).toHaveCount(40);
+  let list = await shown();
+  expect(list.slice(0, 32)).toEqual(expected);
+
+  /** Öffnet eine nachgeladene Thinkle über ihre Karte – im Browser, ohne dass die Seite neu lädt. */
+  const openCard = async (id: string) => {
+    await page.locator(`#beitrag-${id} a[href="/t/${id}"]`).first().click();
+    await expect(page).toHaveURL(new RegExp(`/t/${id}$`));
+    await expect(page.locator("article.root")).toBeVisible();
+  };
+  const backToStream = async () => {
+    await page.goBack();
+    await expect(page).toHaveURL(/\?tab=neu&ansicht=strom$/);
+  };
+  const opened = made.stayIds[27]!;
+
+  // Die Moderation blendet eine nachgeladene Thinkle aus, während eine andere offen ist.
+  const hidden = made.stayIds[24]!;
+  await openCard(opened);
+  moderate("hide", hidden);
+  await backToStream();
+  await expect(page.locator(`#beitrag-${hidden}`)).toHaveCount(0);
+  list = list.filter((id) => id !== hidden);
+  await expect(cards).toHaveCount(list.length);
+  expect(await shown()).toEqual(list);
+  // Die Liste ist sonst, wie sie war: lang wie zuvor, die geöffnete Karte steht im Bild.
+  await expect(page.locator(`#beitrag-${opened}`)).toBeInViewport();
+
+  // Ein Konto wird gesperrt: Seine drei Beiträge verschwinden nach „Zurück“ ebenso.
+  await openCard(opened);
+  moderate("suspend", leaves);
+  await backToStream();
+  for (const id of made.leaveIds) await expect(page.locator(`#beitrag-${id}`)).toHaveCount(0);
+  list = list.filter((id) => !made.leaveIds.includes(id));
+  expect(await shown()).toEqual(list);
+
+  // Der eigene Essay (nachgeladen): öffnen, bearbeiten und im Editor zurück in die Entwürfe (Telefon) bzw.
+  // löschen (Desktop) – dann zurück zur Liste.
+  await page.locator(`#beitrag-${made.essay.id} a[href="/essay/${made.essay.slug}"]`).first().click();
+  await expect(page).toHaveURL(new RegExp(`/essay/${made.essay.slug}$`));
+  await page.getByLabel("Mehr zu diesem Essay").click();
+  await page.getByRole("link", { name: "Bearbeiten" }).click();
+  await expect(page).toHaveURL(new RegExp(`/schreiben/${made.essay.id}$`));
+  await page.getByLabel("Mehr zu diesem Essay").click();
+  if (isMobile) {
+    await page.getByRole("button", { name: "Zurück in die Entwürfe" }).click();
+    await page.getByRole("dialog", { name: "Zurück in die Entwürfe?" }).getByRole("button", { name: "Zurück in die Entwürfe" }).click();
+    await expect(page.getByText(/war schon einmal veröffentlicht/)).toBeVisible();
+    await page.goBack();
+    await backToStream();
+  } else {
+    await page.getByRole("button", { name: "Löschen" }).click();
+    await page.getByRole("dialog", { name: "Essay löschen?" }).getByRole("button", { name: "Löschen" }).click();
+    await expect(page).toHaveURL(/\/entwuerfe$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Entwürfe" })).toBeAttached();
+    // Drei Schritte zurück in einem Zug: Editor und Essay gibt es nicht mehr.
+    await page.evaluate(() => history.go(-3));
+    await expect(page).toHaveURL(/\?tab=neu&ansicht=strom$/);
+  }
+  await expect(cards.first()).toBeVisible();
+  await expect(page.locator(`#beitrag-${made.essay.id}`)).toHaveCount(0);
+  list = list.filter((id) => id !== made.essay.id);
+  expect(await shown()).toEqual(list);
   expectNoProblems(problems);
 });
 

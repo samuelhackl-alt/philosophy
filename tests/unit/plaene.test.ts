@@ -6,7 +6,7 @@ import { findPlayableMedia } from "@/server/media/access";
 import { listNotifications, unreadNotificationCount } from "@/server/notifications";
 import { listFollowers, listFollowing, listPeople, setFollow, suggestPeople, updateProfile } from "@/server/people";
 import { createThinkle, deletePost, hidePost, setResonance, unhidePost } from "@/server/posts/mutations";
-import { countRepliken, getFeaturedEssay, getThread, listByAuthor, listByTopic, listReplies, listStream } from "@/server/posts/queries";
+import { countRepliken, getFeaturedEssay, getThread, listByAuthor, listByTopic, listReplies, listStream, publicPostIds } from "@/server/posts/queries";
 import { listTopicRefs, listTopics, mostActiveInTopic, setTopicFollow } from "@/server/topics";
 
 import { makeMedia, makeUser } from "../helpers/factories";
@@ -156,6 +156,14 @@ describe("Pläne der heißen Abfragen", () => {
     expect(replyCount?.steps.join("\n")).toContain("posts_reply_status_idx (reply_to_id=? AND status=?)");
   });
 
+  it("Rückkehr auf eine gemerkte Liste: die Nachfrage, was noch öffentlich ist, geht über die Kennungen", () => {
+    const ids = listStream({ tab: "neu", viewer: null }).posts.map((post) => post.id);
+    const plans = plansOf(() => expect(publicPostIds([...ids, "gibtesnicht"])).toHaveLength(ids.length));
+    expect(problemsIn(plans)).toEqual([]);
+    expect(plans).toHaveLength(1);
+    expect(plans[0]!.steps.join("\n")).toMatch(/SEARCH posts USING (INDEX sqlite_autoindex_posts_1|PRIMARY KEY) \(id=\?\)/);
+  });
+
   it("Strom „Resonanz“ und „Für dich“", () => {
     expect(problemsIn(plansOf(() => expect(listStream({ tab: "resonanz", viewer: null }).posts).toHaveLength(20)))).toEqual([]);
     expect(problemsIn(plansOf(() => expect(listStream({ tab: "resonanz", viewer: emil, cursor: "0_99999999999999_zzzzzzzz" }).posts.length).toBeGreaterThan(0)))).toEqual([]);
@@ -190,6 +198,8 @@ describe("Pläne der heißen Abfragen", () => {
       expect(listReplies({ postId: firstPost, viewer: emil, cursor: "1_aaaaaaaa", limit: 1 }).posts).toHaveLength(1);
       expect(getThread(firstPost, emil, { replyLimit: 1 })?.replyTotal).toBe(1);
       expect(getThread(firstPost, null, { replies: "latest", replyLimit: 12, withoutEssays: true })?.replies).toHaveLength(1);
+      // Mit einem Cursor aus der Adresse: dazu die Frage, ob davor etwas steht.
+      expect(getThread(firstPost, null, { replyCursor: "1_aaaaaaaa" })?.repliesContinued).toBe(false);
     });
     expect(problemsIn(replies)).toEqual([]);
     // Jede davon beginnt bei den Antworten auf diesen einen Beitrag.
@@ -244,8 +254,10 @@ describe("Pläne der heißen Abfragen", () => {
       expect(listFollowing(emil.id, emil.id, { cursor: "99999999999999_zzzzzzzz" }).people).toHaveLength(1);
     });
     expect(problemsIn(lists)).toEqual([]);
+    // Die dritte Abfrage fragt nur, ob vor dem Cursor jemand steht („weiter hinten in der Liste“).
     expect(lists.filter((plan) => /FROM follows rel/.test(plan.sql)).map((plan) => plan.steps.find((step) => /\brel\b/.test(step)))).toEqual([
       expect.stringContaining("SEARCH rel USING INDEX follows_followee_idx (followee_id=?)"),
+      expect.stringContaining("SEARCH rel USING"),
       expect.stringContaining("SEARCH rel USING"),
     ]);
     expect(problemsIn(plansOf(() => suggestPeople(null, 3)))).toEqual([]);

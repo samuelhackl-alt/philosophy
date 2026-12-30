@@ -210,6 +210,29 @@ describe("Folgende und Folgt: lange Listen", () => {
   it("ein unbrauchbarer Cursor beginnt von vorn, einer hinter dem Ende zeigt nichts", () => {
     const reader = db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.username, "vielleser")).get()!;
     expect(listFollowing(reader.id, null, { cursor: "'; DROP TABLE follows; --" }).people).toHaveLength(FOLLOW_PAGE_SIZE);
-    expect(listFollowing(reader.id, null, { cursor: "1_aaaaaaaa" })).toEqual({ people: [], nextCursor: null });
+    expect(listFollowing(reader.id, null, { cursor: "1_aaaaaaaa" })).toEqual({ people: [], nextCursor: null, continued: true });
+  });
+
+  it("„weiter hinten in der Liste“ gilt nur, wenn vor dem Cursor wirklich jemand steht", () => {
+    const reader = db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.username, "vielleser")).get()!;
+    const first = listFollowing(reader.id, null);
+    expect(first.continued).toBe(false);
+    // Die zweite Seite: Davor stehen die ersten fünfzig.
+    expect(listFollowing(reader.id, null, { cursor: first.nextCursor }).continued).toBe(true);
+    // Ein Cursor vor dem Anfang (aus einem alten oder ausgedachten Link) zeigt die erste Seite – ohne den Hinweis.
+    const before = listFollowing(reader.id, null, { cursor: "9999999999999999_zzzzzz" });
+    expect(before.people.map((person) => person.username)).toEqual(first.people.map((person) => person.username));
+    expect(before.continued).toBe(false);
+    // Ein Cursor in fremder Form zählt als „von vorn“; wer niemandem folgt, ist nie „weiter hinten“.
+    expect(listFollowing(reader.id, null, { cursor: "kaputt" }).continued).toBe(false);
+    expect(listFollowers(reader.id, null, { cursor: "1_aaaaaaaa" })).toEqual({ people: [], nextCursor: null, continued: false });
+    // Ein gesperrtes Konto zählt auch davor nicht mit: Steht nur es vor dem Cursor, beginnt die Seite am Anfang.
+    const newest = first.people[0]!;
+    const followedAt = db.select({ at: schema.follows.createdAt }).from(schema.follows).where(eq(schema.follows.followeeId, newest.id)).get()!.at;
+    const behindNewest = `${followedAt}_${newest.id}`;
+    expect(listFollowing(reader.id, null, { cursor: behindNewest }).continued).toBe(true);
+    db.update(schema.users).set({ status: "suspended" }).where(eq(schema.users.id, newest.id)).run();
+    expect(listFollowing(reader.id, null, { cursor: behindNewest }).continued).toBe(false);
+    db.update(schema.users).set({ status: "active" }).where(eq(schema.users.id, newest.id)).run();
   });
 });

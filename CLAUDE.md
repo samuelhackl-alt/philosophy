@@ -165,9 +165,12 @@ sich aus (Chromium nach mehrmals Escape ohne Klick dazwischen, „Zurück“ unt
 **Beiträge.** `@/components/post/*`: `PostCard({ post, guest })` (mit Menü „Mehr“; im Kopf gewinnt am Telefon der Name: vom Kennzeichen `.post__kind` bleibt das Symbol, seine Wörter `.post__kindtext` weichen zuerst), `PostMenu({ post,
 guest })`, `PostActions` (`layout="row" | "grid"`, `anchor`), `PostList({ initial, loadMore, pageHref, guest,
 empty })` (merkt sich Nachgeladenes je `pageHref` im Arbeitsspeicher der Seite, `post-list-memory.ts`: nach
-„Zurück“ ist die Liste so lang wie zuvor, solange die erste Seite gleich beginnt; für Listen, die am Ende wachsen:
-`keepLoaded` – Nachgeladenes bleibt beim Neuladen vom Server stehen –, `tail={{ label, posts }}` – Beiträge, die schon
-unter „Mehr laden“ stehen, bevor die Liste sie erreicht –, `cardClassName`), `EssayMini`, `Rings`, `StatusNote`, `PostTime`. `@/components/social/*`: `FollowButton`,
+„Zurück“ ist die Liste so lang wie zuvor, solange die erste Seite gleich beginnt – und fragt den Server einmal, was davon
+noch öffentlich ist (`stillPublicPosts`: Ausgeblendetes, Zurückgezogenes und Beiträge gesperrter Konten fallen heraus; wer
+selbst etwas löscht oder zurückzieht, ruft gleich `forgetPost(id)`); für Listen, die am Ende wachsen:
+`keepLoaded` – Nachgeladenes bleibt beim Neuladen vom Server stehen; endet die Liste mit der ersten Seite, gilt die frische –,
+`total` – die Zahl aller Beiträge: weicht sie von dem ab, was zu sehen ist, steht „Mehr laden“ wieder da –, `tail={{ label, posts }}` – Beiträge, die schon
+unter „Mehr laden“ stehen, bevor die Liste sie erreicht –, `without` – Kennungen, die schon in einer Liste darüber stehen –, `cardClassName`), `EssayMini`, `Rings`, `StatusNote`, `PostTime`. `@/components/social/*`: `FollowButton`,
 `TopicFollowButton`, `PersonRow`, `useToggle`, `useKnownToggle`, `ToggleForm`. `@/components/bubbles/*`: `BubbleField`,
 `TopicBubbles`, `TopicBubblePicker` (legt `<input type="hidden" name="topic">` ins Formular).
 Ein Umschalter (Resonanz, Bibliothek, Folgen) ist ein Knopf mit `type="submit"` in `<ToggleForm action id wanted anchor onToggle>`:
@@ -209,7 +212,8 @@ beginnen“ – legt erst beim Absenden etwas an), `EssayRow`, `DeleteEssayButto
 
 **Themen und Köpfe.** `@/components/topic/*`: `TopicRow`, `TopicFollowStats`.
 `@/components/profile/*`: `ProfileStats`, `ProfileMenu`, `FollowList` (seitenweise: `listFollowers()` /
-`listFollowing()` geben `{ people, nextCursor }`, weiter mit `?vor=<cursor>`), `loadProfile()` /
+`listFollowing()` geben `{ people, nextCursor, continued }`, weiter mit `?vor=<cursor>`; `continued` sagt, ob vor dem Cursor jemand
+steht – nur dann heißt es „Du bist weiter hinten …“; nach dem Wechsel des Abschnitts setzt `ListFocus` den Fokus an dessen Anfang), `loadProfile()` /
 `requireProfile()` (server-only).
 
 **Suche und Mitteilungen.** `@/components/search/*`: Befehlspalette (`CommandPaletteProvider`
@@ -242,7 +246,7 @@ Ob ein Rekorder gerade etwas hält, das beim Schließen verloren ginge, sagt sei
 setBookmark, deletePost; als Formular: resonanceFormAction, bookmarkFormAction), `social` (setFollow, setTopicFollow;
 als Formular: followFormAction, topicFollowFormAction), `settings`, `notifications`,
 `essays`, `reports` (reportAction), `agents` (KI-Agenten anfordern, abfragen, freigeben, neu
-erzeugen, verwerfen), `compose` (Themenvorschläge, Antwortziel), `stream` (Mehr laden), `theme`, `view` (setDenkraumView: das Cookie
+erzeugen, verwerfen), `compose` (Themenvorschläge, Antwortziel), `stream` (Mehr laden; `stillPublicPosts`: was von einer gemerkten Liste noch öffentlich ist), `theme`, `view` (setDenkraumView: das Cookie
 „ansicht“ – wie das Farbschema setzt es der Server, auch für Gäste; ein Cookie aus einem Skript verwirft Safari nach sieben Tagen).
 
 **Server (`src/server/*`).** `posts/queries` und `posts/mutations` (`createThinkle` beantwortet dieselbe Anfrage vom selben
@@ -300,6 +304,7 @@ Content-Security-Policy im Betrieb einen `eval`-Versuch).
 Browser-Tests in `tests/e2e/support.ts` (`signInAs`, `seedDemoContent`, `uniqueName`,
 `watchForProblems`, `makeActionsStale`, `slowActions`, `accountMenu` – der sichtbare Auslöser des Kontomenüs;
 `insertConversation`, `insertFollows` – lange Gespräche und Listen direkt in der Datenbank, über `tests/e2e/fixtures.ts`;
+`insertStream` – die 32 neuesten Beiträge im Strom von zwei Konten samt einem Essay und 28 Lesezeichen der Leserin; `moderate("hide" | "suspend", …)` – die Moderation greift mitten im Test ein;
 `insertCardHeads` + `cardHeads(page, selector)` – Antworten mit langem Namen, als Audio und aus dem Vorjahr, und was vom Kopf einer Karte zu sehen ist;
 `insertLongWords` – Name, Thema, Thinkles, Grund der Moderation und Meldung aus Wörtern ohne Leerzeichen, dazu `chainIds`: zwei Beiträge mit einer Kette, die als ein Zeichen zählt, am Reiniger vorbei gespeichert; `sidewaysOverflow(page)` – um wie viele Pixel
 die Seite breiter ist als das Fenster: nie `scrollWidth` mit `window.innerWidth` vergleichen, im Telefon-Profil wächst `innerWidth` mit dem Inhalt mit).

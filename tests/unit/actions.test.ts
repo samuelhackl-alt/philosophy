@@ -57,7 +57,7 @@ import {
   updateProfileAction,
 } from "@/app/_actions/settings";
 import { followFormAction, setFollowAction, setTopicFollowAction, topicFollowFormAction } from "@/app/_actions/social";
-import { loadAuthorPage, loadLibraryPage, loadRepliesPage, loadStreamPage, loadTopicPage } from "@/app/_actions/stream";
+import { loadAuthorPage, loadLibraryPage, loadRepliesPage, loadStreamPage, loadTopicPage, stillPublicPosts } from "@/app/_actions/stream";
 import { setThemeAction, setThemeChoice } from "@/app/_actions/theme";
 import { setDenkraumView } from "@/app/_actions/view";
 import {
@@ -310,6 +310,8 @@ describe("Ohne Sitzung: jede Action lehnt ab, und die Datenbank bleibt, wie sie 
     expect(await loadRepliesPage(annaHidden, false, "beliebig")).toEqual({ ok: false, error: "Diesen Beitrag gibt es nicht mehr. Lade die Seite neu." });
     expect(await loadRepliesPage(annaDraft, false, "beliebig")).toEqual({ ok: false, error: "Diesen Beitrag gibt es nicht mehr. Lade die Seite neu." });
     expect(must(await loadRepliesPage(annaPost, false, "beliebig")).posts.every((post) => post.status === "published")).toBe(true);
+    // Die Nachfrage einer gemerkten Liste nennt nur, was öffentlich ist – nichts über Entwürfe, Ausgeblendetes, Erfundenes.
+    expect(must(await stillPublicPosts([annaHidden, annaPost, annaDraft, "gibtesnicht", bertPost])).ids.sort()).toEqual([annaPost, bertPost].sort());
   });
 
   it("die Darstellung dürfen auch Gäste wählen: ein Cookie mit „light“ oder „dark“, sonst nichts", async () => {
@@ -419,6 +421,19 @@ describe("Mit dem Konto eines anderen: was Anna gehört, ändert Bert nicht", ()
     expect(await loadReplyTargetAction(annaHidden)).toBeNull();
     expect(await loadReplyTargetAction(annaPost)).toMatchObject({ id: annaPost });
   });
+
+  it("die Nachfrage einer gemerkten Liste gilt für alle gleich: Listen zeigen auch der Verfasserin und einem fremden Konto nur Öffentliches", async () => {
+    for (const member of [anna, bert]) {
+      asMember(member.id, { client: "198.51.100.7" });
+      expect(must(await stillPublicPosts([annaHidden, annaDraft, annaPost])).ids).toEqual([annaPost]);
+    }
+    // Wird das Konto gesperrt, ist keiner seiner Beiträge mehr öffentlich – und mit dem Entsperren sind sie es wieder.
+    db.update(schema.users).set({ status: "suspended" }).where(eq(schema.users.id, anna.id)).run();
+    asMember(bert.id, { client: "198.51.100.7" });
+    expect(must(await stillPublicPosts([annaPost, bertPost])).ids).toEqual([bertPost]);
+    db.update(schema.users).set({ status: "active" }).where(eq(schema.users.id, anna.id)).run();
+    expect(must(await stillPublicPosts([annaPost, bertPost])).ids.sort()).toEqual([annaPost, bertPost].sort());
+  });
 });
 
 /* ─────────────────────────────── Ungültige Eingaben ─────────────────────────────── */
@@ -514,6 +529,11 @@ describe("Unsinnige Eingaben: abgelehnt, bevor etwas geschieht", () => {
     ["loadLibraryPage: Cursor ist kein Text", () => loadLibraryPage(not(12)), REFUSED],
     ["loadRepliesPage: Schalter ist kein Wahrheitswert", () => loadRepliesPage(annaPost, not("ja"), "beliebig"), REFUSED],
     ["loadRepliesPage: unbekannter Beitrag", () => loadRepliesPage("gibtesnicht", false, "beliebig"), REFUSED],
+    ["stillPublicPosts: keine Liste", () => stillPublicPosts(not("abcdef")), REFUSED],
+    ["stillPublicPosts: leere Liste", () => stillPublicPosts([]), REFUSED],
+    ["stillPublicPosts: mehr als 500 Kennungen", () => stillPublicPosts(Array.from({ length: 501 }, () => annaPost)), REFUSED],
+    ["stillPublicPosts: Kennung ist kein Text", () => stillPublicPosts([annaPost, not(12)]), REFUSED],
+    ["stillPublicPosts: überlange Kennung", () => stillPublicPosts([tooLong]), REFUSED],
     ["verifyEmailAction: zu kurzer Wert", () => verifyEmailAction(initialFormState, form({ token: "kurz" })), expect.objectContaining({ ok: false, message: expect.stringContaining("abgelaufen") })],
     ["verifyEmailAction: erfundener Wert", () => verifyEmailAction(initialFormState, form({ token: "erfunden".repeat(5) })), expect.objectContaining({ ok: false, message: expect.stringContaining("abgelaufen") })],
   ];
@@ -1026,6 +1046,7 @@ describe("Grenzen je Action: der Versuch nach dem letzten erlaubten wird abgeleh
     expect(await loadAuthorPage(anna.id, "thinkles", "beliebig")).toEqual(refused);
     expect(await loadTopicPage(topicId, "neu", "beliebig")).toEqual(refused);
     expect(await loadRepliesPage(annaPost, false, "beliebig")).toEqual(refused);
+    expect(await stillPublicPosts([annaPost])).toEqual(refused);
     // Ein anderes Gerät ist nicht betroffen.
     asGuest({ client: "203.0.113.41" });
     expect((await loadStreamPage("neu", "beliebig")).ok).toBe(true);

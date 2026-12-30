@@ -3,12 +3,14 @@
  * ein Gespräch mit vielen Antworten, ein Konto mit vielen Folgenden – und Antworten, die es über die
  * Oberfläche nicht gibt (eine Aufnahme, ein Datum aus dem Vorjahr). Über die Oberfläche dauerte
  * das Minuten und liefe in die Grenzen für Versuche. Aufgerufen wird es über `tests/e2e/support.ts`
- * (`insertConversation`, `insertFollows`, `insertCardHeads`, `insertLongWords`); im Betrieb (NODE_ENV=production) verweigert es die Arbeit.
+ * (`insertConversation`, `insertFollows`, `insertCardHeads`, `insertLongWords`, `insertStream`, `moderate`); im Betrieb (NODE_ENV=production) verweigert es die Arbeit.
  *
  *   DATA_DIR=… npx tsx --conditions=react-server tests/e2e/fixtures.ts conversation <verfasser> <antwortende> <anzahl>
  *   DATA_DIR=… npx tsx --conditions=react-server tests/e2e/fixtures.ts follows <benutzername> <folgende|folgt> <anzahl>
  *   DATA_DIR=… npx tsx --conditions=react-server tests/e2e/fixtures.ts heads <anzeigename>
  *   DATA_DIR=… npx tsx --conditions=react-server tests/e2e/fixtures.ts longwords <leserin> <moderation>
+ *   DATA_DIR=… npx tsx --conditions=react-server tests/e2e/fixtures.ts stream <bleibt> <geht> <leserin>
+ *   DATA_DIR=… npx tsx --conditions=react-server tests/e2e/fixtures.ts moderate <hide|suspend> <beitrag|benutzername>
  *
  * Ausgabe: eine Zeile JSON.
  */
@@ -16,8 +18,11 @@ import { eq } from "drizzle-orm";
 
 import { db, schema } from "@/db";
 import { isProduction } from "@/lib/env";
+import { htmlFragmentToDoc } from "@/lib/essay";
 import { newId } from "@/lib/ids";
-import { createReport, createTopic, hidePostAsAdmin } from "@/server/moderation";
+import { createEssayDraft, publishEssay, saveEssayDraft } from "@/server/essays/mutations";
+import { getEssayForEdit } from "@/server/essays/queries";
+import { createReport, createTopic, hidePostAsAdmin, suspendAccount } from "@/server/moderation";
 import { setFollow } from "@/server/people";
 import { createThinkle, setResonance } from "@/server/posts/mutations";
 import { indexPost } from "@/server/search/indexer";
@@ -177,6 +182,58 @@ function longWords(viewer: string, admin: string): { username: string; name: str
   return { username, name: LONG.name, topicSlug: topic.slug, topicName, bubbleId: bubble.id, replyId: reply.id, hiddenId: gone.id, fieldIds, chainIds };
 }
 
+/**
+ * Der Anfang des Stroms „Neu“ für die Tests zur gemerkten Liste (die neuesten Beiträge, in dieser Reihenfolge):
+ * 22 Thinkles von `stays`, ein Essay von `reader`, 3 Thinkles von `leaves`, 6 weitere von `stays` – die erste Seite
+ * (20) gehört damit ganz `stays`, alles andere kommt erst mit „Mehr laden“. Alle 28 Thinkles von `stays` liegen
+ * außerdem in der Bibliothek von `reader`, in derselben Reihenfolge.
+ */
+function stream(stays: string, leaves: string, reader: string): { stayIds: string[]; leaveIds: string[]; essay: { id: string; slug: string } } {
+  const staysId = userId(stays);
+  const leavesId = userId(leaves);
+  const readerId = userId(reader);
+  const now = Date.now();
+  // Millisekunde für Millisekunde: Was andere Tests in den Sekunden davor geteilt haben, gerät so nicht dazwischen.
+  const at = (position: number) => now - position;
+  const thinkle = (authorId: string, position: number, name: string) => {
+    const made = createThinkle({ authorId, kind: "text", body: `Gedanke an Stelle ${position + 1} im Strom, von ${name}.`, publishedAt: at(position) });
+    if (!made.ok) throw new Error(made.error);
+    return made.id;
+  };
+  const stayIds = Array.from({ length: 22 }, (_, index) => thinkle(staysId, index, stays));
+
+  const draft = createEssayDraft(readerId);
+  if (!draft.ok) throw new Error(draft.error);
+  const text = Array.from({ length: 220 }, (_, index) => `wort${index}`).join(" ");
+  const topic = db.select({ id: schema.topics.id }).from(schema.topics).limit(1).get();
+  if (!topic) throw new Error("Kein Thema vorhanden.");
+  const saved = saveEssayDraft(draft.id, readerId, {
+    title: `Essay im Strom von ${reader}`,
+    subtitle: "",
+    doc: htmlFragmentToDoc(`<h2>Der Anfang</h2><p>${text}</p>`),
+    topicIds: [topic.id],
+    revision: getEssayForEdit(draft.id, readerId)!.revision,
+  });
+  if (!saved.ok) throw new Error(JSON.stringify(saved));
+  const published = publishEssay(draft.id, readerId, { publishedAt: at(22) });
+  if (!published.ok) throw new Error(JSON.stringify(published));
+
+  const leaveIds = Array.from({ length: 3 }, (_, index) => thinkle(leavesId, 23 + index, leaves));
+  for (let index = 0; index < 6; index++) stayIds.push(thinkle(staysId, 26 + index, stays));
+
+  stayIds.forEach((postId, index) => db.insert(schema.bookmarks).values({ userId: readerId, postId, createdAt: at(index) }).run());
+  return { stayIds, leaveIds, essay: { id: draft.id, slug: published.slug } };
+}
+
+/** Die Moderation greift ein, während ein Test läuft: blendet einen Beitrag aus oder sperrt ein Konto. */
+function moderate(what: "hide" | "suspend", target: string): { ok: true } {
+  const adminId = userId("e2e_moderation");
+  db.update(schema.users).set({ role: "admin" }).where(eq(schema.users.id, adminId)).run();
+  const result = what === "hide" ? hidePostAsAdmin(target, adminId, "Im Test ausgeblendet.") : suspendAccount(userId(target), adminId);
+  if (!result.ok) throw new Error(result.error);
+  return { ok: true };
+}
+
 function main(): void {
   if (isProduction) {
     console.error("Dieses Skript ist nur für Tests gedacht.");
@@ -192,8 +249,12 @@ function main(): void {
     console.log(JSON.stringify(heads(first)));
   } else if (what === "longwords" && first && second) {
     console.log(JSON.stringify(longWords(first, second)));
+  } else if (what === "stream" && first && second && third) {
+    console.log(JSON.stringify(stream(first, second, third)));
+  } else if (what === "moderate" && (first === "hide" || first === "suspend") && second) {
+    console.log(JSON.stringify(moderate(first, second)));
   } else {
-    console.error("Aufruf: fixtures.ts conversation <verfasser> <antwortende> <anzahl> | follows <benutzername> <folgende|folgt> <anzahl> | heads <anzeigename> | longwords <leserin> <moderation>");
+    console.error("Aufruf: fixtures.ts conversation <verfasser> <antwortende> <anzahl> | follows <benutzername> <folgende|folgt> <anzahl> | heads <anzeigename> | longwords <leserin> <moderation> | stream <bleibt> <geht> <leserin> | moderate <hide|suspend> <beitrag|benutzername>");
     process.exit(1);
   }
 }

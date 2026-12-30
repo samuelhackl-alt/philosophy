@@ -7,6 +7,8 @@ import { LoadMore } from "@/components/ui/load-more";
 import { formatNumber } from "@/lib/format";
 import type { PersonView } from "@/server/people";
 
+import { ListFocus } from "./list-focus";
+
 type FollowListProps = {
   /** die Köpfe dieser Seite der Liste */
   people: PersonView[];
@@ -16,7 +18,7 @@ type FollowListProps = {
   listHref: string;
   /** Cursor der nächsten Seite (`PeoplePage.nextCursor`); `null`: mit dieser Seite endet die Liste */
   nextCursor: string | null;
-  /** true, wenn die Seite nicht am Anfang der Liste beginnt (`?vor=<cursor>`) */
+  /** true, wenn die Seite nicht am Anfang der Liste beginnt (`FollowPage.continued`: vor dem Cursor aus `?vor=` steht jemand) */
   continued: boolean;
   guest: boolean;
   /** Was die Liste zeigt – wird vorgelesen */
@@ -50,9 +52,11 @@ export function FollowList({ people, total, listHref, nextCursor, continued, gue
     );
   }
   return (
-    <div className="koepfe__paged" id="liste">
+    <div className="koepfe__paged" id="liste" tabIndex={-1}>
+      {/* Nach „Mehr laden“ steht der Fokus am Anfang des neuen Abschnitts – dort, wo auch die Seite steht. */}
+      <ListFocus targetId="liste" section={people[0]?.id ?? ""} />
       {continued ? (
-        <p className="koepfe__hint">
+        <p className="koepfe__hint koepfe__hint--start">
           Du bist weiter hinten in der Liste.{" "}
           <Link className="link" href={listHref}>
             Zum Anfang

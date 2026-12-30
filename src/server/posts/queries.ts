@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, count, desc, eq, gt, inArray, isNotNull, lt, ne, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, lt, lte, ne, or, type SQL, sql } from "drizzle-orm";
 
 import { db, schema } from "@/db";
 import { forgetShared, remember } from "@/server/shared-memory";
@@ -128,6 +128,26 @@ export function getPostsByIds(ids: string[], viewer: ViewerRef): PostView[] {
   return ids.flatMap((id) => byId.get(id) ?? []);
 }
 
+/**
+ * Welche dieser Beiträge öffentlich zu sehen sind (`isPublic`): Eine Liste, die der Browser sich für
+ * „Zurück“ gemerkt hatte, fragt damit nach, was inzwischen ausgeblendet, zurückgezogen oder gelöscht
+ * wurde oder zu einem gesperrten Konto gehört.
+ */
+export function publicPostIds(ids: string[]): string[] {
+  if (ids.length === 0) return [];
+  // Gesucht wird über die Kennungen; was öffentlich ist, entscheidet danach dieselbe Regel wie für
+  // Gäste auf der Seite eines Beitrags (`canSeePost` ohne schauende Person). Stünde die Bedingung
+  // in der Abfrage, begänne die Datenbank bei allen veröffentlichten Beiträgen (siehe plaene.test.ts).
+  return db
+    .select({ id: posts.id, status: posts.status, authorId: posts.authorId, authorStatus: users.status })
+    .from(posts)
+    .innerJoin(users, eq(users.id, posts.authorId))
+    .where(inArray(posts.id, ids))
+    .all()
+    .filter((row) => canSeePost(row, null))
+    .map((row) => row.id);
+}
+
 export type Thread = {
   post: PostView;
   /** vom Anfang des Gesprächs bis zum direkt beantworteten Beitrag */
@@ -136,7 +156,7 @@ export type Thread = {
   replies: PostView[];
   /** Cursor für die Antworten nach dieser Seite (`listReplies`); `null`: mit dieser Seite endet das Gespräch */
   replyCursor: string | null;
-  /** true, wenn die Seite nicht mit der ersten Antwort beginnt (ein Cursor aus `?vor=` galt) */
+  /** true, wenn die Seite nicht mit der ersten Antwort beginnt (ein Cursor aus `?vor=` galt und davor steht etwas) */
   repliesContinued: boolean;
   /**
    * Eigene Antworten der schauenden Person aus den letzten 24 Stunden, die erst hinter dieser Seite
@@ -172,6 +192,21 @@ const TIME_CURSOR = /^(\d{1,16})_([a-z0-9]{6,40})$/;
 /** „später im Verlauf als …“: nach Zeitpunkt, bei gleichem Zeitpunkt nach Kennung. */
 function laterThan(time: number, id: string): SQL | undefined {
   return or(gt(posts.publishedAt, time), and(eq(posts.publishedAt, time), gt(posts.id, id)));
+}
+
+/**
+ * Ob im Verlauf bis zu dieser Stelle (sie eingeschlossen) überhaupt eine sichtbare Antwort steht.
+ * Sonst beginnt die Seite hinter dem Cursor am Anfang des Gesprächs – und ist nicht „weiter hinten“.
+ */
+function hasRepliesUpTo(postId: string, withoutEssays: boolean | undefined, time: number, id: string): boolean {
+  const row = db
+    .select({ id: posts.id })
+    .from(posts)
+    .innerJoin(users, eq(users.id, posts.authorId))
+    .where(and(repliesTo(postId, withoutEssays), or(lt(posts.publishedAt, time), and(eq(posts.publishedAt, time), lte(posts.id, id)))))
+    .limit(1)
+    .get();
+  return row !== undefined;
 }
 
 type ReplyListOptions = {
@@ -274,12 +309,16 @@ export function getThread(postId: string, viewer: ViewerRef, options: ThreadOpti
     page = { posts: listLatestReplies(postId, viewer, clampLimit(options.replyLimit ?? REPLY_PAGE_SIZE), withoutEssays), nextCursor: null };
   } else if (mode === "first") {
     const list = (cursor: string | null) => listReplies({ postId, viewer, cursor, limit: options.replyLimit, withoutEssays });
-    if (options.replyCursor && TIME_CURSOR.test(options.replyCursor)) {
+    const at = options.replyCursor?.match(TIME_CURSOR);
+    if (options.replyCursor && at) {
       page = list(options.replyCursor);
-      repliesContinued = page.posts.length > 0;
+      // „Weiter hinten“ ist die Seite nur, wenn vor dem Cursor etwas steht – ein Cursor vor dem Anfang
+      // (ausgedachter oder alter Link) zeigt schlicht die erste Seite.
+      repliesContinued = page.posts.length > 0 && hasRepliesUpTo(postId, withoutEssays, Number(at[1]), at[2]!);
+      if (!repliesContinued && page.posts.length === 0) page = list(null);
+    } else {
+      page = list(null);
     }
-    // Ohne Cursor – oder mit einem, hinter dem nichts (mehr) kommt: von vorn.
-    if (!repliesContinued) page = list(null);
     const last = page.posts[page.posts.length - 1];
     // Nur wenn es hinter dieser Seite weitergeht, kann dort etwas Eigenes verborgen sein.
     if (viewer && last && page.nextCursor) ownReplies = listOwnRepliesAfter(postId, viewer, last, withoutEssays, options.now ?? Date.now());

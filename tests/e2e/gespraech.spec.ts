@@ -469,7 +469,15 @@ test("ein langes Gespräch: die Überschrift zählt alle Antworten, „Mehr lade
   await expect(page.locator("#antworten")).toContainText("Du bist weiter hinten im Gespräch.");
   await expect(cards.first()).toHaveAttribute("id", `beitrag-${replyIds[50]}`);
   expect((await shownIds()).slice(0, 50)).toEqual(replyIds.slice(50, 100));
-  await page.locator("#antworten").getByRole("link", { name: "Zum Anfang" }).click();
+  // „Zum Anfang“ ist ein Wort im Satz – und trotzdem eine Tippfläche von 44 px Höhe.
+  const toStart = page.locator("#antworten").getByRole("link", { name: "Zum Anfang" });
+  expect((await toStart.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+  await toStart.click();
+  await expect(cards.first()).toHaveAttribute("id", `beitrag-${replyIds[0]}`);
+  await expect(page.locator("#antworten")).not.toContainText("Du bist weiter hinten im Gespräch.");
+
+  // Ein Cursor vor dem Anfang (ausgedachter Link): die erste Seite – ohne den Hinweis „weiter hinten“.
+  await openPage(page, `/t/${rootId}?vor=0_aaaaaa`);
   await expect(cards.first()).toHaveAttribute("id", `beitrag-${replyIds[0]}`);
   await expect(page.locator("#antworten")).not.toContainText("Du bist weiter hinten im Gespräch.");
 
@@ -480,6 +488,89 @@ test("ein langes Gespräch: die Überschrift zählt alle Antworten, „Mehr lade
   await expect(cards).toHaveCount(50);
   await expect(page.getByRole("region", { name: "Zuletzt von dir" })).toHaveCount(0);
   expectNoProblems(problems);
+});
+
+test("zwei Konten im selben Gespräch: ist alles geladen, holt „Mehr laden“ die Antwort der anderen Person; im kurzen Gespräch bleibt nichts Gelöschtes stehen", async ({ page, context, browser, baseURL, viewport, userAgent, isMobile, hasTouch, deviceScaleFactor }) => {
+  test.slow();
+  const problems = watchForProblems(page);
+  await signInAs(context, uniqueName("mia"));
+  // Die zweite Person in einem eigenen Browser.
+  const otherContext = await browser.newContext({ baseURL, viewport, userAgent, isMobile, hasTouch, deviceScaleFactor });
+  await signInAs(otherContext, uniqueName("otto"));
+  const other = await otherContext.newPage();
+  const otherProblems = watchForProblems(other);
+
+  const title = page.locator("#antworten-titel");
+  const cards = page.locator("#antworten article");
+  const more = page.locator("#antworten").getByRole("link", { name: "Mehr laden" });
+  const tail = page.getByRole("region", { name: "Zuletzt von dir" });
+  const shownIds = () => cards.evaluateAll((list) => list.map((card) => card.id.replace("beitrag-", "")));
+  const idOf = async (on: Page, text: string) => ((await on.locator("#antworten article").filter({ hasText: text }).getAttribute("id")) ?? "").replace("beitrag-", "");
+  /** Löscht die eigene Antwort über das Menü „Mehr“. */
+  const remove = async (on: Page, id: string) => {
+    await on.locator(`#beitrag-${id} summary`).click();
+    await on.locator(`#beitrag-${id}`).getByRole("button", { name: "Löschen" }).click();
+    const confirm = on.getByRole("dialog", { name: "Die Antwort löschen?" });
+    await confirm.getByRole("button", { name: "Löschen" }).click();
+    await expect(confirm).toBeHidden();
+    await expect(on.locator(`#beitrag-${id}`)).toHaveCount(0);
+  };
+
+  // Ein langes Gespräch: 60 Antworten, die erste Person lädt alle.
+  const long = insertConversation({ author: uniqueName("fragt"), replier: uniqueName("viele"), replies: 60 });
+  await openPage(page, `/t/${long.rootId}`);
+  await more.click();
+  await expect(cards).toHaveCount(60);
+  await expect(more).toHaveCount(0);
+
+  // Die zweite Person antwortet – die erste erfährt davon erst mit ihrer nächsten Anfrage.
+  await openPage(other, `/t/${long.rootId}`);
+  const fromOther = `Von nebenan ${Date.now()}: ich sehe das anders.`;
+  await answer(other, fromOther);
+  const otherId = await idOf(other, fromOther);
+
+  // Die erste Person antwortet selbst: Die Zahl zählt beide neuen Antworten, die eigene steht da –
+  // und „Mehr laden“ ist wieder da, denn die Liste endet vor der Antwort der anderen Person.
+  const mine = `Und ich ${Date.now()}: dazu gleich noch etwas.`;
+  await answer(page, mine);
+  const mineId = await idOf(page, mine);
+  await expect(title).toHaveText("Antworten 62");
+  await expect(tail).toContainText(mine);
+  expect((await shownIds()).slice(0, 60)).toEqual(long.replyIds);
+  await expect(more).toBeVisible();
+  await more.click();
+  await expect(cards).toHaveCount(62);
+  expect(await shownIds()).toEqual([...long.replyIds, otherId, mineId]);
+  await expect(tail).toHaveCount(0);
+  await expect(more).toHaveCount(0);
+
+  // Die eigene Antwort löschen: Alles andere bleibt stehen, Zahl und Liste stimmen überein – nichts ist nachzuladen.
+  await remove(page, mineId);
+  await expect(title).toHaveText("Antworten 61");
+  expect(await shownIds()).toEqual([...long.replyIds, otherId]);
+  await expect(more).toHaveCount(0);
+
+  // Ein kurzes Gespräch: Beide antworten, die zweite Person löscht ihre Antwort wieder.
+  const short = insertConversation({ author: uniqueName("fragt"), replier: uniqueName("wenige"), replies: 10 });
+  await openPage(page, `/t/${short.rootId}`);
+  await openPage(other, `/t/${short.rootId}`);
+  const shortOther = `Kurz von nebenan ${Date.now()}.`;
+  await answer(other, shortOther);
+  const shortOtherId = await idOf(other, shortOther);
+  const shortMine = `Kurz von mir ${Date.now()}.`;
+  await answer(page, shortMine);
+  const shortMineId = await idOf(page, shortMine);
+  expect(await shownIds()).toEqual([...short.replyIds, shortOtherId, shortMineId]);
+  await remove(other, shortOtherId);
+  // Löscht nun die erste Person ihre eigene, kommt die Liste frisch vom Server: Auch die Karte der anderen ist fort.
+  await remove(page, shortMineId);
+  await expect(title).toHaveText("Antworten 10");
+  await expect(cards).toHaveCount(10);
+  expect(await shownIds()).toEqual(short.replyIds);
+
+  expectNoProblems(problems);
+  expectNoProblems(otherProblems);
+  await otherContext.close();
 });
 
 test("Knöpfe ohne Formular auf einer veralteten Seite: Resonanz, Folgen und Löschen sagen „Lade die Seite neu“, nicht „Prüf deine Verbindung“", async ({ page, context }) => {

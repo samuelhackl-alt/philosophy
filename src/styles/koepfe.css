@@ -22,9 +22,23 @@
   padding-top: 16px;
   border-top: 1px solid var(--line);
 }
+/* „Du bist weiter hinten in der Liste. Zum Anfang“: Der Link ist 44 px hoch (Tippfläche); der Absatz
+   gibt dafür seinen eigenen Abstand her. */
+.koepfe__hint--start {
+  padding: 0;
+}
+.koepfe__hint--start .link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+}
 /* „Mehr laden“ in „Folgende“ und „Folgt“ springt an den Anfang des nächsten Abschnitts (#liste). */
 .koepfe__paged {
   scroll-margin-top: calc(var(--topbar-h) + 12px);
+}
+/* Dorthin geht nach dem Wechsel auch der Fokus – als Sprungziel ohne Rahmen, wie <main>. */
+.koepfe__paged:focus-visible {
+  outline: none;
 }
 .koepfe__list .kopf,
 .koepfe__suggest .kopf {

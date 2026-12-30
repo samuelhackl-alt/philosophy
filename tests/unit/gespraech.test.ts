@@ -238,6 +238,18 @@ describe("Gespräch mit mehr Antworten, als auf eine Seite passen", () => {
       expect(again.replies[0]!.id).toBe(expected[0]);
       expect(again.repliesContinued).toBe(false);
     }
+    // Ein Cursor vor dem Anfang (ausgedachter Link): Hinter ihm stehen alle Antworten – das ist die erste
+    // Seite, nicht „weiter hinten im Gespräch“.
+    for (const cursor of ["0_aaaaaa", "1_aaaaaaaa"]) {
+      const early = getThread(root, null, { replyCursor: cursor })!;
+      expect(early.replies.map((reply) => reply.id)).toEqual(expected.slice(0, REPLY_PAGE_SIZE));
+      expect(early.repliesContinued).toBe(false);
+      expect(early.replyCursor).toBe(first.replyCursor);
+    }
+    // Genau hinter der ersten Antwort: Davor steht eine – der Hinweis stimmt.
+    const afterFirst = getThread(root, null, { replyCursor: `${first.replies[0]!.publishedAt}_${first.replies[0]!.id}` })!;
+    expect(afterFirst.replies[0]!.id).toBe(expected[1]);
+    expect(afterFirst.repliesContinued).toBe(true);
   });
 
   it("die eigene neue Antwort steht sofort da, auch wenn ihre Seite noch nicht geladen ist", () => {

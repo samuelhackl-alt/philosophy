@@ -9,6 +9,7 @@ import { createPortal } from "react-dom";
 
 import { discardEssayChangesAction, publishEssayAction, unpublishEssayAction } from "@/app/_actions/essays";
 import { deletePostAction } from "@/app/_actions/posts";
+import { forgetPost, restorePost } from "@/components/post/post-list-memory";
 import { Button, LinkButton } from "@/components/ui/button";
 import { cx } from "@/components/ui/cx";
 import { Dialog } from "@/components/ui/dialog";
@@ -482,6 +483,8 @@ export function EssayEditor({ initial, topics, publicSince, slotId }: EssayEdito
       return;
     }
     if (result.ok) {
+      // War der Essay in dieser Seite zurückgezogen worden, dürfen Listen ihn wieder zeigen.
+      restorePost(initial.id);
       leaving.current = true;
       release();
       // Ein zurückgezogener Essay ist danach „wieder öffentlich“ – Änderungen an einem öffentlichen Text gab es nicht.
@@ -513,6 +516,8 @@ export function EssayEditor({ initial, topics, publicSince, slotId }: EssayEdito
       if (confirm === "unpublish") {
         const result = await unpublishEssayAction(initial.id);
         if (!result.ok) throw new Error(result.error);
+        // Listen, die sich für „Zurück“ etwas gemerkt haben, zeigen den Essay nicht weiter als öffentlich.
+        forgetPost(initial.id);
         setMeta((previous) => ({ ...previous, status: "draft", publicHref: null, hasUnpublishedChanges: false }));
         toast("Der Essay liegt wieder in den Entwürfen.", { tone: "success" });
       } else if (confirm === "discard") {
@@ -525,6 +530,7 @@ export function EssayEditor({ initial, topics, publicSince, slotId }: EssayEdito
       } else {
         const result = await deletePostAction(initial.id);
         if (!result.ok) throw new Error(result.error);
+        forgetPost(initial.id);
         leaving.current = true;
         release();
         toast("Der Essay ist gelöscht.");

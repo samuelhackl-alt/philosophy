@@ -30,7 +30,7 @@ export default async function FollowersPage({ params, searchParams }: FollowersP
   const [{ username }, query] = await Promise.all([params, searchParams]);
   const { viewer, profile } = await requireProfile(username);
   const cursor = parseFollowCursor(first(query.vor));
-  const { people, nextCursor } = listFollowers(profile.id, viewer?.id ?? null, { cursor });
+  const { people, nextCursor, continued } = listFollowers(profile.id, viewer?.id ?? null, { cursor });
   const self = profile.viewer.isSelf;
 
   return (
@@ -44,7 +44,7 @@ export default async function FollowersPage({ params, searchParams }: FollowersP
         people={people}
         listHref={`/koepfe/${profile.username}/folgende`}
         nextCursor={nextCursor}
-        continued={cursor !== null}
+        continued={continued}
         total={profile.followerCount}
         guest={!viewer}
         label={`Folgende von ${profile.displayName}`}

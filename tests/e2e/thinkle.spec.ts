@@ -228,6 +228,8 @@ test.describe("Thinkle erstellen", () => {
   test("Text aus dem Blatt teilen: die neue Blase wächst ins Feld, der Strom beginnt mit ihr – auch unter „Neu“", async ({ page, context }) => {
     const problems = watchForProblems(page);
     await signInAs(context, uniqueName("texterin"));
+    // Damit im stillen Denkraum auch etwas von anderen steht: ein Gedanke mit einer Antwort.
+    insertConversation({ author: uniqueName("andere"), replier: uniqueName("antwortet"), replies: 1 });
     const mark = uniqueName("t");
     const text = `Widerspruch ${mark} braucht ein Gedanke, sonst bleibt er eine Meinung.`;
 
@@ -261,6 +263,18 @@ test.describe("Thinkle erstellen", () => {
     await expect(stream.filter({ hasText: mark })).toHaveCount(1);
     // Wer noch niemandem folgt, behält die Einladung, Themen und Köpfe zu wählen.
     await expect(page.getByRole("heading", { name: "Dein Denkraum ist noch still." })).toBeVisible();
+    // Das Eigene steht unter seiner eigenen Überschrift – nicht unter „Was gerade Resonanz findet“ (es hat noch keine).
+    const ownList = page.getByRole("region", { name: "Gerade von dir geteilt" });
+    await expect(ownList.locator("article")).toHaveCount(1);
+    await expect(ownList).toContainText(text);
+    const resonating = page.getByRole("region", { name: "Was gerade Resonanz findet" });
+    await expect(resonating.locator("article").first()).toBeVisible();
+    await expect(resonating.locator("article").filter({ hasText: mark })).toHaveCount(0);
+    const headings = await page.locator("main h2:visible, main .stream > article:visible").evaluateAll((nodes) => nodes.map((node) => (node.tagName === "H2" ? (node.textContent ?? "").trim() : node.id)));
+    const ownId = (await ownList.locator("article").getAttribute("id")) ?? "";
+    expect(headings.indexOf("Gerade von dir geteilt")).toBeGreaterThan(headings.indexOf("Dein Denkraum ist noch still."));
+    expect(headings.indexOf(ownId)).toBe(headings.indexOf("Gerade von dir geteilt") + 1);
+    expect(headings.indexOf("Was gerade Resonanz findet")).toBe(headings.indexOf(ownId) + 1);
 
     await openPage(page, "/?tab=neu&ansicht=strom");
     await expect(page.locator("article").filter({ hasText: text }).first()).toBeVisible();
