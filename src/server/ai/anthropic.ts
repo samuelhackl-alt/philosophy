@@ -3,7 +3,7 @@ import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 
 import { noteAiFailure, noteAiFallbackOff, noteAiSuccess } from "./health";
-import { AiError, type AiErrorDetail, type AiProvider, type AiRequest, type AiResponse } from "./types";
+import { AiError, type AiErrorDetail, type AiProvider, type AiRequest, type AiResponse, isAiError } from "./types";
 
 /**
  * Anbieter „Anthropic“ über das offizielle SDK.
@@ -156,13 +156,17 @@ export function createAnthropicProvider(options: AnthropicProviderOptions): AiPr
   };
 }
 
-/** Was der Anbieter gemeldet hat – ohne alles, was wie ein Schlüssel aussieht. */
+/**
+ * Was der Anbieter gemeldet hat. Die Meldung geht hier roh weiter: `AiError` nimmt sie nur bei
+ * Fehlern der Einrichtung an und bereinigt sie selbst (`cleanProviderMessage`) – so kommt keine
+ * Meldung an dieser Prüfung vorbei ins Protokoll.
+ */
 function detailOf(error: InstanceType<typeof Anthropic.APIError>): AiErrorDetail {
-  const apiMessage = error.apiMessage?.replace(/sk-ant-[\w-]+/g, "sk-ant-…").slice(0, 240);
   return {
     ...(typeof error.status === "number" ? { status: error.status } : {}),
     ...(error.requestID ? { requestId: error.requestID } : {}),
-    ...(apiMessage ? { apiMessage } : {}),
+    ...(error.type ? { errorType: error.type } : {}),
+    ...(error.apiMessage ? { apiMessage: error.apiMessage } : {}),
   };
 }
 
@@ -171,7 +175,7 @@ function detailOf(error: InstanceType<typeof Anthropic.APIError>): AiErrorDetail
  * Unterschieden wird nach Klasse, Status und Fehlercode, nie nach dem Wortlaut einer Meldung.
  */
 export function mapSdkError(error: unknown): AiError {
-  if (error instanceof AiError) return error;
+  if (isAiError(error)) return error;
   // Ohne Antwort des Dienstes: Zeitüberschreitung vor Verbindungsfehler (die eine Klasse erbt von der anderen).
   if (error instanceof Anthropic.APIConnectionTimeoutError) return new AiError("timeout");
   if (error instanceof Anthropic.APIConnectionError) return new AiError("connection");

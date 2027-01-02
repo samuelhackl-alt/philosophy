@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+
 import Anthropic from "@anthropic-ai/sdk";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -18,8 +21,8 @@ import {
   sanitizeForPrompt,
   threadToAgentInput,
 } from "@/server/ai/prompt";
-import { aiSetupWarnings, lastAiSetupProblem, noteAiSuccess } from "@/server/ai/health";
-import { AiError, isSetupProblem } from "@/server/ai/types";
+import { aiFailureLine, aiSetupWarnings, lastAiSetupProblem, noteAiSuccess } from "@/server/ai/health";
+import { AiError, type AiErrorDetail, type AiErrorKind, cleanProviderMessage, isAiError, isSetupProblem, PROVIDER_MESSAGE_LENGTH, toAiError } from "@/server/ai/types";
 import type { Thread } from "@/server/posts/queries";
 import type { PostView } from "@/server/posts/types";
 
@@ -350,7 +353,7 @@ describe("Anbieter „Anthropic“ (ohne Netz, mit vorbereitetem Client)", () =>
     const wrongKey = (await provider(Anthropic.APIError.generate(401, { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }, undefined, headers))
       .ai.generate(request)
       .catch((caught: unknown) => caught)) as AiError;
-    expect(wrongKey.operatorMessage).toMatch(/^Der KI-Anbieter lehnt den Schlüssel ab\. .*ANTHROPIC_API_KEY.*\(HTTP 401 · Meldung des Anbieters: invalid x-api-key · Anfrage req_abc\)$/);
+    expect(wrongKey.operatorMessage).toMatch(/^Der KI-Anbieter lehnt den Schlüssel ab\. .*ANTHROPIC_API_KEY.*\(HTTP 401 · Fehlerart authentication_error · Meldung des Anbieters: invalid x-api-key · Anfrage req_abc\)$/);
     expect(wrongKey.userMessage).toBe("Die KI ist gerade nicht erreichbar. Das liegt an der Einrichtung der Plattform, nicht an dir – die Moderation sieht einen Hinweis dazu.");
 
     const unknownModel = (await provider(Anthropic.APIError.generate(404, { type: "error", error: { type: "not_found_error", message: "model: claude-opus-9" } }, undefined, headers), "claude-opus-9")
@@ -361,6 +364,100 @@ describe("Anbieter „Anthropic“ (ohne Netz, mit vorbereitetem Client)", () =>
     expect(unknownModel.userMessage).toBe(wrongKey.userMessage);
     expect(isSetupProblem("auth") && isSetupProblem("model") && isSetupProblem("billing") && isSetupProblem("forbidden") && isSetupProblem("bad_request")).toBe(true);
     expect(isSetupProblem("rate_limit") || isSetupProblem("overloaded") || isSetupProblem("timeout") || isSetupProblem("refusal") || isSetupProblem("connection")).toBe(false);
+  });
+
+  it("lässt von der Meldung des Anbieters nichts Zitiertes und nichts Schlüsselförmiges in Protokoll und /admin", async () => {
+    const headers = new Headers({ "request-id": "req_011CUiProbe" });
+    const at = () => "heute";
+    const member = "Wer nie allein ist GEKAPERT-4711 Mitgliedertext";
+    // Eine abgewiesene Anfrage (400), deren Meldung zitiert, was wir geschickt haben – in vier Arten von Anführungszeichen.
+    for (const quoted of [`'${member}'`, `"${member}"`, `„${member}“`, `«${member}»`, `'${member} mit 'innerem' Zitat'`, `'${member} ohne Ende`]) {
+      noteAiSuccess();
+      const failure = (await provider(
+        Anthropic.APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: `messages.0.content: Input should be a valid string, got: ${quoted}` } }, undefined, headers),
+      )
+        .ai.generate(request)
+        .catch((caught: unknown) => caught)) as AiError;
+      expect(failure.kind).toBe("bad_request");
+      const places = [failure.operatorMessage, aiFailureLine(failure, "claude-opus-5-5", "agent:gegenrede"), aiSetupWarnings(at).join(" "), JSON.stringify(failure.detail)];
+      for (const place of places) expect(place, quoted).not.toMatch(/GEKAPERT|Mitgliedertext|allein|innerem/);
+      // Was übrig bleibt, hilft dem Betreiber trotzdem: Status, Fehlerart, der unverfängliche Teil der Meldung, die Kennung.
+      expect(failure.operatorMessage).toMatch(/\(HTTP 400 · Fehlerart invalid_request_error · Meldung des Anbieters: messages\.0\.content: Input should be a valid string, got: … · Anfrage req_011CUiProbe\)$/);
+      expect(aiSetupWarnings(at)).toHaveLength(1);
+    }
+
+    // Ein abgelehnter Schlüssel (401), dessen Meldung Schlüssel und Token nennt – lange wie kurze, eigene wie fremde.
+    noteAiSuccess();
+    const keys = "invalid x-api-key sk-ant-api03-GEHEIM1234567890abcdefghij-XYZ token sk-or-v1-fremd Bearer eyJhbGciOi.GEHEIM or eyJraWQiOiJ4In0.kurz and AKIAIOSFODNN7EXAMPLEKEY1234";
+    const wrongKey = (await provider(Anthropic.APIError.generate(401, { type: "error", error: { type: "authentication_error", message: keys } }, undefined, headers))
+      .ai.generate(request)
+      .catch((caught: unknown) => caught)) as AiError;
+    expect(wrongKey.kind).toBe("auth");
+    for (const place of [wrongKey.operatorMessage, aiFailureLine(wrongKey, "claude-opus-5-5", "Prüfung von Schlüssel und Modell"), aiSetupWarnings(at).join(" "), JSON.stringify(wrongKey.detail)]) {
+      expect(place).not.toMatch(/sk-ant|sk-or|GEHEIM|eyJ|fremd|AKIA|EXAMPLE/);
+    }
+    expect(wrongKey.operatorMessage).toMatch(/\(HTTP 401 · Fehlerart authentication_error · Meldung des Anbieters: invalid x-api-key … token … or … and … · Anfrage req_011CUiProbe\)$/);
+    // Die Kennung der Anfrage ist ein eigenes Feld – nicht Teil der Meldung, also auch nicht gekürzt.
+    expect(wrongKey.detail).toMatchObject({ status: 401, errorType: "authentication_error", requestId: "req_011CUiProbe" });
+  });
+
+  it("zeigt bei allem, was nicht an der Einrichtung liegt, nur den eigenen Satz mit Status, Fehlerart und Kennung", async () => {
+    const headers = new Headers({ "request-id": "req_xyz" });
+    const message = "Overloaded while reading 'Wer nie allein ist' – retry later";
+    const cases: [number, string, AiErrorKind][] = [
+      [529, "overloaded_error", "overloaded"],
+      [500, "api_error", "overloaded"],
+      [429, "rate_limit_error", "rate_limit"],
+      [504, "timeout_error", "timeout"],
+    ];
+    for (const [status, type, kind] of cases) {
+      const failure = (await provider(Anthropic.APIError.generate(status, { type: "error", error: { type, message } }, undefined, headers))
+        .ai.generate(request)
+        .catch((caught: unknown) => caught)) as AiError;
+      expect(failure.kind).toBe(kind);
+      expect(failure.detail).toEqual({ status, errorType: type, requestId: "req_xyz" });
+      expect(failure.operatorMessage).toMatch(/^Der KI-Anbieter /);
+      expect(failure.operatorMessage.endsWith(` (HTTP ${status} · Fehlerart ${type} · Anfrage req_xyz)`)).toBe(true);
+      expect(failure.operatorMessage).not.toMatch(/Meldung des Anbieters|Overloaded|allein|retry/);
+      expect(aiFailureLine(failure, "claude-opus-5-5", "moderation")).not.toMatch(/Overloaded|allein|retry/);
+    }
+    // Auch wer die Klasse selbst anlegt, bekommt die Meldung nur bei Fehlern der Einrichtung unter.
+    const detail: AiErrorDetail = { status: 529, requestId: "req_1\nGEFÄLSCHTE ZEILE", errorType: "Overloaded: 'Text'", apiMessage: "Mitgliedertext" };
+    expect(new AiError("overloaded", undefined, detail).detail).toEqual({ status: 529 });
+    expect(new AiError("unknown", undefined, { apiMessage: "Mitgliedertext" }).operatorMessage).not.toContain("Mitgliedertext");
+  });
+
+  it("bereinigt die Meldung des Anbieters: Zitate, Schlüsselformen, lange Ketten, eine Zeile, 300 Zeichen", () => {
+    // Unverfängliche Meldungen bleiben, wie sie sind – auch mit dem Apostroph einer englischen Kurzform.
+    expect(cleanProviderMessage("invalid x-api-key")).toBe("invalid x-api-key");
+    expect(cleanProviderMessage("Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.")).toBe(
+      "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.",
+    );
+    expect(cleanProviderMessage("This model doesn't support the effort parameter, and you've set it.")).toBe("This model doesn't support the effort parameter, and you've set it.");
+    expect(cleanProviderMessage("model: claude-opus-9")).toBe("model: claude-opus-9");
+
+    // Zitate jeder Art – auch verschachtelt, mit Apostroph im Zitierten und ohne Ende.
+    expect(cleanProviderMessage("got: 'geheim' here")).toBe("got: … here");
+    expect(cleanProviderMessage("got: “geheim” and ‚auch geheim‘ here")).toBe("got: … here");
+    expect(cleanProviderMessage("got: 'Wer geht's heute' here")).toBe("got: … here");
+    expect(cleanProviderMessage("got: 'a' b 'c' d 'e here")).toBe("got: …");
+    expect(cleanProviderMessage("got: `geheim")).toBe("got: …");
+    expect(cleanProviderMessage("it doesn't accept 'geheim' here")).toBe("it doesn't accept … here");
+    expect(cleanProviderMessage("got: b'geheim' here")).toBe("got: b … here");
+
+    // Ketten ab 20 Zeichen ohne Leerzeichen – 19 bleiben stehen.
+    expect(cleanProviderMessage(`a ${"x".repeat(19)} b ${"y".repeat(20)} c`)).toBe(`a ${"x".repeat(19)} b … c`);
+    expect(cleanProviderMessage("see https://docs.example.org/en/api/errors for details")).toBe("see … for details");
+
+    // Umbrüche und Steuerzeichen: Die Meldung bleibt eine Zeile (niemand schreibt so eine zweite ins Protokoll).
+    expect(cleanProviderMessage("first\n[ki] gefälschte Zeile\r\n\u2028third\u0000")).toBe("first [ki] gefälschte Zeile third");
+
+    // Höchstens 300 Zeichen – und das Ergebnis ändert sich beim zweiten Durchlauf nicht.
+    expect(cleanProviderMessage(`x${"word ".repeat(500)}`)).toHaveLength(PROVIDER_MESSAGE_LENGTH);
+    expect(cleanProviderMessage("word ".repeat(500))).toHaveLength(PROVIDER_MESSAGE_LENGTH - 1);
+    for (const sample of ["got: 'geheim' here", "word ".repeat(500), "a 'b' c \"d\" e", `k sk-ant-api03-${"z".repeat(40)}`]) {
+      expect(cleanProviderMessage(cleanProviderMessage(sample))).toBe(cleanProviderMessage(sample));
+    }
   });
 
   it("merkt sich Fehler der Einrichtung für /admin, bis ein Aufruf wieder gelingt", async () => {
@@ -483,6 +580,90 @@ describe("Anbieter „Anthropic“ (ohne Netz, mit vorbereitetem Client)", () =>
 
   it("verlangt einen Schlüssel, bevor es eine Verbindung aufbaut", async () => {
     await expect(createAnthropicProvider({ apiKey: "" }).generate(request)).rejects.toMatchObject({ kind: "not_configured" });
+  });
+});
+
+describe("Fehler der KI erkennen – an Merkmalen, nie an der Klasse", () => {
+  /**
+   * Eine zweite Kopie der Klasse, wie sie im fertigen Paket entsteht: Der Start des Servers
+   * (`src/instrumentation.ts`) lädt das Modul für sich, und der Anbieter, den die Startprüfung
+   * anlegt, wirft Fehler aus dieser Kopie. Gleiche Form, andere Klasse.
+   */
+  class AiErrorCopy extends Error {
+    readonly kind: string;
+    readonly userMessage: string;
+    readonly detail: AiErrorDetail;
+    constructor(kind: string, userMessage: string, detail: AiErrorDetail = {}) {
+      super(`KI-Aufruf fehlgeschlagen (${kind})`);
+      this.name = "AiError";
+      this.kind = kind;
+      this.userMessage = userMessage;
+      this.detail = detail;
+    }
+    get operatorMessage(): string {
+      return `Hinweis der anderen Kopie (HTTP ${this.detail.status})`;
+    }
+  }
+
+  it("ein Fehler aus einer zweiten Kopie der Klasse behält Art, Meldung fürs Mitglied und Meldung für den Betreiber", () => {
+    const foreign = new AiErrorCopy("auth", "Die KI ist gerade nicht erreichbar.", { status: 401 });
+    // Der Vergleich über die Klasse sieht ihn nicht – genau das geschah im fertigen Paket.
+    expect(foreign instanceof AiError).toBe(false);
+    expect(isAiError(foreign)).toBe(true);
+
+    const result = toAiError(foreign);
+    expect(result.kind).toBe("auth");
+    expect(result.userMessage).toBe("Die KI ist gerade nicht erreichbar.");
+    expect(result.operatorMessage).toBe("Hinweis der anderen Kopie (HTTP 401)");
+
+    for (const kind of ["refusal", "timeout", "overloaded", "rate_limit", "bad_request", "not_configured"] as const) {
+      expect(toAiError(new AiErrorCopy(kind, `Satz für ${kind}`))).toMatchObject({ kind, userMessage: `Satz für ${kind}` });
+    }
+    // Die eigene Klasse erkennt er weiterhin.
+    const own = new AiError("refusal");
+    expect(toAiError(own)).toBe(own);
+  });
+
+  it("alles andere wird zu „unknown“ – auch was nur so heißt", () => {
+    const unknown = "Bei der KI ist etwas schiefgegangen. Versuch es später noch einmal.";
+    const named = new Error("geheim");
+    named.name = "AiError";
+    const candidates: unknown[] = [
+      new TypeError("geheim"),
+      named,
+      new AiErrorCopy("erfunden", "Satz einer Art, die es nicht gibt"),
+      new AiErrorCopy("constructor", "Name aus dem Prototyp"),
+      { name: "AiError", kind: "auth", userMessage: "kein Fehlerobjekt" },
+      "auth",
+      null,
+      undefined,
+    ];
+    for (const candidate of candidates) {
+      expect(isAiError(candidate)).toBe(false);
+      expect(toAiError(candidate)).toMatchObject({ kind: "unknown", userMessage: unknown });
+    }
+  });
+
+  it("auch der Anbieter reicht einen Fehler aus der anderen Kopie unverändert weiter", async () => {
+    const foreign = new AiErrorCopy("refusal", "Die KI hat zu diesem Inhalt nichts geschrieben.");
+    const client = { beta: { messages: { create: (async () => { throw foreign; }) as never } } };
+    const ai = createAnthropicProvider({ apiKey: "sk-ant-test", client });
+    await expect(ai.generate({ purpose: "moderation", system: "SYSTEM", user: "DATEN", maxTokens: 100 })).rejects.toBe(foreign);
+  });
+
+  it("im Quelltext fragt niemand mit „instanceof“ nach einer eigenen Fehlerklasse der KI", () => {
+    // Zwischen zwei Kopien des Moduls ist der Vergleich über die Klasse falsch; kein Unit-Test sähe das.
+    const roots = [path.resolve(import.meta.dirname, "../../src"), path.resolve(import.meta.dirname, "../../scripts")];
+    const offenders: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (/\.(ts|tsx|mts|mjs|js)$/.test(entry.name) && /instanceof\s+AiError\b/.test(fs.readFileSync(full, "utf8"))) offenders.push(path.relative(roots[0]!, full));
+      }
+    };
+    for (const root of roots) walk(root);
+    expect(offenders, "isAiError() oder toAiError() aus @/server/ai/types benutzen").toEqual([]);
   });
 });
 

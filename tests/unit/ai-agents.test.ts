@@ -585,6 +585,26 @@ describe("Feindliche und unbrauchbare Antworten des Modells", () => {
     expect(refused.view.error).toMatch(/keinen Entwurf geschrieben/);
   });
 
+  it("zeigt die Meldung zur Fehlerart auch, wenn der Fehler aus einer anderen Kopie der Klasse stammt", async () => {
+    // Im fertigen Paket legt die Startprüfung den Anbieter aus einer eigenen Kopie des Moduls an:
+    // Seine Fehler sind dann keine Instanzen UNSERER Klasse, tragen aber dieselben Merkmale.
+    class AiErrorCopy extends Error {
+      readonly userMessage: string;
+      constructor(readonly kind: string, userMessage: string) {
+        super(`KI-Aufruf fehlgeschlagen (${kind})`);
+        this.name = "AiError";
+        this.userMessage = userMessage;
+      }
+    }
+    const setup = "Die KI ist gerade nicht erreichbar. Das liegt an der Einrichtung der Plattform, nicht an dir – die Moderation sieht einen Hinweis dazu.";
+    const wrongKey = await draftWith(new AiErrorCopy("auth", setup));
+    expect(wrongKey.view).toMatchObject({ status: "failed", error: setup });
+
+    must(discardAgentDraft(wrongKey.id, emil.id));
+    const refused = await draftWith(new AiErrorCopy("refusal", "Die KI hat zu diesem Inhalt nichts geschrieben."));
+    expect(refused.view.error).toBe("Die KI hat zu diesem Gespräch keinen Entwurf geschrieben. Du kannst es mit einer anderen Rolle versuchen.");
+  });
+
   it("ersetzt einen fehlgeschlagenen Entwurf durch eine neue Anfrage", async () => {
     const failed = await draftWith(new AiError("timeout"));
     setAiProviderForTests(undefined);

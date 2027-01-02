@@ -259,7 +259,10 @@ dessen Seite geht – oder der sich gerade angemeldet hat; je Anschluss zählen 
 blendet die Oberfläche alles zu KI aus; ob Schlüssel und Modell taugen, prüft `checkAiSetup()` beim Start, ohne das Modell aufzurufen –
 scheitert die KI an der Einrichtung (Schlüssel, Modell, Guthaben, Rechte), merkt sich das `noteAiFailure()` in `ai/health`, steht mit `[ki]` im
 Protokoll und über `aiSetupWarnings()` oben unter /admin, bis wieder ein Aufruf gelingt; Fehler des Anbieters werden nur in `mapSdkError()` zu
-`AiError` (Meldung fürs Mitglied: `userMessage`, für den Betreiber: `operatorMessage`); jeder Modellaufruf wird in der Transaktion, die ihn anlegt, mit
+`AiError` (Meldung fürs Mitglied: `userMessage`, für den Betreiber: `operatorMessage` – von der Meldung des Anbieters steht darin nur, was
+`cleanProviderMessage()` übrig lässt, und nur bei Fehlern der Einrichtung; sonst Status, Fehlerart, Kennung der Anfrage); ob etwas ein `AiError` ist,
+fragt man nur mit `isAiError()` / `toAiError()`, nie mit `instanceof` – im fertigen Paket lädt der Start des Servers (`src/instrumentation.ts`) eine
+eigene Kopie der Module, und was über `globalThis` geteilt wird (der Anbieter), wirft Fehler aus der anderen Kopie der Klasse; jeder Modellaufruf wird in der Transaktion, die ihn anlegt, mit
 `recordAiUsage()` ins Verbrauchsbuch `ai_usage` geschrieben – die Grenzen pro Tag zählen nur dort, `countAiUsage()`), `media/*` (Dateien ausliefern nur über `serveFile()`: schließt die Datei auch bei abgebrochenen Anfragen und
 schreibt die Länge in `X-Media-Length`, woraus `media/content-length` beim Absenden `Content-Length` macht –
 Next.js entfernt den Kopf sonst; höchstens `MAX_UNSHARED_MEDIA` nie geteilte Aufnahmen je Konto; Dateinamen im Medienordner nur aus `media/keys` – eine fertige Datei ohne Zeile in `media` räumt die Hausarbeit nach einer Stunde weg; `ffmpegAvailable()`),

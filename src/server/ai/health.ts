@@ -30,9 +30,17 @@ export function noteAiFailure(error: AiError, model: string, during: string): vo
   // Hat das Modell geantwortet – wenn auch ablehnend oder unbrauchbar –, stimmt die Einrichtung.
   else if (ANSWERED.has(error.kind)) store.problem = null;
   if (env.NODE_ENV === "test") return;
-  const line = `[ki] ${during} gescheitert (${error.kind}, modell=${model || "-"}): ${error.operatorMessage}`;
+  const line = aiFailureLine(error, model, during);
   if (setup) console.error(line);
   else console.warn(line);
+}
+
+/**
+ * Die Zeile fürs Protokoll. Vom Anbieter steht darin nur, was `AiError` durchlässt: Status,
+ * Fehlerart, Kennung der Anfrage – und bei Fehlern der Einrichtung seine bereinigte Meldung.
+ */
+export function aiFailureLine(error: AiError, model: string, during: string): string {
+  return `[ki] ${during} gescheitert (${error.kind}, modell=${model || "-"}): ${error.operatorMessage}`;
 }
 
 const ANSWERED: ReadonlySet<AiErrorKind> = new Set(["refusal", "truncated", "invalid_output"]);

@@ -82,14 +82,20 @@ const USER_MESSAGES: Record<AiErrorKind, string> = {
 
 /**
  * Was der Anbieter zu einem Fehler mitgeteilt hat – nur für den Betreiber (Protokoll, /admin,
- * Probelauf), nie für Mitglieder. Enthält weder Schlüssel noch Prompt noch Antwort.
+ * Probelauf), nie für Mitglieder. Enthält weder Schlüssel noch Prompt noch Antwort: `AiError`
+ * nimmt jede Angabe nur in der Form an, die `cleanDetail()` durchlässt.
  */
 export type AiErrorDetail = {
   /** HTTP-Status der Antwort, falls es eine gab */
   status?: number;
   /** Kennung der Anfrage beim Anbieter – hilft dessen Support beim Nachsehen */
   requestId?: string;
-  /** die Meldung des Anbieters im Wortlaut (englisch), gekürzt */
+  /** die Fehlerart, wie der Anbieter sie nennt (etwa „overloaded_error“) */
+  errorType?: string;
+  /**
+   * die Meldung des Anbieters (englisch) – nur bei Fehlern der Einrichtung (`isSetupProblem`),
+   * und nur bereinigt und gekürzt (`cleanProviderMessage`)
+   */
   apiMessage?: string;
 };
 
@@ -126,6 +132,79 @@ const OPERATOR_HINTS: Record<AiErrorKind, string> = {
   unknown: "Beim Aufruf des KI-Anbieters ist ein unerwarteter Fehler aufgetreten.",
 };
 
+/* ─────────────────────── Was vom Anbieter in Protokoll und /admin darf ─────────────────────── */
+
+/** Mehr liest niemand; begrenzt zugleich die Arbeit an einer Meldung beliebiger Länge. */
+const PROVIDER_MESSAGE_INPUT = 4000;
+export const PROVIDER_MESSAGE_LENGTH = 300;
+
+/** Anführungszeichen jeder Art: gerade, typografische, Winkel, Akzente, ostasiatische. */
+const QUOTE = /["'`´‘’‚‛“”„‟«»‹›「」『』〝〞＂＇]/u;
+const LETTER = /[\p{L}\p{N}]/u;
+/** Was im Englischen auf einen Apostroph mitten im Wort folgt: don't, it's, you've, we'll … */
+const CONTRACTION = /^(?:s|t|d|m|re|ve|ll)(?![\p{L}\p{N}])/iu;
+
+/**
+ * Macht aus der Meldung des Anbieters etwas, das im Protokoll und unter /admin stehen darf. Der
+ * Anbieter schreibt sie frei; sie kann zitieren, was wir geschickt haben (Text von Mitgliedern),
+ * oder etwas nennen, das wie ein Schlüssel aussieht. Deshalb:
+ *
+ * 1. Alles zwischen dem ersten und dem letzten Anführungszeichen wird zu „…“ – bei ungerader
+ *    Zahl (ein Zitat ohne Ende) alles ab dem ersten. So bleibt auch nichts stehen, wenn das
+ *    Zitierte selbst Anführungszeichen enthält. Nur der Apostroph einer englischen Kurzform
+ *    („doesn't“, „you've“) zählt nicht als Anführungszeichen.
+ * 2. Was wie ein Schlüssel oder Token beginnt (sk-…, Bearer …, eyJ…), wird zu „…“.
+ * 3. Jede Kette von 20 oder mehr Zeichen ohne Leerzeichen wird zu „…“.
+ * 4. Eine Zeile, höchstens 300 Zeichen.
+ */
+export function cleanProviderMessage(raw: string): string {
+  // Steuerzeichen und Umbrüche zuerst: Die Meldung steht in EINER Zeile des Protokolls.
+  let text = raw.slice(0, PROVIDER_MESSAGE_INPUT).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ");
+
+  const marks: number[] = [];
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text.charAt(index);
+    if (!QUOTE.test(char)) continue;
+    const apostrophe = (char === "'" || char === "’") && index > 0 && LETTER.test(text.charAt(index - 1)) && CONTRACTION.test(text.slice(index + 1, index + 4));
+    if (!apostrophe) marks.push(index);
+  }
+  const first = marks[0];
+  const last = marks.at(-1);
+  if (first !== undefined && last !== undefined) {
+    const end = marks.length % 2 === 0 ? last + 1 : text.length;
+    text = `${text.slice(0, first)} … ${text.slice(end)}`;
+  }
+
+  text = text
+    .replace(/\bBearer\s+\S+/gi, "…")
+    .replace(/\b(?:sk|pk|rk)[-_][\w.-]*/gi, "…")
+    .replace(/\beyJ[\w.-]*/g, "…")
+    .replace(/\S{20,}/g, "…")
+    .replace(/\s+/g, " ")
+    .replace(/…(?: ?…)+/g, "…")
+    .trim();
+  return text.slice(0, PROVIDER_MESSAGE_LENGTH).trimEnd();
+}
+
+/**
+ * Lässt von den Angaben des Anbieters nur durch, was geprüft ist: Status als Zahl, Kennung und
+ * Fehlerart in ihrer festen Form, die Meldung nur bei Fehlern der Einrichtung und nur bereinigt.
+ */
+function cleanDetail(kind: AiErrorKind, detail: AiErrorDetail): AiErrorDetail {
+  const status = typeof detail.status === "number" && Number.isInteger(detail.status) && detail.status >= 100 && detail.status <= 599 ? detail.status : null;
+  const requestId = typeof detail.requestId === "string" && /^[\w-]{1,80}$/.test(detail.requestId) ? detail.requestId : null;
+  const errorType = typeof detail.errorType === "string" && /^[a-z][a-z0-9_]{0,59}$/.test(detail.errorType) ? detail.errorType : null;
+  const apiMessage = isSetupProblem(kind) && typeof detail.apiMessage === "string" ? cleanProviderMessage(detail.apiMessage) : "";
+  return {
+    ...(status !== null ? { status } : {}),
+    ...(requestId !== null ? { requestId } : {}),
+    ...(errorType !== null ? { errorType } : {}),
+    ...(apiMessage !== "" && apiMessage !== "…" ? { apiMessage } : {}),
+  };
+}
+
+/* ─────────────────────────────── Die Fehlerklasse ─────────────────────────────── */
+
 /** Fehler eines KI-Aufrufs: `kind` für die Auswertung, `userMessage` für die Oberfläche. */
 export class AiError extends Error {
   readonly kind: AiErrorKind;
@@ -137,16 +216,18 @@ export class AiError extends Error {
     this.name = "AiError";
     this.kind = kind;
     this.userMessage = userMessage ?? USER_MESSAGES[kind];
-    this.detail = detail;
+    this.detail = cleanDetail(kind, detail);
   }
 
   /**
-   * Der Fehler für den Betreiber: Hinweis in ganzen Sätzen, dahinter in Klammern, was der Anbieter
-   * gemeldet hat. Nie in eine Antwort an Mitglieder schreiben.
+   * Der Fehler für den Betreiber: unser Hinweis in ganzen Sätzen, dahinter in Klammern Status,
+   * Fehlerart und Kennung der Anfrage – und nur bei Fehlern der Einrichtung die bereinigte Meldung
+   * des Anbieters. Nie in eine Antwort an Mitglieder schreiben.
    */
   get operatorMessage(): string {
     const facts = [
       ...(this.detail.status ? [`HTTP ${this.detail.status}`] : []),
+      ...(this.detail.errorType ? [`Fehlerart ${this.detail.errorType}`] : []),
       ...(this.detail.apiMessage ? [`Meldung des Anbieters: ${this.detail.apiMessage}`] : []),
       ...(this.detail.requestId ? [`Anfrage ${this.detail.requestId}`] : []),
     ];
@@ -154,6 +235,19 @@ export class AiError extends Error {
   }
 }
 
+/**
+ * Ist das ein `AiError`? Erkannt wird er an Merkmalen, nie an der Klasse: Im fertigen Paket gibt
+ * es dieses Modul mehrfach (der Start des Servers in `src/instrumentation.ts` lädt eine eigene
+ * Kopie), und der Anbieter, den die Startprüfung anlegt, wirft Fehler aus SEINER Kopie der Klasse.
+ * Der Vergleich über die Klasse wäre dort falsch – jeder KI-Fehler würde zu „unknown“. Deshalb
+ * fragt im ganzen Projekt nur diese Funktion (Regel in `tests/unit/ai-prompt.test.ts`).
+ */
+export function isAiError(error: unknown): error is AiError {
+  if (!(error instanceof Error) || error.name !== "AiError") return false;
+  const kind: unknown = (error as { kind?: unknown }).kind;
+  return typeof kind === "string" && Object.hasOwn(USER_MESSAGES, kind);
+}
+
 export function toAiError(error: unknown): AiError {
-  return error instanceof AiError ? error : new AiError("unknown");
+  return isAiError(error) ? error : new AiError("unknown");
 }

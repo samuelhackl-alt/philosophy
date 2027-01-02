@@ -321,6 +321,27 @@ describe("Unbrauchbare und feindliche Antworten des Modells", () => {
     expect(listModerationReviews({ status: "open" })).toHaveLength(0);
   });
 
+  it("nennt die Störung auch, wenn der Fehler aus einer anderen Kopie der Klasse stammt", async () => {
+    // Wie im fertigen Paket: Der Anbieter der Startprüfung wirft Fehler aus seiner eigenen Kopie des Moduls.
+    class AiErrorCopy extends Error {
+      readonly userMessage: string;
+      constructor(readonly kind: string, userMessage: string) {
+        super(`KI-Aufruf fehlgeschlagen (${kind})`);
+        this.name = "AiError";
+        this.userMessage = userMessage;
+      }
+    }
+    setAiProviderForTests(fakeProvider(new AiErrorCopy("overloaded", "Die KI ist gerade überlastet. Versuch es in ein paar Minuten noch einmal.")));
+    const first = must(requestModerationReview({ postId: insultId, trigger: "report" }, { start: false }));
+    await runModerationReview(first.id);
+    expect(latestReviewFor(insultId)).toMatchObject({ status: "failed", error: "Die KI ist gerade überlastet. Versuch es in ein paar Minuten noch einmal. Es gibt deshalb keine Empfehlung." });
+
+    setAiProviderForTests(fakeProvider(new AiErrorCopy("refusal", "Die KI hat zu diesem Inhalt nichts geschrieben.")));
+    const second = must(requestModerationReview({ postId: insultId, trigger: "manual" }, { start: false }));
+    await runModerationReview(second.id);
+    expect(latestReviewFor(insultId)).toMatchObject({ status: "failed", error: "Die KI hat zu diesem Beitrag keine Empfehlung abgegeben. Bitte sieh ihn dir selbst an." });
+  });
+
   it("bleibt bei Störungen ohne Empfehlung", async () => {
     setAiProviderForTests(fakeProvider(new AiError("timeout")));
     const { id } = must(requestModerationReview({ postId: insultId, trigger: "report" }, { start: false }));
